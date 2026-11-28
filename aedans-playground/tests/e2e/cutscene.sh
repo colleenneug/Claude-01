@@ -13,6 +13,11 @@
 #      sound, the blast);
 #    - the game then quit cleanly (0 Vulkan validation errors).
 #
+#  Timing follows the GAME, not the wall clock: on a loaded machine the
+#  software renderer is slow and the game deliberately runs in slow motion
+#  (at most 8 fixed steps a frame), so the script waits for what the game
+#  logs (the 1 s event; the skip) instead of sleeping fixed times.
+#
 #  Needs a display and xdotool; without either it exits 77 (CTest: skipped).
 #  Usage: cutscene.sh <playground_app> <log file>
 # =============================================================================
@@ -44,10 +49,17 @@ for t in $(seq 1 20); do
 done
 [ "$(xdotool getwindowfocus 2>/dev/null)" = "$win" ] || { echo "FAIL: could not focus the game window"; kill $pid; exit 1; }
 sleep 0.3
+logged() { grep -q "$1" "$LOG"; }
+waitFor() {  # up to 30 s for a line in the log
+  for t in $(seq 1 120); do logged "$1" && return 0; sleep 0.25; done
+  return 1
+}
 xdotool key c
-sleep 2.5
-xdotool keydown space; sleep 2.0; xdotool keyup space
-sleep 1.5
+waitFor 'cutscene event at 1.00 s: light' || { echo "FAIL: the cutscene did not reach 1 s"; kill $pid; exit 1; }
+xdotool keydown space
+waitFor 'cutscene "intro" skipped on tick'
+xdotool keyup space
+sleep 0.5
 xdotool key Escape
 for t in $(seq 1 40); do kill -0 $pid 2>/dev/null || break; sleep 0.25; done
 wait $pid; code=$?
