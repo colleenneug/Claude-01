@@ -83,6 +83,14 @@ playground_configure_target(playground_cutscene_tests)
 add_test(NAME cutscene_tests COMMAND playground_cutscene_tests)
 
 # --- Scene files: JSON round trips of an ecs::World ---------------------------
+# --- Procedural surfaces and fog: packing, mesh generators, the fog maths. --
+# No GPU (material_render_tests draws them). White-box: render/src.
+add_executable(playground_material_tests material_tests.cpp)
+target_link_libraries(playground_material_tests PRIVATE playground::render doctest::doctest)
+target_include_directories(playground_material_tests PRIVATE ${PROJECT_SOURCE_DIR}/render/src)
+playground_configure_target(playground_material_tests)
+add_test(NAME material_tests COMMAND playground_material_tests)
+
 add_executable(playground_scene_tests scene_tests.cpp)
 target_link_libraries(playground_scene_tests PRIVATE playground::engine doctest::doctest)
 playground_configure_target(playground_scene_tests)
@@ -154,12 +162,27 @@ playground_configure_target(playground_postfx_tests)
 add_test(NAME postfx_tests COMMAND playground_postfx_tests)
 set_tests_properties(postfx_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS "display;gpu")
 
+# --- Procedural surfaces and fog: pixels read back. White-box. --------------
+add_executable(playground_material_render_tests material_render_tests.cpp)
+target_link_libraries(playground_material_render_tests PRIVATE playground::engine playground::gpu doctest::doctest)
+target_include_directories(playground_material_render_tests PRIVATE ${PROJECT_SOURCE_DIR}/render/src)
+playground_configure_target(playground_material_render_tests)
+add_test(NAME material_render_tests COMMAND playground_material_render_tests)
+set_tests_properties(material_render_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS "display;gpu")
+
 # --- The real executable -----------------------------------------------------
 # Opens a window, runs 120 frames, exits 0.
 add_test(NAME app_smoke COMMAND playground_app --frames 120 --verbose --log-file app_smoke.log)
 set_tests_properties(app_smoke PROPERTIES
   LABELS display
   # GLFW's own words for "there is no display": skip rather than fail.
+  SKIP_REGULAR_EXPRESSION "DISPLAY environment variable is missing;Failed to open display;Failed to detect any supported platform")
+
+# The procedural surfaces scene: every MaterialType and the fog, 120 frames.
+# Exits 1 on any Vulkan validation error, like app_smoke.
+add_test(NAME surfaces_smoke COMMAND playground_app --scene surfaces --frames 120 --verbose --log-file surfaces_smoke.log)
+set_tests_properties(surfaces_smoke PROPERTIES
+  LABELS display
   SKIP_REGULAR_EXPRESSION "DISPLAY environment variable is missing;Failed to open display;Failed to detect any supported platform")
 
 # Real keystrokes through X11 and GLFW's callbacks (needs xdotool; skipped
@@ -209,7 +232,7 @@ endif()
 # The game opens the sound card when there is one. Tests should never make a
 # developer's speakers go off: they use miniaudio's null device (same mixing,
 # not heard). ENVIRONMENT_MODIFICATION adds to, not replaces, any preload set below.
-foreach(appTest app_smoke keyboard_e2e camera_e2e physics_e2e cutscene_e2e ui_e2e netclient_e2e)
+foreach(appTest app_smoke surfaces_smoke keyboard_e2e camera_e2e physics_e2e cutscene_e2e ui_e2e netclient_e2e)
   if(TEST ${appTest})
     set_property(TEST ${appTest} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PLAYGROUND_AUDIO=set:null")
   endif()

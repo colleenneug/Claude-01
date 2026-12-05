@@ -43,10 +43,19 @@
 //    - faded out near the edges of the map and outside its depth range,
 //      so what the map does not cover is lit, never black.
 //
+//  PROCEDURAL SURFACES (draw.surface.x, render::MaterialType other than
+//  Textured): Erebus Cradle's armour, terrain, emissive, rock and planet,
+//  computed from world position (procedural.glsl) instead of read from
+//  textures; they then go through the same lighting. Emissive is unlit.
+//
+//  FOG (render/Fog.h, fog.glsl) is applied last, to everything drawn here.
+//
 //  Output is linear HDR; the composite pass tone maps it (tonemap.frag).
 // =============================================================================
 
 #include "mesh_common.glsl"
+#include "procedural.glsl"
+#include "fog.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D textures[];
 
@@ -98,53 +107,88 @@ vec3 fresnelSchlick(float cosTheta, vec3 f0) {
 
 void main() {
   MeshDraw draw = push.drawList.draws[inDrawIndex];
+  int surface = int(draw.surface.x + 0.5);
+  vec3 geometricNormal = normalize(gl_FrontFacing ? inNormal : -inNormal);  // a double-sided back face faces the other way
 
-  vec4 baseColour = texture(textures[draw.textures.x], inUv) * draw.baseColourFactor;
-  vec2 metallicRoughness = texture(textures[draw.textures.z], inUv).bg;  // glTF: metallic in B, roughness in G
-  float metallic = clamp(metallicRoughness.x * draw.factors.x, 0.0, 1.0);
-  float roughness = clamp(metallicRoughness.y * draw.factors.y, 0.04, 1.0);  // 0 makes a pinpoint highlight
+  // Emissive: unlit light, straight into the HDR image (it blooms), fogged
+  // like everything else.
+  if (surface == kSurfaceEmissive) {
+    outColour = vec4(applyFog(draw.emissive.rgb, frame.cameraPosition.xyz, inWorldPosition), 1.0);
+    return;
+  }
 
-  // The surface normal, bent by the normal map. A double-sided material's
-  // back face is lit as a surface facing the other way.
-  vec3 n = normalize(gl_FrontFacing ? inNormal : -inNormal);
-  vec3 t = normalize(inTangent.xyz - n * dot(n, inTangent.xyz));  // re-orthogonalise after interpolation
-  vec3 b = cross(n, t) * inTangent.w;
-  vec3 mapped = texture(textures[draw.textures.y], inUv).xyz * 2.0 - 1.0;
-  mapped.xy *= draw.factors.z;
-  n = normalize(mat3(t, b, n) * mapped);
+  vec3 baseColour;
+  float metallic;
+  float roughness;
+  vec3 n;
+  vec3 emitted;
+  if (surface == kSurfaceTextured) {
+    vec4 sampled = texture(textures[draw.textures.x], inUv) * draw.baseColourFactor;
+    baseColour = sampled.rgb;
+    vec2 metallicRoughness = texture(textures[draw.textures.z], inUv).bg;  // glTF: metallic in B, roughness in G
+    metallic = clamp(metallicRoughness.x * draw.factors.x, 0.0, 1.0);
+    roughness = clamp(metallicRoughness.y * draw.factors.y, 0.04, 1.0);  // 0 makes a pinpoint highlight
+    // The surface normal, bent by the normal map.
+    vec3 t = normalize(inTangent.xyz - geometricNormal * dot(geometricNormal, inTangent.xyz));  // re-orthogonalise after interpolation
+    vec3 b = cross(geometricNormal, t) * inTangent.w;
+    vec3 mapped = texture(textures[draw.textures.y], inUv).xyz * 2.0 - 1.0;
+    mapped.xy *= draw.factors.z;
+    n = normalize(mat3(t, b, geometricNormal) * mapped);
+    emitted = texture(textures[draw.textures.w], inUv).rgb * draw.emissive.rgb;
+  } else {
+    vec3 tint = draw.baseColourFactor.rgb;
+    SurfaceSample s;
+    if (surface == kSurfaceArmour) {
+      s = shadeArmour(inWorldPosition, geometricNormal, tint, draw.factors.x, draw.factors.y, draw.surface.y);
+    } else if (surface == kSurfaceTerrain) {
+      s = shadeTerrain(inWorldPosition, geometricNormal, tint, clamp(inUv.x, 0.0, 1.0));  // uv.x: the layer weight
+    } else if (surface == kSurfacePlanet) {
+      s = shadePlanet(geometricNormal, tint, draw.secondaryColour.rgb, draw.surface.z);
+    } else {  // Rock (and any unknown type: a plain stone is a safe fallback)
+      s = shadeRock(inWorldPosition, geometricNormal, tint, draw.factors.y);
+    }
+    baseColour = s.albedo;
+    metallic = s.metallic;
+    n = s.normal;
+    roughness = max(antiAliasedRoughness(n, s.roughness), 0.04);
+    emitted = draw.emissive.rgb;  // procedural surfaces may still glow a little (no texture)
+  }
+  // Procedural surfaces keep n.v well above zero, as Erebus Cradle does: at
+  // grazing angles their bumped normals otherwise make the specular term a
+  // noisy near-0/near-0 ratio that shimmers.
+  float minNDotV = surface == kSurfaceTextured ? 1e-4 : 0.02;
 
   vec3 v = normalize(frame.cameraPosition.xyz - inWorldPosition);
   vec3 l = normalize(-frame.sunDirection.xyz);
   vec3 h = normalize(v + l);
   float nDotL = max(dot(n, l), 0.0);
-  float nDotV = max(dot(n, v), 1e-4);
+  float nDotV = max(dot(n, v), minNDotV);
   float nDotH = max(dot(n, h), 0.0);
   float vDotH = max(dot(v, h), 0.0);
 
-  vec3 f0 = mix(vec3(0.04), baseColour.rgb, metallic);
+  vec3 f0 = mix(vec3(0.04), baseColour, metallic);
   vec3 fresnel = fresnelSchlick(vDotH, f0);
   vec3 specular = distributionGgx(nDotH, roughness) * geometrySmith(nDotV, nDotL, roughness) * fresnel /
                   (4.0 * nDotV * max(nDotL, 1e-4));
-  vec3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * baseColour.rgb / kPi;
+  vec3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * baseColour / kPi;
   vec3 direct = (diffuse + specular) * frame.sunColour.rgb * nDotL;
-  if (nDotL > 0.0) direct *= sunVisibility(inWorldPosition, normalize(gl_FrontFacing ? inNormal : -inNormal));
-  vec3 ambient = frame.ambient.rgb * mix(baseColour.rgb, f0, metallic);
+  if (nDotL > 0.0) direct *= sunVisibility(inWorldPosition, geometricNormal);
+  vec3 ambient = frame.ambient.rgb * mix(baseColour, f0, metallic);
 
   // Image-based lighting. Fresnel for the environment uses n.v with a
   // roughness-aware ceiling: rough surfaces do not turn into mirrors at
-  // glancing angles.
+  // glancing angles. Anisotropic surfaces bend the reflection toward world up.
   vec3 environment = vec3(0.0);
   if (frame.environment.x > 0.0) {
     vec3 fresnelRough = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nDotV, 5.0);
-    vec3 diffuseIbl = texture(irradianceMap, n).rgb * baseColour.rgb * (1.0 - fresnelRough) * (1.0 - metallic);
-    vec3 r = reflect(-v, n);
+    vec3 diffuseIbl = texture(irradianceMap, n).rgb * baseColour * (1.0 - fresnelRough) * (1.0 - metallic);
+    vec3 r = draw.surface.w > 0.001 ? anisotropicReflection(n, v, vec3(0.0, 1.0, 0.0), draw.surface.w) : reflect(-v, n);
     vec3 prefiltered = textureLod(specularMap, r, roughness * frame.environment.y).rgb;
     vec2 scaleBias = texture(brdfLut, vec2(nDotV, roughness)).rg;
     vec3 specularIbl = prefiltered * (f0 * scaleBias.x + scaleBias.y);
     environment = (diffuseIbl + specularIbl) * frame.environment.x;
   }
 
-  vec3 emitted = texture(textures[draw.textures.w], inUv).rgb * draw.emissive.rgb;
-
-  outColour = vec4(direct + ambient + environment + emitted, 1.0);  // linear HDR
+  vec3 lit = direct + ambient + environment + emitted;
+  outColour = vec4(applyFog(lit, frame.cameraPosition.xyz, inWorldPosition), 1.0);  // linear HDR
 }

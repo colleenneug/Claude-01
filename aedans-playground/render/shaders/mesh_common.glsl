@@ -15,7 +15,9 @@ struct MeshDraw {
   vec4 factors;           // x metallic, y roughness, z normal scale
   uvec4 textures;         // indices into the bindless array: x base colour, y normal, z metallic-roughness, w emissive
   vec4 emissive;          // rgb: light given off (x the emissive texture)
-};                        // 192 bytes
+  vec4 surface;           // x render::MaterialType (procedural.glsl), y wear, z cap extent, w anisotropy
+  vec4 secondaryColour;   // rgb: Planet's continents
+};                        // 224 bytes
 
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer DrawList {
   MeshDraw draws[];

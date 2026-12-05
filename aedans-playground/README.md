@@ -35,6 +35,8 @@ Space to jump, left click shoots a hitscan ray that knocks crates about).
 `--model PATH` shows any glTF file instead, and `--environment
 PATH.hdr` lights the scene with a photographed HDR panorama. `--scene sprites` is the **2D** demo: steer a white
 square among 25,000 bouncing ones, all drawn in one instanced draw call.
+`--scene surfaces` shows Erebus Cradle's look: its five procedural
+surfaces (no textures at all) under its dusk fog (`docs/surfaces.png`).
 
 ![The 3D scene: sun shadows, glowing lamps with bloom, reflections, the Damaged Helmet](docs/shadows-bloom.png)
 
@@ -285,8 +287,8 @@ lists `MeshInstance`s (mesh, material, transform) in `FrameData`.
   4,096 slots, update-after-bind); a material names its textures by slot.
   Slots 0 and 1 hold the defaults (white, flat normal) for textures a
   material lacks.
-- **Draws**: per frame, one 176-byte entry per mesh instance (transform,
-  normal matrix, material) in a storage buffer read by GPU address; one
+- **Draws**: per frame, one 224-byte entry per mesh instance (transform,
+  normal matrix, material, procedural surface) in a storage buffer read by GPU address; one
   `vkCmdDrawIndexed` per instance with `firstInstance` = its entry.
   Double-sided materials use a second pipeline without culling.
 - **Shading** (`render/shaders/mesh.frag`): glTF's metallic-roughness model,
@@ -426,6 +428,52 @@ the same frame through both kinds and gets the same pixels.
 **Emissive materials** (`Material::emissiveFactor`, `emissive` texture):
 light a surface gives off itself; with bloom, bright enough emission
 glows past its edges (the demo's lamp bulbs, the helmet's visor).
+
+## Procedural surfaces and fog
+
+Erebus Cradle draws its levels with **no textures**: every surface is
+worked out in the shader from where the pixel is in the world. The engine
+does the same now (`render/shaders/procedural.glsl`, ported from
+`../cpp/shaders/pbr.frag`).
+
+**Surfaces** (`Material::type`, `render/Resources.h`):
+
+| `MaterialType` | What it looks like | Extra settings |
+|---|---|---|
+| `Textured` (default) | the glTF textures, as before | |
+| `Armour` | painted metal panels: seams every 0.55 m, paint drift, worn patches showing bare metal | `wear` (0 new … 1.6 badly chipped), `anisotropy` (brushed metal) |
+| `Terrain` | ground in two stone layers, mixed by a weight the mesh carries in `uv.x` (`render::terrainPlane` fills it) | |
+| `Emissive` | glowing, unlit: `emissiveFactor` only | |
+| `Rock` | bumpy stone with darker cracks | |
+| `Planet` | seas (`baseColourFactor`) and continents (`secondaryColour`), latitude bands, ice caps | `capExtent` (0 … 1) |
+
+The noise is **triplanar** (projected along x, y and z and blended by the
+normal, so nothing stretches on walls) and fades out when one pixel would
+cover several noise cells, so distant ground doesn't sparkle. Shiny
+procedural surfaces also widen their highlight on curved edges (specular
+anti-aliasing). Meshes for scenes without model files: `render::box`,
+`sphere` and `terrainPlane` (`render/Primitives.h`).
+
+**Fog** (`FrameData::fog`, `render/Fog.h`, `render/shaders/fog.glsl`): applied
+to every mesh pixel in the HDR pass, before bloom and tone mapping.
+
+- **Height fog:** thick near `baseHeight`, thinning with height
+  (`heightFalloff`). The amount along each view ray is integrated exactly,
+  not stepped, so a ray looking down into a foggy valley gets more fog than
+  one looking up at the sky.
+- **Distance:** no fog nearer than `startDistance`; with `endDistance` set,
+  everything at that distance and beyond is fully fogged (a linear ramp).
+- **Colour:** `colour`, plus a warm glow when looking toward the sun
+  (`sunInscatter`).
+- `fogAmount()` is the same maths in C++ for game code (and the tests,
+  which check the GPU against it pixel by pixel). The sky and sprites are
+  not fogged.
+
+![Procedural surfaces and fog](docs/surfaces.png)
+
+*`--scene surfaces`: terrain floor, armoured walls and crates (new to
+chipped; the silver one is brushed), rock pillars, glowing strips, a
+planet with ice caps, all under dusk fog.*
 
 ## Networking and the dedicated server
 
@@ -871,7 +919,7 @@ Every failure is one `critical` line naming the step and the reason.
 
 | Option | Effect |
 |---|---|
-| `--scene models` / `--scene sprites` | the 3D scene (default) or the 2D one |
+| `--scene models` / `--scene sprites` / `--scene surfaces` | the 3D scene (default), the 2D one, or the procedural surfaces and fog (F toggles the fog, Tab flies) |
 | `--model PATH` | show this glTF 2.0 file (`.gltf` or `.glb`) in the 3D scene |
 | `--environment PATH` | light the 3D scene with this HDR panorama (`.hdr`) and show it as the sky |
 | `--frames N` | exit after N frames |

@@ -20,6 +20,7 @@
 // =============================================================================
 
 #include "playground/core/Types.h"
+#include "playground/render/Fog.h"
 #include "playground/render/Resources.h"
 #include "playground/render/Shadow.h"
 
@@ -90,6 +91,7 @@ struct FrameData {
   f32 environmentIntensity = 1.0f;   // the environment's light on meshes (Renderer::setEnvironment); 0 = off
 
   ShadowSettings shadows;
+  FogSettings fog;  // atmospheric haze over the meshes (render/Fog.h); off by default
 
   // Presentation, for 3D scenes. Meshes and the sky render into an HDR
   // image; the composite pass then applies bloom, exposure and tone mapping
@@ -103,8 +105,8 @@ struct FrameData {
   BloomSettings bloom;
 
   // Keeps the lists' capacity (no allocation per frame); resets the view.
-  // Lighting and presentation (sun, ambient, environment, sky, exposure,
-  // tone map) stay as they were: they are scene state, not per-frame data.
+  // Lighting and presentation (sun, ambient, environment, fog, sky,
+  // exposure, tone map) stay as they were: they are scene state, not per-frame data.
   void clear() noexcept {
     meshes.clear();
     sprites.clear();

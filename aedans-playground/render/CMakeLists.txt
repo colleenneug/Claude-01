@@ -8,6 +8,7 @@ add_library(playground_render STATIC
   src/IblBaker.cpp
   src/Mesh.cpp
   src/PostProcess.cpp
+  src/Primitives.cpp
   src/Shadow.cpp
   src/ShadowMap.cpp
   src/UiOverlay.cpp

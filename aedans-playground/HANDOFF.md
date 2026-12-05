@@ -13,8 +13,12 @@ long-term plan is in `ROADMAP.md`; how to build, run and troubleshoot is in
   branch `claude/relaxed-cray-5kc2fl`. There are 40 commits, from `d065ae6`
   (2026-11-15) to this one. No pull request is open.
 
-**Verified at this snapshot** (a clean rebuild of `7ea77ea`; this commit
-changes only this file):
+**Verified at this snapshot** (a clean rebuild of `7ea77ea`; `8d462fc`
+changed only this file). **Since then:** procedural surfaces and fog
+(Visual Parity steps 1 and 2) added 3 tests: debug **35/35**, 0 warnings,
+0 validation messages. gpu_tests once failed to open the Xvfb display in a
+full run (Xvfb resets when its last window closes); it then passed 3 out
+of 3 times on its own and in a second full run.
 
 | Check | Result |
 |---|---|
@@ -98,13 +102,13 @@ header:
 | **platform** | core, GLFW | GLFW lifetime and the window (resize, minimise, focus). Keyboard, mouse and wheel snapshots with press/release edges. A latch so each press reaches exactly one fixed step. Keys released on focus loss. Mouse and keys can be dropped for the UI. | `Platform`, `Window`, `InputCollector`, `InputState`, `InputLatch` |
 | **gpu** | platform, Vulkan 1.3, VMA | Instance and validation (messages counted; any error fails). Surface, and GPU choice with every rejection logged. Device with dynamic rendering, sync2, timeline semaphores, bindless and buffer device address. Memory, buffers (staging, readback), images (2D, cube, mips by blit), samplers, swapchain. RAII on every handle. | `Context`, `Device`, `Allocator`, `Buffer`, `Image`, `Sampler`, `Swapchain`, `DeviceHandle<T>` |
 | **ecs** | core | Sparse-set components, generational entity handles, multi-component views, deferred destruction, `entities()`, `clear()` | `World`, `Entity`, `ComponentPool<T>` |
-| **render** | platform, glm; gpu and ImGui private | The `Renderer` interface and a Vulkan-free `FrameData`. The Vulkan renderer: 25k instanced sprites, bindless PBR meshes, GPU-baked IBL, skybox, sun shadow map, HDR, bloom, ACES/PBR Neutral tone mapping, sRGB-correct composite, the ImGui overlay, frame capture for pixel tests. Resources sit behind generational handles and are freed late. | `Renderer`, `FrameData`, `MeshData`, `Material`, `MeshInstance`, `FrameStats`; private: `VulkanRenderer`, `UiOverlay`, `IblBaker`, `ShadowMap`, `PostProcess` |
+| **render** | platform, glm; gpu and ImGui private | The `Renderer` interface and a Vulkan-free `FrameData`. The Vulkan renderer: 25k instanced sprites, bindless PBR meshes, GPU-baked IBL, skybox, sun shadow map, HDR, bloom, ACES/PBR Neutral tone mapping, sRGB-correct composite, the ImGui overlay, procedural surfaces (`MaterialType`), height/distance fog, generated meshes (box, sphere, terrain), frame capture for pixel tests. Resources sit behind generational handles and are freed late. | `Renderer`, `FrameData`, `MeshData`, `Material`, `MaterialType`, `FogSettings`, `MeshInstance`, `FrameStats`, `box`/`sphere`/`terrainPlane`; private: `VulkanRenderer`, `UiOverlay`, `IblBaker`, `ShadowMap`, `PostProcess` |
 | **physics** (`engine_physics`) | core, ecs, glm; Jolt private | Bodies (box, sphere, capsule, mesh; static, kinematic or dynamic). `CharacterVirtual` characters (slopes, stairs, walls). Raycasts with layer masks. Contact events sorted by body id. A bridge running Jolt's jobs on our `JobSystem`. Deterministic across thread counts. | `PhysicsWorld`, `BodyDesc`, `ShapeDesc`, `CharacterDesc`, `RaycastHit`, `ContactEvent`, `Layer` |
 | **audio** (`engine_audio`) | core, glm; miniaudio private | Clips, voices and a listener, with inverse-distance attenuation, panning and Doppler. Output to the sound device, else the null device (`PLAYGROUND_AUDIO=null`), or manual mixing for tests. `synth` makes the sounds procedurally. | `AudioEngine`, `Output`, `ClipId`, `VoiceId`, `PlayDesc`, `Listener`, `synth::*` |
 | **engine** | render, ecs, physics, audio; tinygltf, stb, nlohmann-json, ImGui private | The application loop. Cameras (ortho/perspective, reverse-Z, picking) with an orbit/fly/walk controller. Async asset manager (glTF 2.0, HDR panoramas). Input actions. Components and systems. `PhysicsSystem` and `audioSystem`. Developer UI, editor, profiler, JSON scene files. Cutscenes and the HUD. | `Application`, `Camera`, `CameraController`, `AssetManager`, `ActionMap`, `Transform3D`, `RigidBody`, `CharacterController`, `PhysicsSystem`, `AudioSource`, `DebugUi`, `Editor`, `SceneSerializer`, `CutsceneSequence`, `CutscenePlayer`, `hud::*` |
 | **net** (`engine_net`) | core, glm; ENet private | UDP hosts with reliable-ordered and unreliable channels. **Simulated latency, jitter and loss.** Endian-safe, overrun-proof bit packing. Quantization (bounded floats, smallest-three quaternions). | `Host`, `Peer`, `Packet`, `NetworkConditions`, `BitWriter`, `BitReader` |
 | **game** | engine, net | The networked game, with no window or GPU. **Protocol v4**: Hello, Welcome, Reject, Spawn, Despawn, Input, Snapshot (full or delta), CutsceneStart, CutsceneEnd. One shared movement rule. A rate-limited input queue. Prediction and interpolation. The authoritative server and the client. | `protocol::*`, `stepPlayer`, `InputQueue`, `Prediction`, `SnapshotBuffer`, `InterpolationClock`, `GameServer`, `GameClient` |
-| **app** | engine, game | The program: start-up order and command-line options. The 3D physics scene (`ModelScene`, the default), the 2D sprite scene (`SpriteScene`), the network client (`NetScene`), and the headless server or bot (`Server.cpp`). | `Scene`, `ModelScene`, `SpriteScene`, `NetScene`, `runServer`, `runClient` |
+| **app** | engine, game | The program: start-up order and command-line options. The 3D physics scene (`ModelScene`, the default), the 2D sprite scene (`SpriteScene`), the procedural surfaces scene (`SurfaceScene`), the network client (`NetScene`), and the headless server or bot (`Server.cpp`). | `Scene`, `ModelScene`, `SpriteScene`, `SurfaceScene`, `NetScene`, `runServer`, `runClient` |
 
 **Build:**
 - CMake presets: `debug`, `release`, `asan` (ASan + UBSan), `tsan`,
@@ -159,7 +163,7 @@ Worker threads decode assets and run Jolt's jobs.
 Two frames are in flight. Each frame:
 1. Wait on the slot's fence, acquire an image, and free resources retired
    two frames ago.
-2. Write the draw list (192 B per mesh instance), sorted sprites and
+2. Write the draw list (224 B per mesh instance), sorted sprites and
    uniforms into persistently mapped buffers.
 3. **Shadow pass:** a 2048² `D32` depth-only pass from the sun. The box is
    fitted round the scene's bounding sphere, snapped to texels, with
@@ -169,7 +173,10 @@ Two frames are in flight. Each frame:
    - Cook-Torrance GGX with normal maps;
    - sun × shadow visibility (normal offset, 3×3 PCF, edge fade);
    - IBL: irradiance, plus prefiltered specular × the BRDF table;
-   - emissive.
+   - emissive;
+   - Erebus Cradle's **procedural surfaces** (`MaterialType`: Armour,
+     Terrain, Emissive, Rock, Planet) from world position, no textures;
+   - **height and distance fog**, integrated exactly along the view ray.
 
    Then the sky (environment cube and the sun's disk).
 5. **Bloom:** a half-size mip chain. Going down: a soft-knee threshold,
@@ -374,9 +381,17 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
 
 ### Visual parity (ROADMAP M4): **partly done, not finished**
 - [x] HDR target, IBL, bloom, tone mapping, composite, emissive (from M7).
-- [ ] Erebus Cradle's **procedural materials** (Armour, Terrain, Emissive,
-  Rock, Planet).
-- [ ] **Fog**.
+- [x] Erebus Cradle's **procedural materials** (Armour, Terrain, Emissive,
+  Rock, Planet): `Material::type`, `secondaryColour`, `wear`, `capExtent`,
+  `anisotropy`; `render/shaders/procedural.glsl`. Generated meshes
+  (`render/Primitives.h`) with Erebus Cradle's terrain blend. Demo:
+  `--scene surfaces` (`docs/surfaces.png`). This commit.
+- [x] **Fog**: exact exponential height fog × a linear start→end ramp, sun
+  inscatter, in the HDR pass (`render/Fog.h`, `fog.glsl`). This commit.
+- Tests: material (11, CPU: packing, clamping, fog maths against numeric
+  integration, mesh generators against Erebus Cradle's code),
+  material_render (8, GPU pixels: every surface, fog pixel-for-pixel
+  against `fogAmount`, 0 validation messages), `surfaces_smoke`.
 - [ ] **Depth of field**.
 - [ ] **Cascaded shadows** (we have one map).
 - [ ] **Dust motes**.
@@ -385,7 +400,7 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
 
 ### Docs, tooling and handoffs
 - [x] `README.md`, `ROADMAP.md`, this file.
-- [x] 11 screenshots in `docs/`.
+- [x] 12 screenshots in `docs/`.
 - [x] `tools/make_demo_assets.py`.
 - [x] The cloud setup script installs every package.
 - [x] Handoff commits: `85607a0`, `ae41212`, `b2c314a`, `5da6f36`,
@@ -394,7 +409,7 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
 - [x] `7ea77ea` also made `physics_e2e` and `cutscene_e2e` wait on the
   game's log, so they pass on a heavily loaded machine.
 
-**Build matrix:** debug 32/32 (today). Release, Clang and ASan+UBSan were
+**Build matrix:** debug 35/35 (after procedural surfaces and fog); 32/32 at `8d462fc`. Release, Clang and ASan+UBSan were
 32/32 at `752eed5`; since then only two e2e scripts changed, both
 re-verified in debug. TSan: the threaded suites (jobs, assets, physics,
 audio) with 0 races. All builds at `-Werror`.
@@ -430,8 +445,8 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 ### Rendering and visual parity (needed for the port)
 | Item | Status | Notes |
 |---|---|---|
-| Procedural surfaces | ❌ | Port `../cpp/shaders/pbr.frag`'s five `MaterialType`s (`src/Draw.h` `DrawItem`: tint2, wear, capExtent, anisoStrength). Shaded from world position, no textures. |
-| Fog | ❌ | Erebus Cradle's fog lives in `composite.frag`. |
+| Procedural surfaces | ✅ | All five `MaterialType`s; `DrawItem`'s tint2 → `secondaryColour`, wear, capExtent, anisoStrength → `anisotropy`. Pixel-tested. |
+| Fog | ✅ | In the HDR pass (`pbr.frag`), not post: it needs each pixel's world position, which the composite pass doesn't have. Pixel-tested against the C++ `fogAmount`. |
 | Depth of field | ❌ | `../cpp/shaders/dof.frag`. |
 | Cascaded shadows | ❌ | We have one map; Erebus Cradle uses three (`CascadedShadowMap`). |
 | Point lights | ❌ | Lamps glow but light nothing. |
@@ -469,11 +484,9 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 
 1. **Visual parity (ROADMAP M4).** Do this first: it's the exit test before
    the port.
-   1. **Procedural materials:** add `type`, `tint2`, `wear`, `capExtent`
-      and `anisoStrength` to `render::Material`, and port the branches of
-      `../cpp/shaders/pbr.frag`.
-   2. **Fog and depth of field** in the post chain (after bloom, before
-      tone mapping).
+   1. ~~**Procedural materials**~~ (done).
+   2. ~~**Fog**~~ (done, in the HDR pass). **Depth of field** is still to
+      do, in the post chain (after bloom, before tone mapping).
    3. **Bitmap-font HUD text** as an instanced sprite pass; then the network
       HUD (ping, corrections).
    4. **Three shadow cascades**, point lights, dust motes, and a small
@@ -511,5 +524,5 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 **To resume, tell the next session:** "Read `aedans-playground/HANDOFF.md` on
 branch `claude/relaxed-cray-5kc2fl`, confirm `xvfb-run -a ctest --preset
 debug` passes (if configure cannot find a package, install the list in
-`README.md`; `xdotool` is needed for the e2e tests), then start §5 step 1.1
-(procedural materials), or the user's next request."
+`README.md`; `xdotool` is needed for the e2e tests), then start §5 step 1.3
+(bitmap-font HUD text), or the user's next request."

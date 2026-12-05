@@ -6,7 +6,7 @@
 //  first and goes last so that every other step, including a failed
 //  start-up, is recorded.
 //
-//  Usage: playground_app [--scene models|sprites] [--model PATH] [--environment PATH] [--frames N]
+//  Usage: playground_app [--scene models|sprites|surfaces] [--model PATH] [--environment PATH] [--frames N]
 //                        [--sprites N] [--verbose] [--log-file PATH]
 //                        [--server [--port N]] [--connect HOST[:PORT] [--headless]]
 //                        [--net-latency MS] [--net-loss PERCENT]
@@ -14,7 +14,9 @@
 //
 //  Demo scenes (app/Scene.h): the 3D one (glTF models, orbit and fly
 //  camera; ModelScene.h) by default, the 2D one (SpriteScene.h) with
-//  --scene sprites, and the network client (NetScene.h) with --connect.
+//  --scene sprites, Erebus Cradle's procedural surfaces and fog
+//  (SurfaceScene.h) with --scene surfaces, and the network client
+//  (NetScene.h) with --connect.
 //  --server, and --connect with --headless, open no window (Server.h).
 //
 //  Exit codes: 0 clean exit, 1 start-up or runtime failure (including any
@@ -26,6 +28,7 @@
 #include "Scene.h"
 #include "Server.h"
 #include "SpriteScene.h"
+#include "SurfaceScene.h"
 
 #include "playground/audio/AudioEngine.h"
 #include "playground/core/JobSystem.h"
@@ -52,7 +55,7 @@ namespace {
 using namespace playground;
 using log::Category;
 
-enum class SceneChoice : u8 { Models, Sprites };
+enum class SceneChoice : u8 { Models, Sprites, Surfaces };
 
 struct Options {
   u64 frames = 0;  // 0 = until the window is closed
@@ -77,10 +80,11 @@ struct Options {
 
 void printUsage() {
   std::puts(
-      "usage: playground_app [--scene models|sprites] [--model PATH] [--environment PATH] [--frames N]\n"
+      "usage: playground_app [--scene models|sprites|surfaces] [--model PATH] [--environment PATH] [--frames N]\n"
       "                      [--sprites N] [--verbose] [--log-file PATH] [--validation | --no-validation]\n"
       "  --scene models   3D glTF models with an orbit/fly camera (the default)\n"
       "  --scene sprites  the 2D demo: bouncing squares and a player to steer\n"
+      "  --scene surfaces Erebus Cradle's procedural surfaces under its fog (F toggles the fog)\n"
       "  --model PATH     show this glTF 2.0 file (.gltf or .glb) in the 3D scene\n"
       "  --environment PATH  light the 3D scene with this HDR panorama (.hdr) and show it as the sky\n"
       "  --server         run a dedicated server: no window, no GPU, 120 Hz simulation (Ctrl+C stops it)\n"
@@ -133,8 +137,10 @@ Result<Options> parseOptions(std::span<char*> args) {
         options.scene = SceneChoice::Models;
       } else if (*value == "sprites") {
         options.scene = SceneChoice::Sprites;
+      } else if (*value == "surfaces") {
+        options.scene = SceneChoice::Surfaces;
       } else {
-        return fail(Errc::InvalidArgument, "--scene expects models or sprites, got \"{}\"", *value);
+        return fail(Errc::InvalidArgument, "--scene expects models, sprites or surfaces, got \"{}\"", *value);
       }
     } else if (arg == "--server") {
       options.server = true;
@@ -337,6 +343,13 @@ int main(int argc, char** argv) {
     scene = std::move(*netScene);
   } else if (options->scene == SceneChoice::Sprites) {
     scene = std::make_unique<app::SpriteScene>(application, options->sprites, options->sceneFile, sound.get());
+  } else if (options->scene == SceneChoice::Surfaces) {
+    auto surfaceScene = app::SurfaceScene::create(renderer);
+    if (!surfaceScene) {
+      log::critical(Category::Engine, "surfaces scene could not start: {}", surfaceScene.error().message);
+      return 1;
+    }
+    scene = std::move(*surfaceScene);
   } else {
     auto modelScene = app::ModelScene::create(assets, renderer, jobs, options->model, options->environment,
                                               options->sceneFile, sound.get(),
@@ -393,6 +406,9 @@ int main(int argc, char** argv) {
 
   scene->logSummary();  // the end-to-end tests read it
   const int sceneExitCode = scene->exitCode();
+  // The scene goes while the renderer still exists: it may give meshes back
+  // (SurfaceScene). The loop has returned, so its callbacks are not called again.
+  scene.reset();
   application.setDebugUi(nullptr);
   debugUi.reset();      // ImGui's Vulkan side goes while the renderer still exists
   assets.clear();       // every GPU asset goes back to the renderer while it still exists

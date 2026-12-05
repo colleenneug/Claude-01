@@ -78,12 +78,48 @@ struct ResourceHandle {
 using MeshHandle = ResourceHandle<struct MeshTag>;
 using TextureHandle = ResourceHandle<struct TextureTag>;
 
-// glTF's metallic-roughness material (the PBR model most tools export).
+// How a surface gets its colour, roughness and bumps (render/shaders/pbr.frag).
+//
+//   Textured  glTF's metallic-roughness model: the textures below, times
+//             the factors. Everything loaded from a model file.
+//   The other five are Erebus Cradle's PROCEDURAL surfaces (ported from
+//   ../cpp/shaders/pbr.frag, same order as its MaterialType). They use no
+//   textures and no texture coordinates: the pattern is computed from the
+//   point's WORLD position and normal (triplanar noise), so any mesh can
+//   wear one and the pattern stays put as the mesh moves through it.
+//   baseColourFactor.rgb is the tint; metallicFactor and roughnessFactor
+//   are the starting values each surface varies.
+//     Armour    painted metal plates: a panel grid with grimy seams, a
+//               colour drift per plate, chipped paint showing bare metal
+//               (how much: `wear`).
+//     Terrain   two layers of stone, mixed by the weight in each vertex's
+//               uv.x (0 = the base layer, 1 = the second, warmer one;
+//               render/Primitives.h terrainPlane paints it), with fine
+//               bumps. Never metal.
+//     Emissive  unlit: emissiveFactor goes straight into the HDR image (it
+//               blooms when bright). No sun, no shadows, no reflections.
+//     Rock      bare stone with a strong bump. Never metal.
+//     Planet    a whole world, from the surface DIRECTION (the normal): low
+//               ground or sea (the tint) and continents (`secondaryColour`),
+//               banded by latitude, with ice caps reaching `capExtent` from
+//               the poles.
+//               For spheres; the pattern is the same at any size.
+//   Every surface but Emissive can also stretch its reflections along the
+//   world's vertical axis (`anisotropy`: brushed metal), and the procedural
+//   ones widen their roughness where the bumps change faster than a pixel
+//   (specular anti-aliasing), as Erebus Cradle does.
+enum class MaterialType : u8 { Textured, Armour, Terrain, Emissive, Rock, Planet };
+
+[[nodiscard]] constexpr bool isProcedural(MaterialType type) noexcept { return type != MaterialType::Textured; }
+
+// glTF's metallic-roughness material (the PBR model most tools export),
+// or one of Erebus Cradle's procedural surfaces (MaterialType above).
 // A texture left empty reads as its default: white for base colour and
 // metallic-roughness (so the factors apply unchanged), "straight out of the
 // surface" for the normal map.
 struct Material {
-  glm::vec4 baseColourFactor{1.0f};  // linear RGBA, multiplies the base colour texture
+  MaterialType type = MaterialType::Textured;
+  glm::vec4 baseColourFactor{1.0f};  // linear RGBA, multiplies the base colour texture; procedural: the tint
   f32 metallicFactor = 1.0f;         // 0 = plastic, wood, stone...; 1 = metal
   f32 roughnessFactor = 1.0f;        // 0 = mirror-smooth; 1 = fully matte
   f32 normalScale = 1.0f;            // how strongly the normal map bends the surface
@@ -93,6 +129,11 @@ struct Material {
   TextureHandle normal;
   TextureHandle metallicRoughness;  // glTF packing: roughness in green, metallic in blue
   TextureHandle emissive;           // multiplies emissiveFactor (sRGB colour)
+  // Procedural surfaces only (the defaults are Erebus Cradle's DrawItem's).
+  glm::vec3 secondaryColour{0.35f, 0.33f, 0.30f};  // Planet: the continents' colour (the tint is low ground)
+  f32 wear = 1.0f;                                 // Armour: how chipped the paint is, 0 (new) .. 1.6
+  f32 capExtent = 0.0f;                            // Planet: how far the ice caps reach, 0 (none) .. 1 (iced over)
+  f32 anisotropy = 0.0f;                           // 0 round highlights .. 1 stretched along world up
 };
 
 // One mesh to draw this frame.

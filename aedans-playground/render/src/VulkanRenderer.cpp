@@ -79,6 +79,7 @@
 #include "VulkanRenderer.h"
 
 #include "BrdfLut.h"
+#include "GpuLayout.h"
 
 #include "playground/core/Assert.h"
 #include "playground/core/Log.h"
@@ -159,21 +160,6 @@ static_assert(offsetof(SpriteGpu, rotation) == 16);
 static_assert(offsetof(SpriteGpu, colour) == 32);
 static_assert(sizeof(SpriteGpu) == 48);
 
-// Must match `struct MeshDraw` in mesh_common.glsl (std430).
-struct MeshDrawGpu {
-  glm::mat4 model;
-  glm::mat4 normalMatrix;  // a mat3 in a mat4: std430 would pad a mat3's columns anyway
-  glm::vec4 baseColourFactor;
-  glm::vec4 factors;    // metallic, roughness, normal scale, unused
-  glm::uvec4 textures;  // bindless slots: base colour, normal, metallic-roughness, emissive
-  glm::vec4 emissive;   // rgb: emissive factor
-};
-static_assert(offsetof(MeshDrawGpu, normalMatrix) == 64);
-static_assert(offsetof(MeshDrawGpu, baseColourFactor) == 128);
-static_assert(offsetof(MeshDrawGpu, factors) == 144);
-static_assert(offsetof(MeshDrawGpu, textures) == 160);
-static_assert(offsetof(MeshDrawGpu, emissive) == 176);
-static_assert(sizeof(MeshDrawGpu) == 192);
 
 // Must match the push_constant blocks in sprite.vert and mesh_common.glsl:
 // one GPU address, of the sprite buffer or of the mesh draw list. Both
@@ -184,21 +170,6 @@ struct DrawPushConstants {
 static_assert(sizeof(DrawPushConstants) == 8);
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
-// Must match the uniform block (set 0, binding 0) in frame.glsl (std140).
-// sprite.vert declares only the first member, which is allowed.
-struct FrameUniforms {
-  glm::mat4 viewProjection;         // world -> clip, reverse-Z
-  glm::mat4 inverseViewProjection;  // clip -> world (the sky)
-  glm::mat4 lightViewProjection;    // world -> the sun's shadow map
-  glm::vec4 cameraPosition;
-  glm::vec4 sunDirection;           // normalised
-  glm::vec4 sunColour;              // colour x intensity
-  glm::vec4 ambient;
-  glm::vec4 environment;            // intensity, last specular mip, unused, unused
-  glm::vec4 shadow;                 // on (0/1), normal offset (world units), strength, one texel (uv)
-};
-static_assert(offsetof(FrameUniforms, cameraPosition) == 192);
-static_assert(sizeof(FrameUniforms) == 288);
 
 // How long to wait for the GPU before calling it hung. Generous: a frame
 // that takes this long is a bug, not a slow frame.
@@ -1108,6 +1079,7 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
     // Normals need the inverse-transpose: under a non-uniform scale (a box
     // stretched along x) the plain matrix would tilt them off the surface.
     const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(instance.transform)));
+    const SurfaceGpu surface = packSurface(material);
     out[written] = MeshDrawGpu{
         .model = instance.transform,
         .normalMatrix = glm::mat4(normalMatrix),
@@ -1117,6 +1089,8 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
                      textureSlot(material.metallicRoughness, kWhiteTexture),
                      textureSlot(material.emissive, kWhiteTexture)},
         .emissive = glm::vec4(material.emissiveFactor, 0.0f),
+        .surface = surface.surface,
+        .secondaryColour = surface.secondaryColour,
     };
     frame.meshCommands.push_back({.vertices = mesh->vertexBuffer(), .indices = mesh->indexBuffer(),
                                   .indexCount = mesh->indexCount(), .castsShadow = instance.castsShadow});
@@ -1236,6 +1210,7 @@ Status VulkanRenderer::writeFrameUniforms(Frame& frame, const FrameData& frameDa
     shadow = {1.0f, frameData.shadows.normalOffset * projection.texelWorldSize,
               std::clamp(frameData.shadows.strength, 0.0f, 1.0f), 1.0f / static_cast<f32>(shadowMap_->size())};
   }
+  const FogGpu fog = packFog(frameData.fog, frameData.sun);
   const FrameUniforms uniforms{
       .viewProjection = viewProjection,
       .inverseViewProjection = glm::inverse(viewProjection),
@@ -1247,6 +1222,9 @@ Status VulkanRenderer::writeFrameUniforms(Frame& frame, const FrameData& frameDa
       .environment = {std::max(frameData.environmentIntensity, 0.0f),
                       static_cast<f32>(environment_.specularMips() - 1), 0.0f, 0.0f},
       .shadow = shadow,
+      .fogColour = fog.colour,
+      .fogShape = fog.shape,
+      .fogInscatter = fog.inscatter,
   };
   return frame.uniforms.write(std::as_bytes(std::span(&uniforms, 1)));
 }

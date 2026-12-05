@@ -17,6 +17,9 @@ layout(set = 0, binding = 0) uniform Frame {
   vec4 ambient;                // rgb: a flat fill light
   vec4 environment;            // x intensity on meshes, y last specular mip
   vec4 shadow;                 // x on (1) / off (0), y normal offset (world units), z strength, w one texel (uv)
+  vec4 fogColour;              // rgb colour, w on (1) / off (0)   (render/Fog.h, fog.glsl)
+  vec4 fogShape;               // x density, y height falloff, z base height, w start distance
+  vec4 fogInscatter;           // rgb the sun's colour x inscatter, w end distance (0 = none)
 } frame;
 
 // Set 1: every texture. Binding 0 is the bindless material array (pbr.frag);
