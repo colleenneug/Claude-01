@@ -105,7 +105,7 @@ class Image {
 };
 
 // Another view of `image`: a range of its mip levels and layers, seen as
-// `type`. For example one mip level of a cube map as a 2D array, so a
+// `type` (depth formats get a depth view). For example one mip level of a cube map as a 2D array, so a
 // compute shader can write its six faces.
 [[nodiscard]] Result<ImageView> createImageView(VkDevice device, const Image& image, VkImageViewType type,
                                                 u32 baseMip, u32 mipCount, u32 baseLayer, u32 layerCount);

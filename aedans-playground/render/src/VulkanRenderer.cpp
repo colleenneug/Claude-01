@@ -90,6 +90,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <span>
 #include <utility>
 
@@ -124,6 +125,18 @@ constexpr u32 kSkyVertSpirv[] = {
 };
 constexpr u32 kSkyFragSpirv[] = {
 #include "sky.frag.spv.inc"
+};
+constexpr u32 kParticleVertSpirv[] = {
+#include "particle.vert.spv.inc"
+};
+constexpr u32 kParticleFragSpirv[] = {
+#include "particle.frag.spv.inc"
+};
+constexpr u32 kOverlayVertSpirv[] = {
+#include "overlay.vert.spv.inc"
+};
+constexpr u32 kOverlayFragSpirv[] = {
+#include "overlay.frag.spv.inc"
 };
 
 // Set 1 bindings after the material array; must match frame.glsl.
@@ -161,14 +174,24 @@ static_assert(offsetof(SpriteGpu, colour) == 32);
 static_assert(sizeof(SpriteGpu) == 48);
 
 
-// Must match the push_constant blocks in sprite.vert and mesh_common.glsl:
-// one GPU address, of the sprite buffer or of the mesh draw list. Both
+// Must match the push_constant blocks in sprite.vert, particle.vert and
+// mesh_common.glsl: one GPU address (the sprite buffer, the particle buffer
+// or the mesh draw list) and, for shadow.vert, which cascade is drawn. Both
 // stages may read it (pbr.frag looks up its material).
 struct DrawPushConstants {
   VkDeviceAddress list;
+  u32 cascade = 0;
+  u32 unused = 0;
 };
-static_assert(sizeof(DrawPushConstants) == 8);
+static_assert(sizeof(DrawPushConstants) == 16);
 constexpr VkShaderStageFlags kPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
+// Must match the push_constant block in overlay.vert.
+struct OverlayPushConstants {
+  VkDeviceAddress rects;
+  glm::vec2 screen;
+};
+static_assert(sizeof(OverlayPushConstants) == 16);
 
 
 // How long to wait for the GPU before calling it hung. Generous: a frame
@@ -325,6 +348,14 @@ Status VulkanRenderer::createSwapchain(platform::Extent2D size) {
 
 namespace {
 
+// How a pipeline's output combines with what is already there.
+enum class Blend : u8 {
+  Off,            // replace
+  Alpha,          // src * srcAlpha + dst * (1 - srcAlpha): sprites, the HUD
+  NearestDepth,   // alpha only, min(src, dst): particles marking their depth for depth of field
+  Premultiplied,  // src + dst * (1 - srcAlpha), colour only: particles (alpha 0 = pure added light)
+};
+
 // What differs between the renderer's pipelines; everything else (dynamic
 // viewport, reverse-Z depth test, dynamic rendering) is shared.
 struct PipelineSpec {
@@ -334,8 +365,12 @@ struct PipelineSpec {
   const VkPipelineVertexInputStateCreateInfo* vertexInput;
   VkCullModeFlags cullMode;
   bool depthWrite;
-  bool blend;
-  bool encodeSrgb = false;  // fragment specialization constant 0 (sprite.frag on a _UNORM swapchain)
+  Blend blend;
+  // Fragment specialization constant 0; each shader gives it its own
+  // meaning: sprite.frag and overlay.frag encode sRGB (a _UNORM swapchain),
+  // particle.frag writes only its depth (the depth-of-field pass).
+  bool encodeSrgb = false;
+  bool depthTest = true;    // false: drawn over everything (the HUD)
 };
 
 Result<gpu::Pipeline> buildPipeline(VkDevice device, VkPipelineLayout layout, VkFormat colourFormat,
@@ -389,21 +424,28 @@ Result<gpu::Pipeline> buildPipeline(VkDevice device, VkPipelineLayout layout, Vk
   // layer keep their draw order.
   const VkPipelineDepthStencilStateCreateInfo depthState{
       .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-      .depthTestEnable = VK_TRUE,
+      .depthTestEnable = spec.depthTest ? VK_TRUE : VK_FALSE,
       .depthWriteEnable = spec.depthWrite ? VK_TRUE : VK_FALSE,
       .depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL,
   };
-  // Standard alpha blending: colour = src * srcAlpha + dst * (1 - srcAlpha).
+  // Alpha: colour = src * srcAlpha + dst * (1 - srcAlpha). Premultiplied:
+  // colour = src + dst * (1 - srcAlpha), and alpha left alone (in the HDR
+  // image it holds depth, for depth of field).
+  // NearestDepth: alpha only, min(src, dst): the nearer view depth wins.
+  const bool premultiplied = spec.blend == Blend::Premultiplied;
+  const bool nearest = spec.blend == Blend::NearestDepth;
+  constexpr VkColorComponentFlags kRgb = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
   const VkPipelineColorBlendAttachmentState blendAttachment{
-      .blendEnable = spec.blend ? VK_TRUE : VK_FALSE,
-      .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+      .blendEnable = spec.blend != Blend::Off ? VK_TRUE : VK_FALSE,
+      .srcColorBlendFactor = premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA,
       .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
       .colorBlendOp = VK_BLEND_OP_ADD,
       .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
       .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-      .alphaBlendOp = VK_BLEND_OP_ADD,
-      .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
-                        VK_COLOR_COMPONENT_A_BIT,
+      .alphaBlendOp = nearest ? VK_BLEND_OP_MIN : VK_BLEND_OP_ADD,
+      .colorWriteMask = nearest ? VkColorComponentFlags{VK_COLOR_COMPONENT_A_BIT}
+                        : premultiplied ? kRgb
+                                        : kRgb | VK_COLOR_COMPONENT_A_BIT,
   };
   const VkPipelineColorBlendStateCreateInfo colourBlend{
       .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
@@ -455,18 +497,19 @@ Result<gpu::Pipeline> buildPipeline(VkDevice device, VkPipelineLayout layout, Vk
 Status VulkanRenderer::createDescriptorLayouts() {
   const VkDevice device = context_.device().handle();
 
-  // Set 0: this frame's uniform buffer. The camera is read by the vertex
-  // shaders, the lights by the mesh fragment shader.
-  const VkDescriptorSetLayoutBinding frameBinding{
-      .binding = 0,
-      .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-      .descriptorCount = 1,
-      .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-  };
+  // Set 0: this frame's uniform buffer (binding 0) and point lights (binding
+  // 1, a storage buffer: an SSBO). The camera is read by the vertex shaders,
+  // the lights by the mesh fragment shader.
+  const std::array<VkDescriptorSetLayoutBinding, 2> frameBindings{{
+      {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 1,
+       .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT},
+      {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1,
+       .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+  }};
   const VkDescriptorSetLayoutCreateInfo frameInfo{
       .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-      .bindingCount = 1,
-      .pBindings = &frameBinding,
+      .bindingCount = static_cast<u32>(frameBindings.size()),
+      .pBindings = frameBindings.data(),
   };
   VkDescriptorSetLayout frameLayout = VK_NULL_HANDLE;
   if (Status s = gpu::check(vkCreateDescriptorSetLayout(device, &frameInfo, nullptr, &frameLayout),
@@ -543,6 +586,22 @@ Status VulkanRenderer::createDescriptorLayouts() {
     return s;
   }
   pipelineLayout_ = gpu::PipelineLayout(device, layout);
+
+  // The HUD reads nothing but its rectangles' address and the screen size.
+  const VkPushConstantRange overlayPush{.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .offset = 0,
+                                        .size = sizeof(OverlayPushConstants)};
+  const VkPipelineLayoutCreateInfo overlayInfo{
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+      .pushConstantRangeCount = 1,
+      .pPushConstantRanges = &overlayPush,
+  };
+  VkPipelineLayout overlayLayout = VK_NULL_HANDLE;
+  if (Status s = gpu::check(vkCreatePipelineLayout(device, &overlayInfo, nullptr, &overlayLayout),
+                            "vkCreatePipelineLayout (overlay)");
+      !s) {
+    return s;
+  }
+  overlayLayout_ = gpu::PipelineLayout(device, overlayLayout);
   return {};
 }
 
@@ -576,24 +635,24 @@ Status VulkanRenderer::createPipeline(VkFormat colourFormat) {
   auto mesh = buildPipeline(device, pipelineLayout_.get(), kHdrFormat,
                             {.vertexSpirv = kMeshVertSpirv, .fragmentSpirv = kMeshFragSpirv, .name = "mesh",
                              .vertexInput = &meshVertices, .cullMode = VK_CULL_MODE_BACK_BIT, .depthWrite = true,
-                             .blend = false});
+                             .blend = Blend::Off});
   if (!mesh) return tl::unexpected(std::move(mesh.error()));
   auto doubleSided = buildPipeline(device, pipelineLayout_.get(), kHdrFormat,
                                    {.vertexSpirv = kMeshVertSpirv, .fragmentSpirv = kMeshFragSpirv,
                                     .name = "double-sided mesh", .vertexInput = &meshVertices,
-                                    .cullMode = VK_CULL_MODE_NONE, .depthWrite = true, .blend = false});
+                                    .cullMode = VK_CULL_MODE_NONE, .depthWrite = true, .blend = Blend::Off});
   if (!doubleSided) return tl::unexpected(std::move(doubleSided.error()));
   // 2D sprites: drawn whichever way they face. The translucent pipeline is
   // the same without depth writes.
   auto opaque = buildPipeline(device, pipelineLayout_.get(), colourFormat,
                               {.vertexSpirv = kSpriteVertSpirv, .fragmentSpirv = kSpriteFragSpirv,
                                .name = "opaque sprites", .vertexInput = &noVertices, .cullMode = VK_CULL_MODE_NONE,
-                               .depthWrite = true, .blend = true, .encodeSrgb = encode});
+                               .depthWrite = true, .blend = Blend::Alpha, .encodeSrgb = encode});
   if (!opaque) return tl::unexpected(std::move(opaque.error()));
   auto blended = buildPipeline(device, pipelineLayout_.get(), colourFormat,
                                {.vertexSpirv = kSpriteVertSpirv, .fragmentSpirv = kSpriteFragSpirv,
                                 .name = "translucent sprites", .vertexInput = &noVertices,
-                                .cullMode = VK_CULL_MODE_NONE, .depthWrite = false, .blend = true,
+                                .cullMode = VK_CULL_MODE_NONE, .depthWrite = false, .blend = Blend::Alpha,
                                 .encodeSrgb = encode});
   if (!blended) return tl::unexpected(std::move(blended.error()));
 
@@ -602,8 +661,32 @@ Status VulkanRenderer::createPipeline(VkFormat colourFormat) {
   auto sky = buildPipeline(device, pipelineLayout_.get(), kHdrFormat,
                            {.vertexSpirv = kSkyVertSpirv, .fragmentSpirv = kSkyFragSpirv, .name = "sky",
                             .vertexInput = &noVertices, .cullMode = VK_CULL_MODE_NONE, .depthWrite = false,
-                            .blend = false});
+                            .blend = Blend::Off});
   if (!sky) return tl::unexpected(std::move(sky.error()));
+  // Particles: after the meshes and the sky, depth-tested, never writing depth.
+  auto particles = buildPipeline(device, pipelineLayout_.get(), kHdrFormat,
+                                 {.vertexSpirv = kParticleVertSpirv, .fragmentSpirv = kParticleFragSpirv,
+                                  .name = "particles", .vertexInput = &noVertices, .cullMode = VK_CULL_MODE_NONE,
+                                  .depthWrite = false, .blend = Blend::Premultiplied});
+  if (!particles) return tl::unexpected(std::move(particles.error()));
+  // ...and again, writing only their view depth (where they are solid), so
+  // depth of field blurs a mote in front of the sky by its own distance.
+  auto particleDepth = buildPipeline(device, pipelineLayout_.get(), kHdrFormat,
+                                     {.vertexSpirv = kParticleVertSpirv, .fragmentSpirv = kParticleFragSpirv,
+                                      .name = "particle depth", .vertexInput = &noVertices,
+                                      .cullMode = VK_CULL_MODE_NONE, .depthWrite = false,
+                                      .blend = Blend::NearestDepth, .encodeSrgb = true});
+  if (!particleDepth) return tl::unexpected(std::move(particleDepth.error()));
+  // The HUD: over everything, onto the swapchain.
+  auto overlay = buildPipeline(device, overlayLayout_.get(), colourFormat,
+                               {.vertexSpirv = kOverlayVertSpirv, .fragmentSpirv = kOverlayFragSpirv,
+                                .name = "overlay", .vertexInput = &noVertices, .cullMode = VK_CULL_MODE_NONE,
+                                .depthWrite = false, .blend = Blend::Alpha, .encodeSrgb = encode,
+                                .depthTest = false});
+  if (!overlay) return tl::unexpected(std::move(overlay.error()));
+  particlePipeline_ = std::move(*particles);
+  particleDepthPipeline_ = std::move(*particleDepth);
+  overlayPipeline_ = std::move(*overlay);
   skyPipeline_ = std::move(*sky);
   meshPipeline_ = std::move(*mesh);  // replaces (and destroys) any old ones
   doubleSidedPipeline_ = std::move(*doubleSided);
@@ -612,8 +695,8 @@ Status VulkanRenderer::createPipeline(VkFormat colourFormat) {
   if (Status s = post_->buildComposite(colourFormat); !s) return s;
   if (Status s = shadowMap_->buildPipeline(pipelineLayout_.get()); !s) return s;
   pipelineFormat_ = colourFormat;
-  log::info(Category::Render, "pipelines built: mesh, double-sided mesh and sky into the HDR target; shadow map; "
-            "sprites and composite for {} ({})", gpu::describe(colourFormat),
+  log::info(Category::Render, "pipelines built: mesh, double-sided mesh, sky and particles into the HDR target; "
+            "shadow map; sprites, composite and HUD for {} ({})", gpu::describe(colourFormat),
             encode ? "the shaders encode sRGB" : "the swapchain encodes sRGB");
   return {};
 }
@@ -790,16 +873,27 @@ Status VulkanRenderer::createFrameResources() {
                                                                .debugName = "frame uniforms"});
     if (!uniforms) return tl::unexpected(std::move(uniforms.error()));
     frame.uniforms = std::move(*uniforms);
+
+    // Point lights: a fixed size (kMaxPointLights), so the descriptor below never changes.
+    auto lights = gpu::Buffer::create(context_.allocator(), {.sizeBytes = u64{kMaxPointLights} * sizeof(PointLightGpu),
+                                                             .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                                             .memory = gpu::MemoryKind::HostVisible,
+                                                             .debugName = "point lights"});
+    if (!lights) return tl::unexpected(std::move(lights.error()));
+    frame.pointLights = std::move(*lights);
   }
 
   // One descriptor set per frame in flight, each pointing at that frame's
-  // uniform buffer. Written once: the buffers never move.
-  const VkDescriptorPoolSize poolSize{.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = kFramesInFlight};
+  // uniform buffer and point lights. Written once: the buffers never move.
+  const std::array<VkDescriptorPoolSize, 2> poolSizes{{
+      {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = kFramesInFlight},
+      {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = kFramesInFlight},
+  }};
   const VkDescriptorPoolCreateInfo poolCreateInfo{
       .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
       .maxSets = kFramesInFlight,
-      .poolSizeCount = 1,
-      .pPoolSizes = &poolSize,
+      .poolSizeCount = static_cast<u32>(poolSizes.size()),
+      .pPoolSizes = poolSizes.data(),
   };
   VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
   if (Status s = gpu::check(vkCreateDescriptorPool(device, &poolCreateInfo, nullptr, &descriptorPool),
@@ -825,15 +919,15 @@ Status VulkanRenderer::createFrameResources() {
     frames_[i].descriptorSet = sets[i];
     const VkDescriptorBufferInfo bufferInfo{.buffer = frames_[i].uniforms.handle(), .offset = 0,
                                             .range = sizeof(FrameUniforms)};
-    const VkWriteDescriptorSet write{
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstSet = sets[i],
-        .dstBinding = 0,
-        .descriptorCount = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        .pBufferInfo = &bufferInfo,
-    };
-    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    const VkDescriptorBufferInfo lightsInfo{.buffer = frames_[i].pointLights.handle(), .offset = 0,
+                                            .range = VK_WHOLE_SIZE};
+    const std::array<VkWriteDescriptorSet, 2> writes{{
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[i], .dstBinding = 0, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bufferInfo},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[i], .dstBinding = 1, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &lightsInfo},
+    }};
+    vkUpdateDescriptorSets(device, static_cast<u32>(writes.size()), writes.data(), 0, nullptr);
   }
   return {};
 }
@@ -877,6 +971,10 @@ Status VulkanRenderer::renderFrame(const FrameTime& /*time*/, const FrameData& f
   }
   if (Status s = gpu::check(waited, "vkWaitForFences"); !s) return s;
 
+  // Refused before an image is acquired: a frame that gives up after
+  // acquiring would leave the image and its semaphore hanging.
+  if (Status s = checkLimits(frameData); !s) return s;
+
   // 2. ACQUIRE an image.
   u32 imageIndex = 0;
   const VkResult acquired = vkAcquireNextImageKHR(device, swapchain_->handle(), kGpuTimeoutNs,
@@ -905,6 +1003,9 @@ Status VulkanRenderer::renderFrame(const FrameTime& /*time*/, const FrameData& f
   // buffers and uniforms, so it is safe to overwrite (or replace) them.
   if (Status s = writeSprites(frame, frameData); !s) return s;
   if (Status s = writeMeshes(frame, frameData); !s) return s;
+  if (Status s = writePointLights(frame, frameData); !s) return s;
+  if (Status s = writeParticles(frame, frameData); !s) return s;
+  if (Status s = writeOverlay(frame, frameData); !s) return s;
   if (Status s = writeFrameUniforms(frame, frameData); !s) return s;
   if (Status s = prepareCapture(frame); !s) return s;
 
@@ -1036,11 +1137,21 @@ u32 VulkanRenderer::textureSlot(TextureHandle texture, u32 fallback) noexcept {
   return texture.index >= kDefaultTextureCount && textures_.get(texture) != nullptr ? texture.index : fallback;
 }
 
+// Every per-frame list against what its buffers can ever hold.
+Status VulkanRenderer::checkLimits(const FrameData& frameData) {
+  const auto over = [](usize count, usize limit, std::string_view what) -> Status {
+    if (count <= limit) return {};
+    return fail(Errc::InvalidArgument, "{} {} in one frame; the renderer's limit is {}", count, what, limit);
+  };
+  if (Status s = over(frameData.sprites.size(), kMaxSprites, "sprites"); !s) return s;
+  if (Status s = over(frameData.meshes.size(), kMaxMeshDraws, "meshes"); !s) return s;
+  if (Status s = over(frameData.pointLights.size(), kMaxPointLights, "point lights"); !s) return s;
+  if (Status s = over(frameData.particles.size(), kMaxParticles, "particles"); !s) return s;
+  return over(frameData.overlay.size(), kMaxOverlayRects, "HUD rectangles");
+}
+
 Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
   const usize count = frameData.meshes.size();
-  if (count > kMaxMeshDraws) {
-    return fail(Errc::InvalidArgument, "{} meshes in one frame; the renderer's limit is {}", count, kMaxMeshDraws);
-  }
   frame.meshCommands.clear();
   frame.singleSidedCount = 0;
   lastMeshDraws_ = 0;
@@ -1092,9 +1203,11 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
         .surface = surface.surface,
         .secondaryColour = surface.secondaryColour,
     };
+    const Aabb worldBounds = mesh->bounds().transformed(instance.transform);
     frame.meshCommands.push_back({.vertices = mesh->vertexBuffer(), .indices = mesh->indexBuffer(),
-                                  .indexCount = mesh->indexCount(), .castsShadow = instance.castsShadow});
-    lastSceneBounds_.add(mesh->bounds().transformed(instance.transform));
+                                  .indexCount = mesh->indexCount(), .castsShadow = instance.castsShadow,
+                                  .bounds = worldBounds});
+    lastSceneBounds_.add(worldBounds);
     lastShadowCasters_ += instance.castsShadow ? 1 : 0;
     ++written;
   }
@@ -1102,6 +1215,60 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
   lastMeshDraws_ = written;
   lastDrawCalls_ += written;
   return frame.meshDraws.flush(0, u64{written} * sizeof(MeshDrawGpu));
+}
+
+Status VulkanRenderer::ensureCapacity(gpu::Buffer& buffer, u64 count, u64 elementBytes, u64 initialCount,
+                                      const char* name) {
+  const u64 needed = std::max(count, initialCount) * elementBytes;
+  if (buffer.size() >= needed) return {};
+  u64 capacity = std::max(buffer.size() / elementBytes, initialCount);
+  while (capacity * elementBytes < needed) capacity *= 2;
+  auto grown = gpu::Buffer::create(context_.allocator(),
+                                   {.sizeBytes = capacity * elementBytes,
+                                    .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                    .memory = gpu::MemoryKind::HostVisible,
+                                    .debugName = name});
+  if (!grown) return tl::unexpected(std::move(grown.error()));
+  buffer = std::move(*grown);  // the old one goes: the frame's fence says the GPU is done with it
+  log::debug(Category::Render, "{} buffer for frame slot {} now holds {}", name, frameIndex_, capacity);
+  return {};
+}
+
+Status VulkanRenderer::writePointLights(Frame& frame, const FrameData& frameData) {
+  const usize count = frameData.pointLights.size();
+  lastPointLights_ = static_cast<u32>(count);
+  if (count == 0) return {};
+  auto* out = reinterpret_cast<PointLightGpu*>(frame.pointLights.mapped().data());
+  for (usize i = 0; i < count; ++i) out[i] = packPointLight(frameData.pointLights[i]);
+  return frame.pointLights.flush(0, count * sizeof(PointLightGpu));
+}
+
+Status VulkanRenderer::writeParticles(Frame& frame, const FrameData& frameData) {
+  const usize count = frameData.particles.size();
+  frame.particleCount = static_cast<u32>(count);
+  lastParticles_ = frame.particleCount;
+  if (count == 0) return {};
+  if (Status s = ensureCapacity(frame.particles, count, sizeof(ParticleGpu), kInitialParticleCapacity, "particles");
+      !s) {
+    return s;
+  }
+  auto* out = reinterpret_cast<ParticleGpu*>(frame.particles.mapped().data());
+  for (usize i = 0; i < count; ++i) out[i] = packParticle(frameData.particles[i]);
+  return frame.particles.flush(0, count * sizeof(ParticleGpu));
+}
+
+Status VulkanRenderer::writeOverlay(Frame& frame, const FrameData& frameData) {
+  const usize count = frameData.overlay.size();
+  frame.overlayCount = static_cast<u32>(count);
+  lastOverlayRects_ = frame.overlayCount;
+  if (count == 0) return {};
+  if (Status s = ensureCapacity(frame.overlay, count, sizeof(OverlayRectGpu), kInitialOverlayCapacity, "HUD");
+      !s) {
+    return s;
+  }
+  auto* out = reinterpret_cast<OverlayRectGpu*>(frame.overlay.mapped().data());
+  for (usize i = 0; i < count; ++i) out[i] = packOverlayRect(frameData.overlay[i]);
+  return frame.overlay.flush(0, count * sizeof(OverlayRectGpu));
 }
 
 u32 VulkanRenderer::spriteCapacity() const noexcept {
@@ -1112,9 +1279,6 @@ u32 VulkanRenderer::spriteCapacity() const noexcept {
 
 Status VulkanRenderer::writeSprites(Frame& frame, const FrameData& frameData) {
   const usize count = frameData.sprites.size();
-  if (count > kMaxSprites) {
-    return fail(Errc::InvalidArgument, "{} sprites in one frame; the renderer's limit is {}", count, kMaxSprites);
-  }
   lastSpriteCount_ = static_cast<u32>(count);
 
 
@@ -1197,31 +1361,68 @@ Status VulkanRenderer::writeFrameUniforms(Frame& frame, const FrameData& frameDa
   frame.drawShadows = frame.useHdr && frameData.shadows.enabled && lastShadowCasters_ > 0;
   frame.shadows = frameData.shadows;
   frame.bloom = frameData.bloom;
+  frame.depthOfField = frameData.depthOfField;
   frame.exposure = frameData.exposure;
   frame.toneMap = frameData.toneMap;
+  if (frame.useHdr && frame.particleCount > 0) {
+    lastDrawCalls_ += frame.depthOfField.enabled ? 2 : 1;  // + their depth, for depth of field
+  }
+  if (frame.overlayCount > 0) ++lastDrawCalls_;
   lastFrameUsedHdr_ = frame.useHdr;
 
-  glm::vec4 shadow{0.0f};
+  const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
+  const ViewFrustum view = viewFrustum(inverseViewProjection, frameData.cameraPosition);
+  ShadowGpu shadow;
+  lastCascadeCasterDraws_.fill(0);
   if (frame.drawShadows) {
-    const Aabb& bounds = frameData.shadows.bounds ? *frameData.shadows.bounds : lastSceneBounds_;
-    const ShadowProjection projection =
-        directionalShadowMatrix(frameData.sun.direction, bounds, shadowMap_->size());
-    lastLightViewProjection_ = projection.viewProjection;
-    shadow = {1.0f, frameData.shadows.normalOffset * projection.texelWorldSize,
-              std::clamp(frameData.shadows.strength, 0.0f, 1.0f), 1.0f / static_cast<f32>(shadowMap_->size())};
+    const u32 mapSize = shadowMap_->size();
+    if (frameData.shadows.cascades <= 1) {
+      // One map round the scene (or the given bounds), used at every depth.
+      const Aabb& bounds = frameData.shadows.bounds ? *frameData.shadows.bounds : lastSceneBounds_;
+      lastCascades_ = CascadedShadows{.count = 1};
+      lastCascades_.cascades[0] = directionalShadowMatrix(frameData.sun.direction, bounds, mapSize);
+      lastCascades_.splits = {view.nearDepth, std::numeric_limits<f32>::max(), 0.0f, 0.0f};
+    } else {
+      lastCascades_ = cascadedShadowMatrices(frameData.sun.direction, view, frameData.shadows.cascades,
+                                             frameData.shadows.maxDistance, frameData.shadows.splitLambda,
+                                             lastSceneBounds_, mapSize);
+    }
+    frame.cascades = lastCascades_.count;
+    shadow = packShadows(frameData.shadows, lastCascades_, mapSize);
+    // Which cascades each caster lands in: its box against each map's
+    // square (depth is not checked: every caster is inside the depth range).
+    for (MeshCommand& command : frame.meshCommands) {
+      command.cascadeMask = 0;
+      if (!command.castsShadow) continue;
+      for (u32 c = 0; c < frame.cascades; ++c) {
+        const Aabb inMap = command.bounds.transformed(lastCascades_.cascades[c].viewProjection);
+        if (inMap.max.x >= -1.0f && inMap.min.x <= 1.0f && inMap.max.y >= -1.0f && inMap.min.y <= 1.0f) {
+          command.cascadeMask |= 1u << c;
+          ++lastCascadeCasterDraws_[c];
+        }
+      }
+    }
+    shadow.shadow.x = 1.0f;
+  } else {
+    shadow.shadow.x = 0.0f;
   }
   const FogGpu fog = packFog(frameData.fog, frameData.sun);
   const FrameUniforms uniforms{
       .viewProjection = viewProjection,
-      .inverseViewProjection = glm::inverse(viewProjection),
-      .lightViewProjection = lastLightViewProjection_,
+      .inverseViewProjection = inverseViewProjection,
+      .shadowViewProjection = shadow.viewProjection,
       .cameraPosition = glm::vec4(frameData.cameraPosition, 1.0f),
+      .cameraForward = glm::vec4(view.forward, 0.0f),
+      .cameraRight = glm::vec4(view.right, 0.0f),
+      .cameraUp = glm::vec4(view.up, 0.0f),
       .sunDirection = glm::vec4(length > 0.0f ? towards / length : glm::vec3(0.0f, -1.0f, 0.0f), 0.0f),
       .sunColour = glm::vec4(frameData.sun.colour * frameData.sun.intensity, 0.0f),
       .ambient = glm::vec4(frameData.ambient, 0.0f),
       .environment = {std::max(frameData.environmentIntensity, 0.0f),
-                      static_cast<f32>(environment_.specularMips() - 1), 0.0f, 0.0f},
-      .shadow = shadow,
+                      static_cast<f32>(environment_.specularMips() - 1), static_cast<f32>(lastPointLights_), 0.0f},
+      .shadow = shadow.shadow,
+      .cascadeSplits = shadow.splits,
+      .cascadeOffset = shadow.offset,
       .fogColour = fog.colour,
       .fogShape = fog.shape,
       .fogInscatter = fog.inscatter,
@@ -1311,8 +1512,11 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
   };
   // Mesh draws: buffers rebound only when the mesh changes; firstInstance =
   // i makes gl_InstanceIndex = i, the draw's entry in the meshDraws buffer.
-  const auto drawMeshes = [&](bool castersOnly, bool switchToDoubleSided) {
-    const DrawPushConstants push{.list = frameSlot.meshDraws.deviceAddress()};
+  // With a cascade: only the shadow casters that land in that cascade's map.
+  constexpr u32 kAllMeshes = ~0u;
+  const auto drawMeshes = [&](u32 cascade, bool switchToDoubleSided) {
+    const DrawPushConstants push{.list = frameSlot.meshDraws.deviceAddress(),
+                                 .cascade = cascade == kAllMeshes ? 0u : cascade};
     vkCmdPushConstants(commands, pipelineLayout_.get(), kPushStages, 0, sizeof(push), &push);
     VkBuffer bound = VK_NULL_HANDLE;
     for (u32 i = 0; i < frameSlot.meshCommands.size(); ++i) {
@@ -1320,7 +1524,7 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
       if (switchToDoubleSided && i == frameSlot.singleSidedCount) {  // same layout: sets and push stay bound
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, doubleSidedPipeline_.get());
       }
-      if (castersOnly && !draw.castsShadow) continue;
+      if (cascade != kAllMeshes && (draw.cascadeMask & (1u << cascade)) == 0) continue;
       if (draw.vertices != bound) {
         const VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(commands, 0, 1, &draw.vertices, &offset);
@@ -1341,11 +1545,12 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
                   VK_IMAGE_ASPECT_DEPTH_BIT);
 
   if (frameSlot.useHdr) {
-    // 1. THE SHADOW MAP: every shadow-casting mesh, as the sun sees it.
+    // 1. THE SHADOW MAPS: for each cascade, the shadow casters in its
+    // square, as the sun sees them.
     if (frameSlot.drawShadows) {
-      shadowMap_->record(commands, frameSlot.shadows, [&](VkCommandBuffer) {
+      shadowMap_->record(commands, frameSlot.shadows, frameSlot.cascades, [&](VkCommandBuffer, u32 cascade) {
         bindSceneSets();
-        drawMeshes(/*castersOnly=*/true, /*switchToDoubleSided=*/false);
+        drawMeshes(cascade, /*switchToDoubleSided=*/false);
       });
     }
 
@@ -1361,8 +1566,10 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        // Linear: the composite passes it through. Alpha is the pixel's view
+        // depth (depth of field): where nothing is drawn, as far as the sky.
         .clearValue = {.color = {.float32 = {desc_.clearColour[0], desc_.clearColour[1], desc_.clearColour[2],
-                                             desc_.clearColour[3]}}},  // linear: the composite passes it through
+                                             kSkyDepth}}},
     };
     const VkRenderingAttachmentInfo sceneDepth{
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
@@ -1384,11 +1591,23 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
     bindSceneSets();
     if (!frameSlot.meshCommands.empty()) {
       vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, meshPipeline_.get());
-      drawMeshes(/*castersOnly=*/false, /*switchToDoubleSided=*/true);
+      drawMeshes(kAllMeshes, /*switchToDoubleSided=*/true);
     }
     if (frameSlot.drawSky) {
       vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_.get());
       vkCmdDraw(commands, 3, 1, 0, 0);
+    }
+    // PARTICLES, last: they write no depth, so anything drawn after them
+    // (the sky) would paint over them. 6 vertices per particle, one draw.
+    if (frameSlot.particleCount > 0) {
+      vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, particlePipeline_.get());
+      const DrawPushConstants push{.list = frameSlot.particles.deviceAddress()};
+      vkCmdPushConstants(commands, pipelineLayout_.get(), kPushStages, 0, sizeof(push), &push);
+      vkCmdDraw(commands, 6, frameSlot.particleCount, 0, 0);
+      if (frameSlot.depthOfField.enabled) {
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, particleDepthPipeline_.get());
+        vkCmdDraw(commands, 6, frameSlot.particleCount, 0, 0);
+      }
     }
     vkCmdEndRendering(commands);
     transitionImage(commands, hdr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -1404,9 +1623,11 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
 
     // 3. BLOOM: the bright parts, down the mip chain and back up.
     if (frameSlot.bloom.enabled) post_->recordBloom(commands, frameSlot.bloom);
+    // 4. DEPTH OF FIELD: the half-size blur the composite blends in.
+    if (frameSlot.depthOfField.enabled) post_->recordDepthOfField(commands, frameSlot.depthOfField);
   }
 
-  // 4. THE SWAPCHAIN IMAGE: the composite (HDR + bloom -> exposure -> tone
+  // 5. THE SWAPCHAIN IMAGE: the composite (HDR + bloom -> exposure -> tone
   // map -> sRGB), then the sprites, untouched by tone mapping, against the
   // scene's depth. UNDEFINED -> COLOR_ATTACHMENT_OPTIMAL: its old contents
   // do not matter. The source stage is the one the acquire semaphore waits
@@ -1442,7 +1663,9 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
   vkCmdBeginRendering(commands, &rendering);
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
-  if (frameSlot.useHdr) post_->recordComposite(commands, frameSlot.exposure, frameSlot.toneMap, frameSlot.bloom);
+  if (frameSlot.useHdr) {
+    post_->recordComposite(commands, frameSlot.exposure, frameSlot.toneMap, frameSlot.bloom, frameSlot.depthOfField);
+  }
 
   // SPRITES: at most TWO draws for every sprite: 6 vertices (two
   // triangles) per instance, one instance per sprite; opaque instances
@@ -1459,6 +1682,15 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
       vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, blendedPipeline_.get());
       vkCmdDraw(commands, 6, frameSlot.blendedCount, 0, frameSlot.opaqueCount);
     }
+  }
+
+  // THE HUD (render/Overlay.h): every rectangle in one draw, over the scene
+  // and the sprites, no depth test.
+  if (frameSlot.overlayCount > 0) {
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, overlayPipeline_.get());
+    const OverlayPushConstants push{.rects = frameSlot.overlay.deviceAddress(), .screen = {width, height}};
+    vkCmdPushConstants(commands, overlayLayout_.get(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+    vkCmdDraw(commands, 6, frameSlot.overlayCount, 0, 0);
   }
 
   // THE DEVELOPER UI, last, over everything: after tone mapping, so its

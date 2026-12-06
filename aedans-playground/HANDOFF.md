@@ -10,15 +10,18 @@ long-term plan is in `ROADMAP.md`; how to build, run and troubleshoot is in
   and to host **Erebus Cradle**, the OpenGL 4.1 game in `../cpp/` (about
   22,500 lines, with 36 missions and 125 weapons in `../cpp/content`).
 - **Where:** repository `colleenneug/Claude-01`, folder `aedans-playground/`,
-  branch `claude/relaxed-cray-5kc2fl`. There are 40 commits, from `d065ae6`
+  branch `claude/relaxed-cray-5kc2fl`. There are 42 commits, from `d065ae6`
   (2026-11-15) to this one. No pull request is open.
 
 **Verified at this snapshot** (a clean rebuild of `7ea77ea`; `8d462fc`
-changed only this file). **Since then:** procedural surfaces and fog
-(Visual Parity steps 1 and 2) added 3 tests: debug **35/35**, 0 warnings,
-0 validation messages. gpu_tests once failed to open the Xvfb display in a
-full run (Xvfb resets when its last window closes); it then passed 3 out
-of 3 times on its own and in a second full run.
+changed only this file). **Since then:** Visual Parity steps 1 and 2
+(procedural surfaces, fog; `d106dd4`) added 3 tests, and steps 3 and 4
+(pixel-font HUD, point lights, 3 shadow cascades, depth of field,
+particles; this commit) 2 more: debug **37/37** (26 doctest suites, 333
+test cases), 0 warnings, 0 validation errors or warnings. gpu_tests once
+failed to open the Xvfb display in a full run (Xvfb resets when its last
+window closes); it then passed 3 out of 3 times on its own and in a second
+full run.
 
 | Check | Result |
 |---|---|
@@ -41,9 +44,11 @@ of 3 times on its own and in a second full run.
 | Docs (`*.md`) | ~1,900 |
 | Tools (`make_demo_assets.py`) | ~370 |
 
-Per library (C++): core 1,187 · platform 761 · gpu 2,745 · ecs 448 ·
-render 4,062 (+787 GLSL) · engine 5,032 · net 954 · physics 947 · audio 655 ·
-game 2,272 · app 2,017.
+Per library (C++), at `8d462fc`: core 1,187 · platform 761 · gpu 2,745 ·
+ecs 448 · render 4,062 (+787 GLSL) · engine 5,032 · net 954 · physics 947 ·
+audio 655 · game 2,272 · app 2,017. After Visual Parity steps 1–4: render
+5,486 (+1,451 GLSL in 25 files), engine 5,282, gpu 2,762, app 2,357, tests
+9,866.
 
 Vendored, not counted: Jolt Physics 5.3.0, Dear ImGui 1.91.9b, miniaudio
 0.11.21, VMA 3.3.0, `tl::expected`.
@@ -151,9 +156,10 @@ Shutdown runs in reverse.
    - the camera controller runs, or the cutscene camera with its eased
      handoff;
    - `audioSystem` moves the listener and voices and applies Doppler;
-   - the UI and HUD are recorded.
+   - the developer UI is recorded (F1).
 4. **Extract.** What is visible is copied into `FrameData`, blended by
-   alpha. The renderer never reads the ECS.
+   alpha (meshes, lamps, particles). Then `Scene::drawHud` adds the HUD's
+   rectangles (`FrameData::overlay`). The renderer never reads the ECS.
 5. **Render.**
 
 Worker threads decode assets and run Jolt's jobs.
@@ -163,29 +169,44 @@ Worker threads decode assets and run Jolt's jobs.
 Two frames are in flight. Each frame:
 1. Wait on the slot's fence, acquire an image, and free resources retired
    two frames ago.
-2. Write the draw list (224 B per mesh instance), sorted sprites and
-   uniforms into persistently mapped buffers.
-3. **Shadow pass:** a 2048² `D32` depth-only pass from the sun. The box is
-   fitted round the scene's bounding sphere, snapped to texels, with
-   reverse-Z bias.
+   Over-limit lists (meshes, sprites, 256 lamps, particles, HUD
+   rectangles) are refused before the acquire.
+2. Write the draw list (224 B per mesh instance), sorted sprites, lamps
+   (32 B each), particles (48 B), HUD rectangles (32 B) and uniforms into
+   persistently mapped buffers.
+3. **Shadow pass:** 1 to 3 layers of a 2048² `D32` array, depth only, from
+   the sun. One layer: the box is fitted round the scene's bounding
+   sphere. Cascades: each slice of the view gets its own sphere-fitted
+   box, reaching back to every caster; each mesh is drawn only into the
+   cascades it overlaps. Snapped to texels, reverse-Z bias.
 4. **HDR scene pass** (`RGBA16F` + depth). One indexed draw per mesh, with
    per-draw data read by GPU address and bindless textures. Shading:
    - Cook-Torrance GGX with normal maps;
-   - sun × shadow visibility (normal offset, 3×3 PCF, edge fade);
+   - sun × shadow visibility (normal offset, 3×3 PCF, edge fade;
+     cascades cross-faded);
+   - point lights from a storage buffer (windowed inverse-square, zero
+     at `range`);
    - IBL: irradiance, plus prefiltered specular × the BRDF table;
    - emissive;
    - Erebus Cradle's **procedural surfaces** (`MaterialType`: Armour,
      Terrain, Emissive, Rock, Planet) from world position, no textures;
    - **height and distance fog**, integrated exactly along the view ray.
 
-   Then the sky (environment cube and the sun's disk).
+   The HDR alpha channel holds each pixel's view depth (for depth of
+   field). Then the sky (environment cube and the sun's disk; depth "far"),
+   then **particles** (one instanced draw, premultiplied blend, depth
+   tested, no depth write; with depth of field, a second draw writes their
+   depth with a MIN blend).
 5. **Bloom:** a half-size mip chain. Going down: a soft-knee threshold,
-   Karis average and 13-tap filters. Going up: tent filters.
+   Karis average and 13-tap filters. Going up: tent filters. **Depth of
+   field:** a half-size 12-tap blur, weighted by each pixel's distance.
 6. **Swapchain pass:**
-   - **composite:** HDR + bloom → exposure → ACES or PBR Neutral → sRGB
-     encoded once;
+   - **composite:** HDR (mixed with the blur by distance) + bloom →
+     exposure → ACES or PBR Neutral → sRGB encoded once;
    - **sprites**, depth-tested against the scene;
-   - **ImGui overlay:** developer UI, HUD, letterbox, subtitles.
+   - **HUD:** one instanced draw of screen rectangles (pixel-font text,
+     crosshair, letterbox, subtitles, skip prompt), not tone mapped;
+   - **ImGui:** the developer UI only.
 7. **Submit, present.** An out-of-date swapchain is rebuilt with its HDR,
    bloom and UI resources, with no leaks.
 
@@ -370,7 +391,8 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
 - [x] `CutscenePlayer`: on the 120 Hz step, events fire on exactly tick
   ⌈T·120⌉; hold-to-skip takes 90 ticks; the camera handoff to the player
   takes 0.6 s.
-- [x] HUD: letterbox, subtitles, skip prompt.
+- [x] HUD: letterbox, subtitles, skip prompt (now in the pixel font,
+  `render/Overlay.h`; the ImGui version, `engine/Hud.h`, is gone).
 - [x] **Solo:** C or `--cutscene`. It starts and skips immediately on the
   local world.
 - [x] **Co-op** (protocol v4): reliable `CutsceneStart`/`CutsceneEnd` on
@@ -392,15 +414,37 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   integration, mesh generators against Erebus Cradle's code),
   material_render (8, GPU pixels: every surface, fog pixel-for-pixel
   against `fogAmount`, 0 validation messages), `surfaces_smoke`.
-- [ ] **Depth of field**.
-- [ ] **Cascaded shadows** (we have one map).
-- [ ] **Dust motes**.
-- [ ] **HUD text** in the game's own font (ImGui text only so far).
+- [x] **HUD text** in Erebus Cradle's 5×7 font (`render/Font.h`, 63
+  glyphs) and its HUD pieces (`render/Overlay.h`: text, wrap, crosshair,
+  letterbox, subtitle, skip prompt), one instanced draw, no ImGui. The
+  cutscene HUD moved onto it (`Scene::drawHud(overlay, screen)`). This
+  commit.
+- [x] **Point lights** (`FrameData::pointLights`): up to 256 a frame in a
+  storage buffer (set 0 binding 1). This commit.
+- [x] **Cascaded shadows** (`shadows.cascades` 1–3, `maxDistance`,
+  `splitLambda` 0.7, `cascadeFade`): Erebus Cradle's split scheme, sphere
+  fitting quantised to 1/8 m, per-cascade caster culling. Default 1 keeps
+  the old single map. This commit.
+- [x] **Depth of field** (`FrameData::depthOfField`, Erebus Cradle's
+  focus 16 / range 60). This commit.
+- [x] **Particles and dust motes** (`engine/Particles.h`: emitters, bursts,
+  presets `dustMotes`, `sparks`, `impactPuff`). This commit.
+- Tests: effects (26, CPU: font bits, text rectangles, wrap, crosshair,
+  subtitle and prompt layout, split depths against Erebus Cradle's
+  formula, every view slice inside its cascade, caster depth reach,
+  packing, particle rate/lifetime/gravity/drag/seed/motes),
+  effects_render (10, GPU pixels: lamp fall-off and range, 256 lamps and
+  the 257th refused, shadows near/middle/far each in its own cascade,
+  none past `maxDistance`, depth of field far vs near, particles
+  added/hidden/opaque/streaked/in focus, the HUD's exact glyph pixels, 0
+  validation messages). Demo: `--scene surfaces` (`docs/effects.png`; V
+  toggles depth of field, G fires at the wall).
 - [ ] Exit test: one mission rendered by both builds, compared.
 
 ### Docs, tooling and handoffs
 - [x] `README.md`, `ROADMAP.md`, this file.
-- [x] 12 screenshots in `docs/`.
+- [x] 13 screenshots in `docs/` (`cutscene.png` retaken with the pixel
+  font).
 - [x] `tools/make_demo_assets.py`.
 - [x] The cloud setup script installs every package.
 - [x] Handoff commits: `85607a0`, `ae41212`, `b2c314a`, `5da6f36`,
@@ -409,7 +453,7 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
 - [x] `7ea77ea` also made `physics_e2e` and `cutscene_e2e` wait on the
   game's log, so they pass on a heavily loaded machine.
 
-**Build matrix:** debug 35/35 (after procedural surfaces and fog); 32/32 at `8d462fc`. Release, Clang and ASan+UBSan were
+**Build matrix:** debug 37/37 (after Visual Parity steps 1–4); 35/35 at `d106dd4`; 32/32 at `8d462fc`. Release, Clang and ASan+UBSan were
 32/32 at `752eed5`; since then only two e2e scripts changed, both
 re-verified in debug. TSan: the threaded suites (jobs, assets, physics,
 audio) with 0 races. All builds at `-Werror`.
@@ -422,9 +466,9 @@ audio) with 0 races. All builds at `-Werror`.
 platform, Vulkan, ECS, jobs, assets, PBR, physics, audio, netcode, tools and
 cutscenes. But **Erebus Cradle can't be hosted yet**. Two things are
 missing:
-1. visual parity (ROADMAP M4);
-2. a "game layer": state machine, menus, text, particles, saves and content
-   loading.
+1. visual parity (ROADMAP M4): now everything but the side-by-side exit
+   test;
+2. a "game layer": state machine, menus, saves and content loading.
 
 Nothing has run on Windows or on a real GPU.
 
@@ -447,12 +491,12 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 |---|---|---|
 | Procedural surfaces | ✅ | All five `MaterialType`s; `DrawItem`'s tint2 → `secondaryColour`, wear, capExtent, anisoStrength → `anisotropy`. Pixel-tested. |
 | Fog | ✅ | In the HDR pass (`pbr.frag`), not post: it needs each pixel's world position, which the composite pass doesn't have. Pixel-tested against the C++ `fogAmount`. |
-| Depth of field | ❌ | `../cpp/shaders/dof.frag`. |
-| Cascaded shadows | ❌ | We have one map; Erebus Cradle uses three (`CascadedShadowMap`). |
-| Point lights | ❌ | Lamps glow but light nothing. |
-| Dust motes | ❌ | `motes.vert/frag`. |
-| HUD / on-screen text | 🟡 | ImGui text works (HUD, subtitles, skip prompt). Erebus Cradle's 5×7 bitmap font (`Font.h`, `hud_text.*`) and its 1,700-line `Hud.cpp` are not ported. |
-| Particle effects | ❌ | No particle system. Erebus Cradle uses short-lived sparks (`Game.cpp`) and motes. A small CPU-simulated, instanced-sprite system would do. |
+| Depth of field | ✅ | `dof.frag`'s 12 taps at half size; view depth in the HDR alpha; particles write theirs. Pixel-tested. |
+| Cascaded shadows | ✅ | 3 cascades as in `CascadedShadowMap` (split lambda 0.7, 1/8 m quantised spheres), cross-faded. Pixel-tested near, middle, far. |
+| Point lights | ✅ | 256 a frame, looped per pixel. Clustered lights are a later optimisation (ROADMAP M6). |
+| Dust motes | ✅ | `particles::dustMotes`, with `motes.vert`'s sway. |
+| HUD / on-screen text | 🟡 | The 5×7 font and the HUD's building blocks are ported and pixel-tested. Erebus Cradle's 1,700-line `Hud.cpp` (health, ammo, radar, mission text) is game code still to port onto them. |
+| Particle effects | ✅ | CPU-simulated, one instanced draw; sparks streak, puffs cover. |
 | Culling, pipeline cache, debug names | ❌ | Not needed to start the port; needed for performance later. |
 
 ### Animation and cutscenes
@@ -485,14 +529,13 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 1. **Visual parity (ROADMAP M4).** Do this first: it's the exit test before
    the port.
    1. ~~**Procedural materials**~~ (done).
-   2. ~~**Fog**~~ (done, in the HDR pass). **Depth of field** is still to
-      do, in the post chain (after bloom, before tone mapping).
-   3. **Bitmap-font HUD text** as an instanced sprite pass; then the network
-      HUD (ping, corrections).
-   4. **Three shadow cascades**, point lights, dust motes, and a small
-      **particle system** (sparks).
+   2. ~~**Fog**~~ and ~~**depth of field**~~ (done).
+   3. ~~**Bitmap-font HUD text**~~ (done); the network HUD (ping,
+      corrections) can now use it.
+   4. ~~**Three shadow cascades**, point lights, dust motes, particles~~
+      (done).
    5. **Exit test:** one mission rendered by both builds, compared side by
-      side.
+      side (folds into the Mission 1 port below).
 2. **The game layer.**
    1. A **state machine** with scene switching (`Application` holding a
       stack or a current `Scene`).
@@ -524,5 +567,6 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 **To resume, tell the next session:** "Read `aedans-playground/HANDOFF.md` on
 branch `claude/relaxed-cray-5kc2fl`, confirm `xvfb-run -a ctest --preset
 debug` passes (if configure cannot find a package, install the list in
-`README.md`; `xdotool` is needed for the e2e tests), then start §5 step 1.3
-(bitmap-font HUD text), or the user's next request."
+`README.md`; `xdotool` is needed for the e2e tests), then start the Erebus
+Cradle port, Part 1 (§5 steps 2.2 and 3: `.cfg` content, level colliders,
+the player controller, Mission 1), or the user's next request."

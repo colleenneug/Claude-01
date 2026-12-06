@@ -27,6 +27,9 @@ constexpr u32 kBloomFragSpirv[] = {
 constexpr u32 kTonemapFragSpirv[] = {
 #include "tonemap.frag.spv.inc"
 };
+constexpr u32 kDofFragSpirv[] = {
+#include "dof.frag.spv.inc"
+};
 
 // Must match the push_constant block in post_common.glsl.
 struct PostPush {
@@ -151,10 +154,13 @@ Result<PostProcess> PostProcess::create(const gpu::Context& context) {
   if (!sampler) return tl::unexpected(std::move(sampler.error()));
   post.sampler_ = std::move(*sampler);
 
-  const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
+  // 0: what the pass reads; 1: the bloom; 2: the depth-of-field blur (both composite only).
+  const std::array<VkDescriptorSetLayoutBinding, 3> bindings{{
       {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1,
        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
       {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1,
+       .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+      {.binding = 2, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1,
        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
   }};
   const VkDescriptorSetLayoutCreateInfo setInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -187,8 +193,13 @@ Result<PostProcess> PostProcess::create(const gpu::Context& context) {
                                           .colourFormat = kHdrFormat, .depthFormat = VK_FORMAT_UNDEFINED,
                                           .additive = true, .encodeSrgb = false});
   if (!up) return tl::unexpected(std::move(up.error()));
+  auto dof = postPipeline(device, layout, {.fragment = kDofFragSpirv, .name = "depth of field",
+                                           .colourFormat = kHdrFormat, .depthFormat = VK_FORMAT_UNDEFINED,
+                                           .additive = false, .encodeSrgb = false});
+  if (!dof) return tl::unexpected(std::move(dof.error()));
   post.downsample_ = std::move(*down);
   post.upsample_ = std::move(*up);
+  post.dof_ = std::move(*dof);
   return post;
 }
 
@@ -207,7 +218,7 @@ Status PostProcess::buildComposite(VkFormat swapchainFormat) {
   return {};
 }
 
-Result<VkDescriptorSet> PostProcess::makeSet(VkImageView source, VkImageView bloom) {
+Result<VkDescriptorSet> PostProcess::makeSet(VkImageView source, VkImageView bloom, VkImageView blurred) {
   const VkDevice device = context_->device().handle();
   const VkDescriptorSetLayout layout = setLayout_.get();
   const VkDescriptorSetAllocateInfo allocInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -217,12 +228,13 @@ Result<VkDescriptorSet> PostProcess::makeSet(VkImageView source, VkImageView blo
   if (Status s = gpu::check(vkAllocateDescriptorSets(device, &allocInfo, &set), "vkAllocateDescriptorSets (post)"); !s) {
     return tl::unexpected(std::move(s.error()));
   }
-  const std::array<VkDescriptorImageInfo, 2> images{{
+  const std::array<VkDescriptorImageInfo, 3> images{{
       {.sampler = sampler_.get(), .imageView = source, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
       {.sampler = sampler_.get(), .imageView = bloom, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+      {.sampler = sampler_.get(), .imageView = blurred, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
   }};
   const VkWriteDescriptorSet write{.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 0,
-                                   .descriptorCount = 2, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                   .descriptorCount = static_cast<u32>(images.size()), .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                    .pImageInfo = images.data()};
   vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
   return set;
@@ -233,9 +245,11 @@ Status PostProcess::resize(VkExtent2D extent) {
   // Old first, in dependency order: sets (with their pool), views, images.
   downSets_.clear();
   upSets_.clear();
+  dofSet_ = VK_NULL_HANDLE;
   compositeSet_ = VK_NULL_HANDLE;
   pool_ = {};
   bloomViews_.clear();
+  blur_ = {};
   bloom_ = {};
   hdr_ = {};
 
@@ -266,8 +280,16 @@ Status PostProcess::resize(VkExtent2D extent) {
     bloomViews_.push_back(std::move(*view));
   }
 
-  const u32 sets = 2 * levels;  // levels down + (levels - 1) up + 1 composite
-  const VkDescriptorPoolSize size{.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 2 * sets};
+  // Depth of field: half size like the bloom's first level, one level.
+  auto blur = gpu::Image::create(context_->allocator(), {.width = width, .height = height, .format = kHdrFormat,
+                                                         .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                                                  VK_IMAGE_USAGE_SAMPLED_BIT,
+                                                         .debugName = "depth of field blur"});
+  if (!blur) return tl::unexpected(std::move(blur.error()));
+  blur_ = std::move(*blur);
+
+  const u32 sets = 2 * levels + 1;  // levels down + (levels - 1) up + 1 depth of field + 1 composite
+  const VkDescriptorPoolSize size{.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 3 * sets};
   const VkDescriptorPoolCreateInfo poolInfo{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = sets,
                                             .poolSizeCount = 1, .pPoolSizes = &size};
   VkDescriptorPool pool = VK_NULL_HANDLE;
@@ -278,26 +300,32 @@ Status PostProcess::resize(VkExtent2D extent) {
   pool_ = gpu::DescriptorPool(device, pool);
   for (u32 i = 0; i < levels; ++i) {
     const VkImageView source = i == 0 ? hdr_.view() : bloomViews_[i - 1].get();
-    auto set = makeSet(source, source);  // binding 1 unused by bloom.frag; any valid view
+    auto set = makeSet(source, source, source);  // bindings 1 and 2 unused by bloom.frag; any valid view
     if (!set) return tl::unexpected(std::move(set.error()));
     downSets_.push_back(*set);
   }
   for (u32 i = 0; i + 1 < levels; ++i) {
-    auto set = makeSet(bloomViews_[i + 1].get(), bloomViews_[i + 1].get());
+    auto set = makeSet(bloomViews_[i + 1].get(), bloomViews_[i + 1].get(), bloomViews_[i + 1].get());
     if (!set) return tl::unexpected(std::move(set.error()));
     upSets_.push_back(*set);
   }
-  auto composite = makeSet(hdr_.view(), bloomViews_[0].get());
+  auto dofSet = makeSet(hdr_.view(), hdr_.view(), hdr_.view());  // reads binding 0 only
+  if (!dofSet) return tl::unexpected(std::move(dofSet.error()));
+  dofSet_ = *dofSet;
+  auto composite = makeSet(hdr_.view(), bloomViews_[0].get(), blur_.view());
   if (!composite) return tl::unexpected(std::move(composite.error()));
   compositeSet_ = *composite;
 
-  // The composite reads the bloom every frame (unused when bloom is off,
-  // but its layout must still be right): start it readable.
+  // The composite reads the bloom and the blur every frame (unused when
+  // they are off, but their layouts must still be right): start them readable.
   const VkImage bloomImage = bloom_.handle();
+  const VkImage blurImage = blur_.handle();
   if (Status s = gpu::submitAndWait(*context_, [&](VkCommandBuffer commands) {
-        gpu::transitionImage(commands, bloomImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                             VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                             VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        for (const VkImage image : {bloomImage, blurImage}) {
+          gpu::transitionImage(commands, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        }
       });
       !s) {
     return s;
@@ -364,14 +392,55 @@ void PostProcess::recordBloom(VkCommandBuffer commands, const BloomSettings& set
   }
 }
 
-void PostProcess::recordComposite(VkCommandBuffer commands, f32 exposure, ToneMap toneMap,
-                                  const BloomSettings& bloom) const {
+void PostProcess::recordDepthOfField(VkCommandBuffer commands, const DepthOfFieldSettings& settings) const {
+  const VkExtent2D target = blur_.extent();
+  gpu::transitionImage(commands, blur_.handle(), VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE,
+                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+  const VkRenderingAttachmentInfo colour{
+      .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+      .imageView = blur_.view(),
+      .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,  // every pixel is written
+      .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+  };
+  const VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                  .renderArea = {.offset = {0, 0}, .extent = target},
+                                  .layerCount = 1,
+                                  .colorAttachmentCount = 1,
+                                  .pColorAttachments = &colour};
+  vkCmdBeginRendering(commands, &rendering);
+  const VkViewport viewport{.x = 0.0f, .y = 0.0f, .width = static_cast<f32>(target.width),
+                            .height = static_cast<f32>(target.height), .minDepth = 0.0f, .maxDepth = 1.0f};
+  const VkRect2D scissor{.offset = {0, 0}, .extent = target};
+  vkCmdSetViewport(commands, 0, 1, &viewport);
+  vkCmdSetScissor(commands, 0, 1, &scissor);
+  vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, dof_.get());
+  vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_.get(), 0, 1, &dofSet_, 0, nullptr);
+  const PostPush push{
+      .a = {std::max(settings.focusDistance, 0.0f), std::max(settings.focusRange, 0.001f),
+            std::clamp(settings.maxRadius, 0.0f, 16.0f), 0.0f},
+      .b = {0.0f, 0.0f, static_cast<f32>(target.width), static_cast<f32>(target.height)},
+  };
+  vkCmdPushConstants(commands, layout_.get(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+  vkCmdDraw(commands, 3, 1, 0, 0);
+  vkCmdEndRendering(commands);
+  gpu::transitionImage(commands, blur_.handle(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+void PostProcess::recordComposite(VkCommandBuffer commands, f32 exposure, ToneMap toneMap, const BloomSettings& bloom,
+                                  const DepthOfFieldSettings& depthOfField) const {
   vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, composite_.get());
   vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_.get(), 0, 1, &compositeSet_, 0, nullptr);
   const f32 mode = toneMap == ToneMap::Aces ? 1.0f : (toneMap == ToneMap::PbrNeutral ? 2.0f : 0.0f);
+  const f32 dofStrength = depthOfField.enabled ? std::clamp(depthOfField.strength, 0.0f, 1.0f) : 0.0f;
   const PostPush push{
       .a = {exposure, mode, std::clamp(bloom.strength, 0.0f, 1.0f), bloom.enabled ? 1.0f : 0.0f},
-      .b = {1.0f / static_cast<f32>(std::max(bloomLevels(), 1u)), 0.0f, 0.0f, 0.0f},
+      .b = {1.0f / static_cast<f32>(std::max(bloomLevels(), 1u)), dofStrength,
+            std::max(depthOfField.focusDistance, 0.0f), std::max(depthOfField.focusRange, 0.001f)},
   };
   vkCmdPushConstants(commands, layout_.get(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
   vkCmdDraw(commands, 3, 1, 0, 0);

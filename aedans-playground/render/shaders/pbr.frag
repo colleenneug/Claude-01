@@ -34,14 +34,21 @@
 //
 //  SHADOWS (frame.shadow.x = 1) dim the SUN's light only: the environment
 //  still lights shadowed surfaces, as the sky does. Looked up in the sun's
-//  shadow map:
-//    - moved out along the surface normal first (normal offset, against
-//      acne on surfaces at a slant to the light);
-//    - 3x3 taps of a sampler2DShadow: each tap compares the depth in
+//  shadow map, one layer per cascade (frame.shadow.y of them):
+//    - which cascade: by the pixel's view depth; near a boundary the two
+//      cascades are blended over frame.cascadeSplits.w metres (Erebus
+//      Cradle's cross-fade), and past the last one the sun is unshadowed;
+//    - moved out along the surface normal first (normal offset, in that
+//      cascade's texels, against acne on surfaces at a slant to the light);
+//    - 3x3 taps of a sampler2DArrayShadow: each tap compares the depth in
 //      hardware and filters the 2x2 results, so the nine together give a
 //      soft edge (percentage-closer filtering, PCF);
-//    - faded out near the edges of the map and outside its depth range,
-//      so what the map does not cover is lit, never black.
+//    - faded out near the edges of a map and outside its depth range, so
+//      what a map does not cover is lit, never black.
+//
+//  POINT LIGHTS (FrameData::pointLights, a storage buffer: frame.glsl) add
+//  their light with the same BRDF as the sun, falling with the square of
+//  the distance and windowed to 0 at their range. No shadows.
 //
 //  PROCEDURAL SURFACES (draw.surface.x, render::MaterialType other than
 //  Textured): Erebus Cradle's armour, terrain, emissive, rock and planet,
@@ -51,6 +58,7 @@
 //  FOG (render/Fog.h, fog.glsl) is applied last, to everything drawn here.
 //
 //  Output is linear HDR; the composite pass tone maps it (tonemap.frag).
+//  Alpha is the pixel's view depth, for depth of field (frame.glsl).
 // =============================================================================
 
 #include "mesh_common.glsl"
@@ -69,10 +77,10 @@ layout(location = 0) out vec4 outColour;
 
 const float kPi = 3.14159265359;
 
-// How much of the sun reaches this point: 1 lit, 0 in full shadow.
-float sunVisibility(vec3 worldPosition, vec3 surfaceNormal) {
-  if (frame.shadow.x < 0.5) return 1.0;
-  vec4 clip = frame.lightViewProjection * vec4(worldPosition + surfaceNormal * frame.shadow.y, 1.0);
+// One cascade's answer: 1 lit, 0 in full shadow.
+float cascadeVisibility(int cascade, vec3 worldPosition, vec3 surfaceNormal) {
+  vec3 offsetPosition = worldPosition + surfaceNormal * frame.cascadeOffset[cascade];
+  vec4 clip = frame.shadowViewProjection[cascade] * vec4(offsetPosition, 1.0);
   vec3 ndc = clip.xyz / clip.w;
   vec2 uv = ndc.xy * 0.5 + 0.5;  // the shadow pass's viewport is not flipped: uv follows ndc
   float edge = max(abs(ndc.x), abs(ndc.y));
@@ -82,11 +90,41 @@ float sunVisibility(vec3 worldPosition, vec3 surfaceNormal) {
   float lit = 0.0;
   for (int y = -1; y <= 1; ++y) {
     for (int x = -1; x <= 1; ++x) {
-      lit += texture(shadowMap, vec3(uv + vec2(x, y) * texel, ndc.z));  // 1 where ndc.z >= stored (reverse-Z: not behind)
+      // 1 where ndc.z >= stored (reverse-Z: not behind what the sun hits first)
+      lit += texture(shadowMap, vec4(uv + vec2(x, y) * texel, float(cascade), ndc.z));
     }
   }
-  lit /= 9.0;
-  return mix(1.0, lit, inside * frame.shadow.z);
+  return mix(1.0, lit / 9.0, inside);
+}
+
+// How much of the sun reaches this point: 1 lit, 0 in full shadow.
+float sunVisibility(vec3 worldPosition, vec3 surfaceNormal) {
+  if (frame.shadow.x < 0.5) return 1.0;
+  int cascades = int(frame.shadow.y + 0.5);
+  float visibility;
+  if (cascades <= 1) {
+    visibility = cascadeVisibility(0, worldPosition, surfaceNormal);
+  } else {
+    // Weights that add up to 1 inside the covered depths, cross-fading
+    // over `fade` metres at each boundary and to 0 (lit) past the last.
+    float depth = viewDepth(worldPosition);
+    float fade = frame.cascadeSplits.w;
+    float shadowed = 0.0;
+    float covered = 0.0;
+    float start = -1e30;
+    for (int i = 0; i < cascades; ++i) {
+      float end = frame.cascadeSplits[i];
+      float weight = (i == 0 ? 1.0 : smoothstep(start - fade, start + fade, depth)) *
+                     (1.0 - smoothstep(end - fade, end + fade, depth));
+      if (weight > 0.001) {
+        shadowed += weight * cascadeVisibility(i, worldPosition, surfaceNormal);
+        covered += weight;
+      }
+      start = end;
+    }
+    visibility = shadowed + (1.0 - min(covered, 1.0));
+  }
+  return mix(1.0, visibility, frame.shadow.z);
 }
 
 float distributionGgx(float nDotH, float roughness) {
@@ -105,6 +143,31 @@ vec3 fresnelSchlick(float cosTheta, vec3 f0) {
   return f0 + (1.0 - f0) * pow(1.0 - cosTheta, 5.0);
 }
 
+// Light arriving from direction l with this radiance, reflected toward v:
+// Cook-Torrance specular + Lambert diffuse, times n.l. The sun and every
+// point light use it.
+vec3 reflectedLight(vec3 n, vec3 v, float nDotV, vec3 l, vec3 radiance, vec3 baseColour, float metallic,
+                    float roughness, vec3 f0) {
+  float nDotL = max(dot(n, l), 0.0);
+  if (nDotL <= 0.0) return vec3(0.0);
+  vec3 h = normalize(v + l);
+  float nDotH = max(dot(n, h), 0.0);
+  float vDotH = max(dot(v, h), 0.0);
+  vec3 fresnel = fresnelSchlick(vDotH, f0);
+  vec3 specular = distributionGgx(nDotH, roughness) * geometrySmith(nDotV, nDotL, roughness) * fresnel /
+                  (4.0 * nDotV * max(nDotL, 1e-4));
+  vec3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * baseColour / kPi;
+  return (diffuse + specular) * radiance * nDotL;
+}
+
+// A point light's radiance at distance d: inverse square, windowed to reach
+// exactly 0 at its range (render/Resources.h PointLight).
+float pointLightFalloff(float distanceSquared, float range) {
+  float ratio = distanceSquared / (range * range);
+  float window = clamp(1.0 - ratio * ratio, 0.0, 1.0);  // 1 - (d / range)^4
+  return window * window / max(distanceSquared, 0.01);
+}
+
 void main() {
   MeshDraw draw = push.drawList.draws[inDrawIndex];
   int surface = int(draw.surface.x + 0.5);
@@ -113,7 +176,7 @@ void main() {
   // Emissive: unlit light, straight into the HDR image (it blooms), fogged
   // like everything else.
   if (surface == kSurfaceEmissive) {
-    outColour = vec4(applyFog(draw.emissive.rgb, frame.cameraPosition.xyz, inWorldPosition), 1.0);
+    outColour = vec4(applyFog(draw.emissive.rgb, frame.cameraPosition.xyz, inWorldPosition), viewDepth(inWorldPosition));
     return;
   }
 
@@ -159,20 +222,26 @@ void main() {
   float minNDotV = surface == kSurfaceTextured ? 1e-4 : 0.02;
 
   vec3 v = normalize(frame.cameraPosition.xyz - inWorldPosition);
-  vec3 l = normalize(-frame.sunDirection.xyz);
-  vec3 h = normalize(v + l);
-  float nDotL = max(dot(n, l), 0.0);
   float nDotV = max(dot(n, v), minNDotV);
-  float nDotH = max(dot(n, h), 0.0);
-  float vDotH = max(dot(v, h), 0.0);
-
   vec3 f0 = mix(vec3(0.04), baseColour, metallic);
-  vec3 fresnel = fresnelSchlick(vDotH, f0);
-  vec3 specular = distributionGgx(nDotH, roughness) * geometrySmith(nDotV, nDotL, roughness) * fresnel /
-                  (4.0 * nDotV * max(nDotL, 1e-4));
-  vec3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * baseColour / kPi;
-  vec3 direct = (diffuse + specular) * frame.sunColour.rgb * nDotL;
-  if (nDotL > 0.0) direct *= sunVisibility(inWorldPosition, geometricNormal);
+
+  // The sun, dimmed by its shadow.
+  vec3 l = normalize(-frame.sunDirection.xyz);
+  vec3 direct = reflectedLight(n, v, nDotV, l, frame.sunColour.rgb, baseColour, metallic, roughness, f0);
+  if (dot(direct, direct) > 0.0) direct *= sunVisibility(inWorldPosition, geometricNormal);
+
+  // Point lights: only those in range of this pixel do any work.
+  int lightCount = int(frame.environment.z + 0.5);
+  for (int i = 0; i < lightCount; ++i) {
+    PointLight light = pointLights[i];
+    vec3 toLight = light.positionRange.xyz - inWorldPosition;
+    float distanceSquared = dot(toLight, toLight);
+    float range = light.positionRange.w;
+    if (distanceSquared >= range * range) continue;
+    vec3 radiance = light.radiance.rgb * pointLightFalloff(distanceSquared, range);
+    direct += reflectedLight(n, v, nDotV, toLight * inversesqrt(max(distanceSquared, 1e-8)), radiance, baseColour,
+                             metallic, roughness, f0);
+  }
   vec3 ambient = frame.ambient.rgb * mix(baseColour, f0, metallic);
 
   // Image-based lighting. Fresnel for the environment uses n.v with a
@@ -190,5 +259,5 @@ void main() {
   }
 
   vec3 lit = direct + ambient + environment + emitted;
-  outColour = vec4(applyFog(lit, frame.cameraPosition.xyz, inWorldPosition), 1.0);  // linear HDR
+  outColour = vec4(applyFog(lit, frame.cameraPosition.xyz, inWorldPosition), viewDepth(inWorldPosition));  // linear HDR
 }

@@ -94,8 +94,7 @@ class ModelScene final : public Scene {
   void extract(render::FrameData& frame, f64 alpha) override;
   void logSummary() override;
   void drawDebugUi(engine::ProfilerData data) override;
-  [[nodiscard]] bool wantsHud() const override { return cutscene_.active() || cutscene_.handingOff(); }
-  void drawHud() override;
+  void drawHud(render::OverlayList& overlay, glm::vec2 screen) override;
   [[nodiscard]] bool consumesEscape() const override { return cutscene_.active(); }
 
  private:

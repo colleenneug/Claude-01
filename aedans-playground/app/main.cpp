@@ -386,7 +386,10 @@ int main(int argc, char** argv) {
   });
 
   // Once per rendered frame: what the scene shows.
-  application.setExtract([&](render::FrameData& frame, f64 alpha) { scene->extract(frame, alpha); });
+  application.setExtract([&](render::FrameData& frame, f64 alpha) {
+    scene->extract(frame, alpha);
+    scene->drawHud(frame.overlay, frame.viewportSize);
+  });
 
   // The developer UI (F1): the editor bar, hierarchy, inspector, profiler.
   // Without it (a renderer that cannot draw it) the game runs as before.
@@ -396,7 +399,6 @@ int main(int argc, char** argv) {
     debugUi->addPanel([&] {
       scene->drawDebugUi({.frame = application.lastFrameProfile(), .render = renderer.lastFrameStats()});
     });
-    debugUi->setHud([&] { return scene->wantsHud(); }, [&] { scene->drawHud(); });
     application.setDebugUi(debugUi.get());
   } else {
     log::warn(Category::Engine, "no developer UI: {}", ui.error().message);

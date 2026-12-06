@@ -1,7 +1,7 @@
 #include "NetScene.h"
 
 #include "playground/core/Log.h"
-#include "playground/engine/Hud.h"
+#include "playground/render/Overlay.h"
 #include "playground/game/Simulation.h"
 
 #include <algorithm>
@@ -85,12 +85,15 @@ void NetScene::fixedUpdate(const FixedStep& /*step*/, const platform::InputState
   client_->step(playerInput);  // during a cutscene it sends no movement (GameClient)
 }
 
-void NetScene::drawHud() {
-  engine::hud::letterbox(cutscene_.letterbox(1.0f));
-  if (const engine::Subtitle* line = cutscene_.subtitle()) engine::hud::subtitle(line->speaker, line->text);
+void NetScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
+  render::overlay::letterbox(overlay, screen, cutscene_.letterbox(1.0f));
+  if (const engine::Subtitle* line = cutscene_.subtitle()) {
+    render::overlay::subtitle(overlay, screen, line->speaker, line->text);
+  }
   if (cutscene_.playing()) {
     const bool waiting = holdingSkip_ && cutscene_.skipProgress() >= 1.0f;
-    engine::hud::skipPrompt("Space or Escape", cutscene_.skipProgress(), waiting ? "(waiting for everyone)" : "");
+    render::overlay::skipPrompt(overlay, screen, "SPACE OR ESCAPE", cutscene_.skipProgress(),
+                               waiting ? "(WAITING FOR EVERYONE)" : "");
   }
 }
 

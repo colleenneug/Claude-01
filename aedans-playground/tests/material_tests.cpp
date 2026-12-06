@@ -159,8 +159,8 @@ TEST_CASE("packSurface carries the type and parameters to the shader, clamped to
 TEST_CASE("the GPU structs have the sizes the shaders expect") {
   // Also static_asserts in GpuLayout.h; here so a report lists them.
   CHECK(sizeof(render::MeshDrawGpu) == 224);
-  CHECK(sizeof(render::FrameUniforms) == 336);
-  CHECK(offsetof(render::FrameUniforms, fogColour) == 288);
+  CHECK(sizeof(render::FrameUniforms) == 544);
+  CHECK(offsetof(render::FrameUniforms, fogColour) == 496);
 }
 
 // --- Fog uniforms ---------------------------------------------------------------------

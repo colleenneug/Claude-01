@@ -52,6 +52,11 @@ inline constexpr u32 kMaxSprites = 1u << 22;
 inline constexpr u32 kInitialMeshDrawCapacity = 256;
 inline constexpr u32 kMaxMeshDraws = 1u << 20;
 inline constexpr u32 kMaxMeshes = 1u << 16;
+// Particles and HUD rectangles: buffers start this size and double; hard ceilings as for sprites.
+inline constexpr u32 kInitialParticleCapacity = 1024;
+inline constexpr u32 kMaxParticles = 1u << 20;
+inline constexpr u32 kInitialOverlayCapacity = 1024;
+inline constexpr u32 kMaxOverlayRects = 1u << 18;
 // Size of the bindless texture array (descriptor set 1). Vulkan guarantees
 // at least 500,000 update-after-bind samplers per stage on any GPU with
 // descriptor indexing, so this is far inside every limit.
@@ -125,8 +130,17 @@ class VulkanRenderer final : public Renderer {
   // to the swapchain (sprites only)? How many meshes went into the shadow map?
   [[nodiscard]] bool lastFrameUsedHdr() const noexcept { return lastFrameUsedHdr_; }
   [[nodiscard]] u32 lastShadowCasters() const noexcept { return lastShadowCasters_; }
-  // World -> shadow map, as used by the last frame with shadows.
-  [[nodiscard]] const glm::mat4& lastLightViewProjection() const noexcept { return lastLightViewProjection_; }
+  // World -> shadow map (cascade 0), as used by the last frame with shadows,
+  // and all of that frame's cascades with their split depths.
+  [[nodiscard]] const glm::mat4& lastLightViewProjection() const noexcept { return lastCascades_.cascades[0].viewProjection; }
+  [[nodiscard]] const CascadedShadows& lastCascades() const noexcept { return lastCascades_; }
+  // Shadow-caster draws per cascade in the last frame (after culling to each cascade's map).
+  [[nodiscard]] const std::array<u32, kMaxShadowCascades>& lastCascadeCasterDraws() const noexcept {
+    return lastCascadeCasterDraws_;
+  }
+  [[nodiscard]] u32 lastPointLightCount() const noexcept { return lastPointLights_; }
+  [[nodiscard]] u32 lastParticleCount() const noexcept { return lastParticles_; }
+  [[nodiscard]] u32 lastOverlayRectCount() const noexcept { return lastOverlayRects_; }
   // Live resources (textures: not counting the built-in defaults), and those
   // destroyed but waiting for in-flight frames to finish.
   [[nodiscard]] usize meshCount() const noexcept { return meshes_.liveCount(); }
@@ -151,6 +165,8 @@ class VulkanRenderer final : public Renderer {
     VkBuffer indices = VK_NULL_HANDLE;
     u32 indexCount = 0;
     bool castsShadow = true;
+    Aabb bounds;          // world space: for culling against each shadow cascade
+    u32 cascadeMask = 0;  // bit i: draw into shadow cascade i (writeFrameUniforms)
   };
 
   struct Frame {
@@ -167,8 +183,15 @@ class VulkanRenderer final : public Renderer {
     bool drawUi = false;           // FrameData::drawUi (and the overlay exists)
     bool useHdr = false;           // meshes or sky this frame: scene -> HDR -> composite; else sprites only
     bool drawShadows = false;      // render the shadow map this frame
+    u32 cascades = 1;              // how many shadow cascades (layers) to render
     ShadowSettings shadows;        // its bias settings
     BloomSettings bloom;
+    DepthOfFieldSettings depthOfField;
+    gpu::Buffer pointLights;       // PointLightGpu[kMaxPointLights] (set 0, binding 1), persistently mapped
+    gpu::Buffer particles;         // ParticleGpu[], persistently mapped, found by address
+    u32 particleCount = 0;
+    gpu::Buffer overlay;           // OverlayRectGpu[], persistently mapped, found by address
+    u32 overlayCount = 0;
     f32 exposure = 1.0f;
     ToneMap toneMap = ToneMap::None;
     gpu::Buffer uniforms;          // this frame's FrameUniforms (camera, lights), persistently mapped
@@ -193,6 +216,14 @@ class VulkanRenderer final : public Renderer {
   [[nodiscard]] Status createFrameResources();
   [[nodiscard]] Status writeSprites(Frame& frame, const FrameData& frameData);
   [[nodiscard]] Status writeMeshes(Frame& frame, const FrameData& frameData);
+  [[nodiscard]] static Status checkLimits(const FrameData& frameData);
+  [[nodiscard]] Status writePointLights(Frame& frame, const FrameData& frameData);
+  [[nodiscard]] Status writeParticles(Frame& frame, const FrameData& frameData);
+  [[nodiscard]] Status writeOverlay(Frame& frame, const FrameData& frameData);
+  // Grows `buffer` (doubling from `initialCount`) until it holds `count`
+  // elements of `elementBytes`. The frame's fence says the GPU is done with it.
+  [[nodiscard]] Status ensureCapacity(gpu::Buffer& buffer, u64 count, u64 elementBytes, u64 initialCount,
+                                      const char* name);
   [[nodiscard]] Result<TextureHandle> addTexture(gpu::Image image, std::string_view debugName);
   [[nodiscard]] Status installEnvironment(Result<EnvironmentMaps> maps);
   void writeEnvironmentBinding(u32 binding, VkImageView view) const noexcept;
@@ -210,12 +241,16 @@ class VulkanRenderer final : public Renderer {
   std::vector<gpu::Semaphore> renderFinished_;  // one per swapchain IMAGE, not per frame (see .cpp)
   gpu::DescriptorSetLayout frameSetLayout_;     // set 0: the per-frame uniform buffer
   gpu::DescriptorSetLayout textureSetLayout_;   // set 1: every texture (bindless array)
-  gpu::PipelineLayout pipelineLayout_;          // shared by all pipelines: sets 0 and 1, one 8-byte address
+  gpu::PipelineLayout pipelineLayout_;          // shared by the scene pipelines: sets 0 and 1, an address and a cascade
+  gpu::PipelineLayout overlayLayout_;           // the HUD: no sets, an address and the screen size
   gpu::Pipeline meshPipeline_;     // lit, textured meshes: back faces culled, depth test + write
   gpu::Pipeline doubleSidedPipeline_;  // the same, no culling (Material::doubleSided)
   gpu::Pipeline skyPipeline_;          // the environment behind everything: far plane, no depth writes
   gpu::Pipeline opaquePipeline_;   // sprites: depth test + depth write
   gpu::Pipeline blendedPipeline_;  // sprites: depth test, NO depth write (translucent, sorted back to front)
+  gpu::Pipeline particlePipeline_; // particles into the HDR target: depth test, no depth write, premultiplied blend
+  gpu::Pipeline particleDepthPipeline_;  // the same, writing only view depth (alpha), nearest wins
+  gpu::Pipeline overlayPipeline_;  // the HUD onto the swapchain: no depth test, alpha blend
   VkFormat pipelineFormat_ = VK_FORMAT_UNDEFINED;
   gpu::CommandPool commandPool_;
   gpu::DescriptorPool descriptorPool_;
@@ -250,7 +285,11 @@ class VulkanRenderer final : public Renderer {
   bool lastFrameUsedHdr_ = false;
   u32 lastShadowCasters_ = 0;
   Aabb lastSceneBounds_;  // every mesh drawn this frame, world space (for framing the shadow map)
-  glm::mat4 lastLightViewProjection_{1.0f};
+  CascadedShadows lastCascades_;
+  std::array<u32, kMaxShadowCascades> lastCascadeCasterDraws_{};
+  u32 lastPointLights_ = 0;
+  u32 lastParticles_ = 0;
+  u32 lastOverlayRects_ = 0;
   bool captureRequested_ = false;
   std::vector<u32> blendedOrder_;  // scratch for sorting translucent sprites; reused every frame
 };

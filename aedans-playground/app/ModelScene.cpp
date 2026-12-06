@@ -4,7 +4,7 @@
 #include "playground/engine/Components.h"
 #include "playground/audio/Synth.h"
 #include "playground/engine/Audio.h"
-#include "playground/engine/Hud.h"
+#include "playground/render/Overlay.h"
 #include "playground/engine/Systems.h"
 
 #include <algorithm>
@@ -397,11 +397,13 @@ engine::CameraPose ModelScene::playerPose() const {
           .fovDegrees = glm::degrees(camera_.fovY)};
 }
 
-void ModelScene::drawHud() {
-  engine::hud::letterbox(cutscene_.letterbox(1.0f));
-  if (const engine::Subtitle* line = cutscene_.subtitle()) engine::hud::subtitle(line->speaker, line->text);
+void ModelScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
+  render::overlay::letterbox(overlay, screen, cutscene_.letterbox(1.0f));
+  if (const engine::Subtitle* line = cutscene_.subtitle()) {
+    render::overlay::subtitle(overlay, screen, line->speaker, line->text);
+  }
   if (cutscene_.playing() && cutscene_.sequence() != nullptr && cutscene_.sequence()->skippable) {
-    engine::hud::skipPrompt("Space or Escape", cutscene_.skipProgress());
+    render::overlay::skipPrompt(overlay, screen, "SPACE OR ESCAPE", cutscene_.skipProgress());
   }
 }
 

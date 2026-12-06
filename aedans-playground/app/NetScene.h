@@ -43,8 +43,7 @@ class NetScene final : public Scene {
   void logSummary() override;
   [[nodiscard]] int exitCode() const override { return failed_ ? 1 : 0; }
   void drawDebugUi(engine::ProfilerData data) override;
-  [[nodiscard]] bool wantsHud() const override { return cutscene_.active() || cutscene_.handingOff(); }
-  void drawHud() override;
+  void drawHud(render::OverlayList& overlay, glm::vec2 screen) override;
   [[nodiscard]] bool consumesEscape() const override { return cutscene_.active(); }
 
  private:

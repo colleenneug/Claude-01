@@ -15,7 +15,7 @@ add_library(playground_engine STATIC
   src/SceneSerializer.cpp
   src/Gltf.cpp
   src/GltfImplementation.cpp
-  src/Hud.cpp
+  src/Particles.cpp
   src/Systems.cpp)
 add_library(playground::engine ALIAS playground_engine)
 

@@ -160,6 +160,23 @@ void transitionImage(VkCommandBuffer commands, VkImage image, VkImageLayout from
                                           .layerCount = VK_REMAINING_ARRAY_LAYERS});
 }
 
+namespace {
+
+// Which part of a pixel a view sees: depth for depth formats, colour otherwise.
+VkImageAspectFlags aspectOf(VkFormat format) noexcept {
+  switch (format) {
+    case VK_FORMAT_D16_UNORM:
+    case VK_FORMAT_D32_SFLOAT:
+    case VK_FORMAT_X8_D24_UNORM_PACK32: return VK_IMAGE_ASPECT_DEPTH_BIT;
+    case VK_FORMAT_D16_UNORM_S8_UINT:
+    case VK_FORMAT_D24_UNORM_S8_UINT:
+    case VK_FORMAT_D32_SFLOAT_S8_UINT: return VK_IMAGE_ASPECT_DEPTH_BIT;  // sampling sees depth only
+    default: return VK_IMAGE_ASPECT_COLOR_BIT;
+  }
+}
+
+}  // namespace
+
 Result<ImageView> createImageView(VkDevice device, const Image& image, VkImageViewType type, u32 baseMip,
                                   u32 mipCount, u32 baseLayer, u32 layerCount) {
   const VkImageViewCreateInfo info{
@@ -167,7 +184,7 @@ Result<ImageView> createImageView(VkDevice device, const Image& image, VkImageVi
       .image = image.handle(),
       .viewType = type,
       .format = image.format(),
-      .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = baseMip, .levelCount = mipCount,
+      .subresourceRange = {.aspectMask = aspectOf(image.format()), .baseMipLevel = baseMip, .levelCount = mipCount,
                            .baseArrayLayer = baseLayer, .layerCount = layerCount},
   };
   VkImageView view = VK_NULL_HANDLE;

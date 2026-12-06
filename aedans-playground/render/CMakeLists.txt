@@ -7,6 +7,7 @@ add_library(playground_render STATIC
   src/BrdfLut.cpp
   src/IblBaker.cpp
   src/Mesh.cpp
+  src/Overlay.cpp
   src/PostProcess.cpp
   src/Primitives.cpp
   src/Shadow.cpp
@@ -30,10 +31,15 @@ playground_compile_shader(playground_render shaders/pbr.frag)
 playground_compile_shader(playground_render shaders/shadow.vert)  # depth only, for the sun's shadow map
 playground_compile_shader(playground_render shaders/sky.vert)
 playground_compile_shader(playground_render shaders/sky.frag)
+playground_compile_shader(playground_render shaders/particle.vert)  # both #include frame.glsl
+playground_compile_shader(playground_render shaders/particle.frag)
+playground_compile_shader(playground_render shaders/overlay.vert)   # the HUD (render/Overlay.h)
+playground_compile_shader(playground_render shaders/overlay.frag)
 # Post-processing (render/src/PostProcess.cpp): bloom and the final composite.
 playground_compile_shader(playground_render shaders/fullscreen.vert)
 playground_compile_shader(playground_render shaders/bloom.frag)      # #include post_common.glsl
 playground_compile_shader(playground_render shaders/tonemap.frag)
+playground_compile_shader(playground_render shaders/dof.frag)        # depth of field
 # Image-based lighting bakes (render/src/IblBaker.cpp); all #include bake_common.glsl.
 playground_compile_shader(playground_render shaders/bake_sky.comp)
 playground_compile_shader(playground_render shaders/bake_panorama.comp)

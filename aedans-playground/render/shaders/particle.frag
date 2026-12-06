@@ -1,0 +1,41 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// =============================================================================
+//  particle.frag — a soft disc of light (Erebus Cradle's motes.frag edge),
+//  fogged like the meshes.
+//
+//  Blended PREMULTIPLIED: result = this.rgb + behind * (1 - this.a). With
+//  opacity 0 that is pure added light (sparks, dust: order does not
+//  matter); with opacity 1 it covers what is behind. Only colour is written:
+//  the HDR image's alpha keeps the depth behind (frame.glsl kSkyDepth).
+//
+//  kDepthOnly (the second draw, only with depth of field on): alpha only,
+//  blended with MIN, so where a particle is solid the HDR image's depth
+//  becomes the particle's, if nearer. Depth of field then blurs a mote in
+//  front of the sky by the mote's distance, not the sky's.
+// =============================================================================
+#include "frame.glsl"
+#include "fog.glsl"
+
+layout(location = 0) in vec2 inCorner;
+layout(location = 1) in vec4 inColour;
+layout(location = 2) in vec3 inWorldPosition;
+
+layout(constant_id = 0) const bool kDepthOnly = false;
+
+layout(location = 0) out vec4 outColour;
+
+void main() {
+  float mask = smoothstep(1.0, 0.15, length(inCorner));
+  if (kDepthOnly) {
+    if (mask < 0.5) discard;  // only the solid middle: the faint rim keeps what is behind
+    outColour = vec4(0.0, 0.0, 0.0, viewDepth(inWorldPosition));
+    return;
+  }
+  if (mask <= 0.001) discard;
+  float fog = fogAmount(frame.cameraPosition.xyz, inWorldPosition);
+  float opacity = inColour.a;
+  // Added light fades into the haze; covering particles turn fog coloured.
+  vec3 colour = inColour.rgb * (1.0 - fog) + frame.fogColour.rgb * fog * opacity;
+  outColour = vec4(colour * mask, opacity * mask);
+}

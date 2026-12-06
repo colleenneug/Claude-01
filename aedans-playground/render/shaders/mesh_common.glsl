@@ -1,7 +1,7 @@
 // =============================================================================
 //  mesh_common.glsl — what pbr.vert, pbr.frag and shadow.vert share.
 //
-//  Must match MeshDrawGpu in VulkanRenderer.cpp byte for byte (static_asserts
+//  Must match MeshDrawGpu in render/src/GpuLayout.h byte for byte (static_asserts
 //  there check the C++ side). The frame's uniforms are in frame.glsl.
 // =============================================================================
 
@@ -27,4 +27,5 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Dr
 // this mesh's entry, and is passed to the fragment shader as a flat value.
 layout(push_constant) uniform Push {
   DrawList drawList;
+  uint cascade;  // shadow.vert: which shadow cascade is being drawn
 } push;

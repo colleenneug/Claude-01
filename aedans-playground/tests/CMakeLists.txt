@@ -91,6 +91,14 @@ target_include_directories(playground_material_tests PRIVATE ${PROJECT_SOURCE_DI
 playground_configure_target(playground_material_tests)
 add_test(NAME material_tests COMMAND playground_material_tests)
 
+# The HUD's font and layout, cascade maths, GPU packing, particles. No GPU
+# (effects_render_tests draws them). White-box: render/src.
+add_executable(playground_effects_tests effects_tests.cpp)
+target_link_libraries(playground_effects_tests PRIVATE playground::engine doctest::doctest)
+target_include_directories(playground_effects_tests PRIVATE ${PROJECT_SOURCE_DIR}/render/src)
+playground_configure_target(playground_effects_tests)
+add_test(NAME effects_tests COMMAND playground_effects_tests)
+
 add_executable(playground_scene_tests scene_tests.cpp)
 target_link_libraries(playground_scene_tests PRIVATE playground::engine doctest::doctest)
 playground_configure_target(playground_scene_tests)
@@ -169,6 +177,15 @@ target_include_directories(playground_material_render_tests PRIVATE ${PROJECT_SO
 playground_configure_target(playground_material_render_tests)
 add_test(NAME material_render_tests COMMAND playground_material_render_tests)
 set_tests_properties(material_render_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS "display;gpu")
+
+# Point lights, cascaded shadows, depth of field, particles and the HUD
+# overlay, drawn and read back. Needs a display and Vulkan; else skipped.
+add_executable(playground_effects_render_tests effects_render_tests.cpp)
+target_link_libraries(playground_effects_render_tests PRIVATE playground::engine playground::gpu doctest::doctest)
+target_include_directories(playground_effects_render_tests PRIVATE ${PROJECT_SOURCE_DIR}/render/src)
+playground_configure_target(playground_effects_render_tests)
+add_test(NAME effects_render_tests COMMAND playground_effects_render_tests)
+set_tests_properties(effects_render_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS "display;gpu")
 
 # --- The real executable -----------------------------------------------------
 # Opens a window, runs 120 frames, exits 0.
@@ -253,7 +270,8 @@ if(PLAYGROUND_SANITIZERS AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND UNIX AND N
   find_file(PLAYGROUND_MESA_LAVAPIPE libvulkan_lvp.so
             PATHS /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE} /usr/lib64 /usr/lib NO_DEFAULT_PATH)
   if(EXISTS "${playgroundAsanRuntime}" AND PLAYGROUND_MESA_LAVAPIPE)
-    set_tests_properties(gpu_tests render_tests mesh_tests environment_tests postfx_tests app_smoke PROPERTIES
+    set_tests_properties(gpu_tests render_tests mesh_tests environment_tests postfx_tests material_render_tests
+                         effects_render_tests app_smoke surfaces_smoke PROPERTIES
       ENVIRONMENT "LD_PRELOAD=${playgroundAsanRuntime}:${PLAYGROUND_MESA_LAVAPIPE}")
     # The keyboard test is a shell script driving xdotool: only the game itself
     # may get the preload, so it is passed through a variable the script reads.

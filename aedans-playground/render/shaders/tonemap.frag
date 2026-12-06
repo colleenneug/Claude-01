@@ -3,6 +3,9 @@
 // =============================================================================
 //  tonemap.frag — the last step: the HDR scene (+ bloom) onto the screen.
 //
+//    0. depth of field (when on): the half-size blur (dof.frag) blended in
+//       by this pixel's circle of confusion, from its depth (the HDR
+//       image's alpha): smoothstep(focus, focus + range, depth) x strength;
 //    1. the scene's pixel, plus bloom: scene + glow x strength. Added, not
 //       mixed: the glow holds only what passed the threshold, so mixing it
 //       in would darken everything below the threshold.
@@ -18,7 +21,7 @@
 //       look of gamma applied twice.
 //
 //  push.a = (exposure, tone map: 0 none / 1 ACES / 2 PBR Neutral, bloom strength, bloom on)
-//  push.b = (1 / bloom levels, 0, 0, 0)
+//  push.b = (1 / bloom levels, depth of field strength (0 = off), focus distance, focus range)
 // =============================================================================
 #include "post_common.glsl"
 
@@ -59,9 +62,14 @@ vec3 encodeSrgb(vec3 linear) {
 }
 
 void main() {
-  vec3 colour = texelFetch(source, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec4 scene = texelFetch(source, ivec2(gl_FragCoord.xy), 0);
+  vec3 colour = scene.rgb;
+  vec2 uv = gl_FragCoord.xy / vec2(textureSize(source, 0));
+  if (push.b.y > 0.0) {
+    float coc = smoothstep(push.b.z, push.b.z + push.b.w, scene.a) * push.b.y;
+    colour = mix(colour, textureLod(blurred, uv, 0.0).rgb, coc);
+  }
   if (push.a.w > 0.5) {
-    vec2 uv = gl_FragCoord.xy / vec2(textureSize(source, 0));
     vec3 glow = textureLod(bloom, uv, 0.0).rgb * push.b.x;  // the top level sums every level: average them
     colour += glow * push.a.z;
   }

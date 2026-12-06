@@ -14,5 +14,5 @@ layout(location = 0) in vec3 inPosition;
 
 void main() {
   MeshDraw draw = push.drawList.draws[gl_InstanceIndex];
-  gl_Position = frame.lightViewProjection * draw.model * vec4(inPosition, 1.0);
+  gl_Position = frame.shadowViewProjection[push.cascade] * draw.model * vec4(inPosition, 1.0);
 }

@@ -5,6 +5,7 @@
 #include "playground/gpu/VulkanCheck.h"
 #include "playground/render/Resources.h"
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <utility>
@@ -33,9 +34,15 @@ Result<ShadowMap> ShadowMap::create(const gpu::Context& context, u32 size) {
                                                         .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                                                                  VK_IMAGE_USAGE_SAMPLED_BIT,
                                                         .aspect = VK_IMAGE_ASPECT_DEPTH_BIT,
-                                                        .debugName = "sun shadow map"});
+                                                        .layers = kMaxShadowCascades,
+                                                        .debugName = "sun shadow cascades"});
   if (!image) return tl::unexpected(std::move(image.error()));
   shadow.image_ = std::move(*image);
+  for (u32 layer = 0; layer < kMaxShadowCascades; ++layer) {
+    auto view = gpu::createImageView(device, shadow.image_, VK_IMAGE_VIEW_TYPE_2D, 0, 1, layer, 1);
+    if (!view) return tl::unexpected(std::move(view.error()));
+    shadow.layerViews_.push_back(std::move(*view));
+  }
 
   // Hardware PCF wants linear filtering of depth. Not every GPU has it for
   // D32_SFLOAT: then nearest, and the 3x3 taps alone soften the edge.
@@ -72,7 +79,8 @@ Result<ShadowMap> ShadowMap::create(const gpu::Context& context, u32 size) {
       !s) {
     return tl::unexpected(std::move(s.error()));
   }
-  log::info(Category::Render, "shadow map {}x{} ({} filtering)", size, size, shadow.linear_ ? "linear" : "nearest");
+  log::info(Category::Render, "shadow maps {}x{}, {} cascade layers ({} filtering)", size, size, kMaxShadowCascades,
+            shadow.linear_ ? "linear" : "nearest");
   return shadow;
 }
 
@@ -144,38 +152,43 @@ Status ShadowMap::buildPipeline(VkPipelineLayout sceneLayout) {
   return {};
 }
 
-void ShadowMap::record(VkCommandBuffer commands, const ShadowSettings& settings,
-                       const std::function<void(VkCommandBuffer)>& drawCasters) const {
+void ShadowMap::record(VkCommandBuffer commands, const ShadowSettings& settings, u32 cascades,
+                       const std::function<void(VkCommandBuffer, u32)>& drawCasters) const {
+  cascades = std::clamp(cascades, 1u, kMaxShadowCascades);
   // After the previous frame's lookups; before this frame's depth writes.
+  // Every layer: those not drawn this frame are never sampled, and keeping
+  // them all in one layout keeps the sampled 2D_ARRAY view's layout simple.
   gpu::transitionImage(commands, image_.handle(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                        VK_ACCESS_2_NONE, kDepthStages,
                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                        VK_IMAGE_ASPECT_DEPTH_BIT);
-  const VkRenderingAttachmentInfo depth{
-      .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-      .imageView = image_.view(),
-      .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-      .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-      .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-      .clearValue = {.depthStencil = {.depth = 0.0f, .stencil = 0}},  // reverse-Z: nothing in the way
-  };
-  const VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-                                  .renderArea = {.offset = {0, 0}, .extent = {size_, size_}},
-                                  .layerCount = 1,
-                                  .pDepthAttachment = &depth};
-  vkCmdBeginRendering(commands, &rendering);
   // Not flipped (unlike the camera's): pbr.frag maps uv = ndc * 0.5 + 0.5 straight onto rows.
   const VkViewport viewport{.x = 0.0f, .y = 0.0f, .width = static_cast<f32>(size_),
                             .height = static_cast<f32>(size_), .minDepth = 0.0f, .maxDepth = 1.0f};
   const VkRect2D scissor{.offset = {0, 0}, .extent = {size_, size_}};
-  vkCmdSetViewport(commands, 0, 1, &viewport);
-  vkCmdSetScissor(commands, 0, 1, &scissor);
-  vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.get());
-  // Reverse-Z: "away from the light" is towards 0, so the bias is negative.
-  vkCmdSetDepthBias(commands, -settings.depthBias, 0.0f, -settings.slopeBias);
-  drawCasters(commands);
-  vkCmdEndRendering(commands);
+  for (u32 cascade = 0; cascade < cascades; ++cascade) {
+    const VkRenderingAttachmentInfo depth{
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = layerViews_[cascade].get(),
+        .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .clearValue = {.depthStencil = {.depth = 0.0f, .stencil = 0}},  // reverse-Z: nothing in the way
+    };
+    const VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                    .renderArea = {.offset = {0, 0}, .extent = {size_, size_}},
+                                    .layerCount = 1,
+                                    .pDepthAttachment = &depth};
+    vkCmdBeginRendering(commands, &rendering);
+    vkCmdSetViewport(commands, 0, 1, &viewport);
+    vkCmdSetScissor(commands, 0, 1, &scissor);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_.get());
+    // Reverse-Z: "away from the light" is towards 0, so the bias is negative.
+    vkCmdSetDepthBias(commands, -settings.depthBias, 0.0f, -settings.slopeBias);
+    drawCasters(commands, cascade);
+    vkCmdEndRendering(commands);
+  }
   gpu::transitionImage(commands, image_.handle(), VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, kDepthStages,
                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,

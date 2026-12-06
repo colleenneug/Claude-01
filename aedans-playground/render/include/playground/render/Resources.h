@@ -151,4 +151,17 @@ struct DirectionalLight {
   f32 intensity = 3.0f;
 };
 
+// A lamp: light from a point, in every direction (FrameData::pointLights).
+// Brightness falls with the square of the distance, as real light does,
+// and is windowed to reach exactly 0 at `range`, so a light beyond its
+// range costs a pixel nothing but the distance test:
+//     radiance = colour * intensity / max(d^2, 0.01) * (1 - (d / range)^4)^2
+// `intensity` is the brightness at 1 m. Point lights cast no shadows.
+struct PointLight {
+  glm::vec3 position{0.0f};
+  glm::vec3 colour{1.0f};  // linear RGB
+  f32 intensity = 1.0f;
+  f32 range = 10.0f;       // metres; nothing is lit beyond it
+};
+
 }  // namespace playground::render

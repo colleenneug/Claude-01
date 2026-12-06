@@ -20,5 +20,7 @@ void main() {
   // it reads on screen; a soft edge so it is not a hard-edged coin.
   float c = dot(direction, -frame.sunDirection.xyz);
   colour += frame.sunColour.rgb * 12.0 * smoothstep(0.99990, 0.99997, c);
-  outColour = vec4(colour, 1.0);  // linear HDR: tone mapped by the composite pass
+  // Alpha carries depth for depth of field (pbr.frag): the sky is as far as it gets
+  // (the largest 16-bit float).
+  outColour = vec4(colour, kSkyDepth);  // linear HDR: tone mapped by the composite pass
 }

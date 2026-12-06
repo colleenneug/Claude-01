@@ -36,7 +36,9 @@ Space to jump, left click shoots a hitscan ray that knocks crates about).
 PATH.hdr` lights the scene with a photographed HDR panorama. `--scene sprites` is the **2D** demo: steer a white
 square among 25,000 bouncing ones, all drawn in one instanced draw call.
 `--scene surfaces` shows Erebus Cradle's look: its five procedural
-surfaces (no textures at all) under its dusk fog (`docs/surfaces.png`).
+surfaces (no textures at all) under its dusk fog, lit by lamps, with
+3-cascade shadows, depth of field, drifting dust and sparks, and its HUD
+in the 5x7 pixel font (`docs/effects.png`).
 
 ![The 3D scene: sun shadows, glowing lamps with bloom, reflections, the Damaged Helmet](docs/shadows-bloom.png)
 
@@ -90,13 +92,13 @@ the ramp, the stairs, and the stack of crates fallen and settled).*
 | `platform/` | `playground_platform` | `Platform` (GLFW lifetime), `Window` |
 | `gpu/` | `playground_gpu` | Vulkan: `Instance`, `Surface`, `selectPhysicalDevice`, `Device`, `Allocator` (VMA), `Buffer`, `Image` (+ `createTexture`, mipmaps), `Sampler`, `Context`, `Swapchain`, `DeviceHandle` |
 | `ecs/` | `playground_ecs` | `Entity`, `ComponentPool`, `World` (create, destroy, add, get, `each<...>`) |
-| `render/` | `playground_render` | `Renderer` (interface), `FrameData`, `Resources` (meshes, textures, materials: no Vulkan), `Environment` (sky and panorama descriptions), `Shadow` (shadow-map framing), the Vulkan renderer (`Mesh`, `ResourcePool`, `IblBaker`, `BrdfLut`, `ShadowMap`, `PostProcess`), the shaders |
+| `render/` | `playground_render` | `Renderer` (interface), `FrameData`, `Resources` (meshes, textures, materials, point lights: no Vulkan), `Environment` (sky and panorama descriptions), `Shadow` (shadow-map framing, cascades), `Font` and `Overlay` (the HUD: 5x7 pixel text, crosshair, subtitles), the Vulkan renderer (`Mesh`, `ResourcePool`, `IblBaker`, `BrdfLut`, `ShadowMap`, `PostProcess`), the shaders |
 | `audio/` | `playground_audio` (`engine_audio`) | `AudioEngine`: miniaudio (hidden): clips, voices, a listener, 3D (distance, panning, Doppler), a null device when there is no sound card, manual mixing for tests; `synth`: laser, explosion, impact, hum and tones made from maths. Depends on core only |
 | `physics/` | `playground_physics` (`engine_physics`) | `PhysicsWorld`: Jolt Physics (hidden) behind our own types: bodies (box, sphere, capsule, mesh; static, kinematic, dynamic), characters (`JPH::CharacterVirtual`), raycasts with layer masks, a bridge from Jolt's jobs to our `JobSystem`. Depends on core and ecs |
-| `engine/` | `playground_engine` | `Application` (main loop), `Camera`, `CameraController` (orbit, fly, walk), `AssetManager`, glTF (`decodeGltf`, `Model`, `gltfLoader`), HDR panoramas (`decodeHdr`, `environmentLoader`), components (`Name`, `Transform`, `Transform3D`, `Velocity`, `Sprite`, `MeshRenderer`, `Material`, `Light`, `RigidBody`, `Collider`, `CharacterController`), systems, `PhysicsSystem`, `pickSprite`, `SceneSerializer` (JSON), `DebugUi` and `Editor` (the developer UI) |
+| `engine/` | `playground_engine` | `Application` (main loop), `Camera`, `CameraController` (orbit, fly, walk), `AssetManager`, glTF (`decodeGltf`, `Model`, `gltfLoader`), HDR panoramas (`decodeHdr`, `environmentLoader`), components (`Name`, `Transform`, `Transform3D`, `Velocity`, `Sprite`, `MeshRenderer`, `Material`, `Light`, `RigidBody`, `Collider`, `CharacterController`), systems, `PhysicsSystem`, `pickSprite`, `SceneSerializer` (JSON), `DebugUi` and `Editor` (the developer UI), `ParticleSystem` (dust, sparks, impacts) |
 | `game/` | `playground_game` | the networked game: `Protocol` (v3, with delta snapshots), `Simulation` (the movement rule both sides run), `InputQueue` (the server's rate limit), `Prediction`, `Interpolation`, `GameServer`, `GameClient`. No window, no GPU |
-| `app/` | `playground_app` | `main.cpp`, the scenes (`ModelScene`, `SpriteScene`, `NetScene`), the dedicated server and headless bot (`Server`), `assets/` (copied next to the executable; `assets/third_party/` holds the one model we did not make, with its licence) |
-| `tests/` | | doctest suites for core, jobs, assets, glTF, image-based-lighting maths, shadow maths, ECS, input, camera, application, GPU, renderer, meshes, environment lighting, shadows with post-processing, networking, the game's pieces, a server with two clients over a bad simulated network, physics, and scene files; end-to-end keyboard, camera, walking-and-shooting, developer-UI, dedicated-server and windowed-client tests |
+| `app/` | `playground_app` | `main.cpp`, the scenes (`ModelScene`, `SpriteScene`, `SurfaceScene`, `NetScene`), the dedicated server and headless bot (`Server`), `assets/` (copied next to the executable; `assets/third_party/` holds the one model we did not make, with its licence) |
+| `tests/` | | doctest suites for core, jobs, assets, glTF, image-based-lighting maths, shadow maths, ECS, input, camera, application, GPU, renderer, meshes, environment lighting, shadows with post-processing, procedural surfaces and fog, the HUD font, lamps, cascades, depth of field and particles, networking, the game's pieces, a server with two clients over a bad simulated network, physics, and scene files; end-to-end keyboard, camera, walking-and-shooting, developer-UI, dedicated-server and windowed-client tests |
 | `tools/` | | `make_demo_assets.py`: writes the demo's glTF models |
 | `third_party/` | | vendored `tl::expected`, Vulkan Memory Allocator, and Jolt Physics v5.3.0 (`JoltPhysics/`: its `Jolt/` sources and MIT licence, built by `cmake/jolt`; vcpkg's `joltphysics` is used instead where it exists), Dear ImGui v1.91.9b (`imgui/`: the core, the GLFW and Vulkan backends, MIT; vcpkg's `imgui` where it exists), and miniaudio 0.11.21 (`miniaudio/`: one header, public domain or MIT-0, the same file Erebus Cradle uses; vcpkg's `miniaudio` where it exists). tinygltf, nlohmann/json and stb_image come from system packages (Linux) or vcpkg (Windows) |
 
@@ -407,6 +409,18 @@ skip all of it and draw straight onto the swapchain.
   map does not cover is lit, never black.
 - Shadows dim only the sun's light: the sky still lights shadowed
   surfaces. `MeshInstance::castsShadow` keeps a mesh out of the map.
+- **Cascades** (`shadows.cascades = 2` or `3`; Erebus Cradle's
+  `CascadedShadowMap`), for big outdoor levels where one map would be far
+  too coarse: the view out to `maxDistance` is cut into slices (near ones
+  short, far ones long: `splitLambda` blends logarithmic and even splits),
+  and each gets its own 2048x2048 layer of the map, refitted to the camera
+  every frame (a bounding sphere, so it does not change size as you turn;
+  snapped to texels, so it does not shimmer). The shader picks a pixel's
+  cascade by its distance and cross-fades between neighbours over
+  `cascadeFade` metres. Each cascade's depth range reaches back toward the
+  sun to every caster, so a tower behind you still shadows the ground in
+  front. Past `maxDistance` the sun is unshadowed. Each mesh is drawn only
+  into the cascades it overlaps. The default, 1, is the single map above.
 
 **Bloom** (`FrameData::bloom`; `render/shaders/bloom.frag`): the bright
 parts of the HDR image (above `threshold`, with a soft `knee`) go down a
@@ -471,9 +485,60 @@ to every mesh pixel in the HDR pass, before bloom and tone mapping.
 
 ![Procedural surfaces and fog](docs/surfaces.png)
 
-*`--scene surfaces`: terrain floor, armoured walls and crates (new to
-chipped; the silver one is brushed), rock pillars, glowing strips, a
-planet with ice caps, all under dusk fog.*
+*`--scene surfaces` (before lamps and the HUD): terrain floor, armoured
+walls and crates (new to chipped; the silver one is brushed), rock pillars,
+glowing strips, a planet with ice caps, all under dusk fog.*
+
+## Lamps, depth of field, particles and the HUD
+
+The rest of Erebus Cradle's look, ported from `../cpp/`.
+
+**Point lights** (`FrameData::pointLights`, `render::PointLight`): lamps
+with a position, colour, intensity and `range`. Up to 256 a frame, in a
+storage buffer every mesh pixel loops over (`pbr.frag`), lit with the same
+physically based maths as the sun. Light falls off with the square of the
+distance and is faded smoothly to **exactly zero at `range`**, so a lamp
+never lights what is beyond it. More than 256 in one frame is refused with
+a clear error, before anything is drawn.
+
+**Depth of field** (`FrameData::depthOfField`; `render/shaders/dof.frag`;
+Erebus Cradle's numbers): things farther than `focusDistance` soften, fully
+blurred from `focusDistance + focusRange` on; near things stay sharp (the
+"aiming down sights" look; `strength` fades it in and out). Every pixel's
+distance is kept in the HDR image's alpha channel; a half-size blur (12
+taps on two rings) is mixed in by distance in the composite. Particles
+write their own distance too, so a mote in front of the sky is not blurred
+as if it were the sky.
+
+**Particles** (`engine/Particles.h`: `ParticleSystem`, `ParticleEmitterDesc`;
+drawn from `FrameData::particles`): emitters make particles continuously
+(`rate`) or in bursts (`burst`, at an impact point), each with a lifetime,
+velocity plus random spread, gravity, drag, and size and colour blended
+from start to end. Simulated on the fixed step with its own random numbers,
+so the same seed gives the same particles. Every particle on screen is one
+instanced draw: soft glowing discs, or streaks along their velocity
+(sparks), fogged like the meshes, hidden behind meshes. Colour above 1
+blooms; opacity 0 is pure added light, 1 covers what is behind. Presets:
+`dustMotes` (immortal motes wrapped into a box round the camera, drifting,
+faded at the box's edges), `sparks` and `impactPuff`.
+
+**The HUD** (`FrameData::overlay`; `render/Font.h`, `render/Overlay.h`):
+Erebus Cradle's hand-drawn 5x7 pixel font and HUD pieces, with no ImGui:
+`text` (one rectangle per run of lit pixels; whole-number scales stay
+razor sharp), `textCentred`, `textShadowed`, `wrap`, `crosshair` (its
+numbers: 9-pixel gap, 6-pixel ticks, outlined), `letterbox`, `subtitle`
+(speaker in the accent colour, wrapped, on a dark band) and `skipPrompt`.
+Positions are screen pixels from the top-left; colours are the sRGB values
+a designer types. The whole HUD is one instanced draw over the finished
+frame: not tone mapped, not blurred, not fogged. Scenes draw theirs in
+`Scene::drawHud`, every frame, whether or not the developer UI is open.
+
+![Lamps, cascaded shadows, depth of field, dust and the HUD](docs/effects.png)
+
+*`--scene surfaces`: warm lamps under the light strips and a cold one by
+the pillars, 3-cascade sun shadows, the far wall and sky softened by depth
+of field, dust motes in the air, and the HUD in the pixel font. V toggles
+the depth of field, G fires a shot at the wall (sparks and a dust puff).*
 
 ## Networking and the dedicated server
 
@@ -584,8 +649,8 @@ It plays on the game's **120 Hz fixed steps**, by tick number: an event at
 time T fires on tick ⌈T × 120⌉ after the start, every run, on every machine.
 While it plays the player is **locked** (no walking, shooting or looking
 round), the screen gets **letterbox bars**, subtitles and a **"Hold Space or
-Escape to skip"** prompt (drawn by Dear ImGui even with the developer UI
-hidden; Escape skips instead of quitting). Holding for 0.75 s skips: the
+Escape to skip"** prompt (in the HUD's pixel font, drawn whether or not the
+developer UI is open; Escape skips instead of quitting). Holding for 0.75 s skips: the
 remaining `fireOnSkip` events still happen, so the world ends up the same.
 Then the camera **blends back** to the player's own over 0.6 s, starting
 exactly where the cutscene left off.
@@ -919,7 +984,7 @@ Every failure is one `critical` line naming the step and the reason.
 
 | Option | Effect |
 |---|---|
-| `--scene models` / `--scene sprites` / `--scene surfaces` | the 3D scene (default), the 2D one, or the procedural surfaces and fog (F toggles the fog, Tab flies) |
+| `--scene models` / `--scene sprites` / `--scene surfaces` | the 3D scene (default), the 2D one, or Erebus Cradle's look: procedural surfaces, fog, lamps, cascaded shadows, depth of field, particles, the pixel-font HUD (F toggles the fog, V the depth of field, G fires at the wall, Tab flies) |
 | `--model PATH` | show this glTF 2.0 file (`.gltf` or `.glb`) in the 3D scene |
 | `--environment PATH` | light the 3D scene with this HDR panorama (`.hdr`) and show it as the sky |
 | `--frames N` | exit after N frames |

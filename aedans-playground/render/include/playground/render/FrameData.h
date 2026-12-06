@@ -21,6 +21,7 @@
 
 #include "playground/core/Types.h"
 #include "playground/render/Fog.h"
+#include "playground/render/Overlay.h"
 #include "playground/render/Resources.h"
 #include "playground/render/Shadow.h"
 
@@ -65,6 +66,16 @@ struct BloomSettings {
 struct ShadowSettings {
   bool enabled = false;
   f32 strength = 1.0f;      // 1: shadowed sunlight is gone; 0: no shadow
+  // CASCADES. 1: one map framing `bounds` (or every mesh drawn): best for a
+  // room or an arena the whole of which is in view. 2 or 3: CASCADED shadow
+  // maps (Erebus Cradle's CascadedShadowMap), for large outdoor levels: the
+  // view out to `maxDistance` is cut into slices, near ones small (sharp
+  // shadows at your feet), far ones large, each with its own map refitted
+  // to the camera every frame. Beyond `maxDistance` the sun is unshadowed.
+  u32 cascades = 1;
+  f32 maxDistance = 130.0f;  // metres of view the cascades cover
+  f32 splitLambda = 0.7f;    // 0: equal slices; 1: logarithmic (more detail near); Erebus Cradle's 0.7
+  f32 cascadeFade = 2.5f;    // metres over which one cascade blends into the next
   // Against SHADOW ACNE (surfaces shadowing themselves in stripes, because
   // the map's texels are coarser than the surface): the depth stored in the
   // map is pushed away from the light (hardware depth bias, constant and by
@@ -76,6 +87,36 @@ struct ShadowSettings {
   f32 normalOffset = 1.5f;
   // What the map must cover. Empty: every mesh drawn this frame.
   std::optional<Aabb> bounds;
+};
+
+// Erebus Cradle's depth of field (../cpp/shaders/dof.frag): what is farther
+// than `focusDistance` softens, fully blurred from focusDistance +
+// focusRange on (smoothstep between). Near things stay sharp: it is the
+// "aiming down sights" look. A half-size blur of the HDR image (12 taps on
+// two rings, up to `maxRadius` half-size pixels) is blended in by each
+// pixel's distance in the composite.
+struct DepthOfFieldSettings {
+  bool enabled = false;
+  f32 focusDistance = 16.0f;  // metres along the view; Erebus Cradle's numbers
+  f32 focusRange = 60.0f;
+  f32 maxRadius = 4.0f;       // half-size pixels at full blur
+  f32 strength = 1.0f;        // 0..1: fades the whole effect in and out (Erebus Cradle's aim blend)
+};
+
+// One particle as drawn (engine/Particles.h simulates them): a glowing,
+// soft-edged disc facing the camera, in the HDR pass, after the meshes and
+// the sky. Depth-tested against the meshes but never written, and not
+// sorted, so they suit glows (sparks, dust, embers) better than smoke.
+//   colour.rgb  linear HDR light: above 1 it blooms
+//   colour.a    0 = purely added light (sparks, dust); 1 = covers what is
+//               behind (dust puffs); in between, both
+//   stretch     world-space length and direction to draw it as a streak
+//               (a spark's motion blur); zero: round
+struct ParticleInstance {
+  glm::vec3 position{0.0f};
+  f32 size = 0.1f;  // diameter (the streak's width), metres
+  glm::vec4 colour{1.0f, 1.0f, 1.0f, 0.0f};
+  glm::vec3 stretch{0.0f};
 };
 
 struct FrameData {
@@ -90,8 +131,11 @@ struct FrameData {
   glm::vec3 ambient{0.0f};           // a flat extra light from everywhere, linear RGB (a fill; usually 0)
   f32 environmentIntensity = 1.0f;   // the environment's light on meshes (Renderer::setEnvironment); 0 = off
 
+  // Lamps (render/Resources.h PointLight): up to kMaxPointLights per frame.
+  std::vector<PointLight> pointLights;
   ShadowSettings shadows;
   FogSettings fog;  // atmospheric haze over the meshes (render/Fog.h); off by default
+  std::vector<ParticleInstance> particles;  // drawn after the meshes and the sky
 
   // Presentation, for 3D scenes. Meshes and the sky render into an HDR
   // image; the composite pass then applies bloom, exposure and tone mapping
@@ -103,13 +147,22 @@ struct FrameData {
   f32 exposure = 1.0f;
   ToneMap toneMap = ToneMap::None;
   BloomSettings bloom;
+  DepthOfFieldSettings depthOfField;
 
-  // Keeps the lists' capacity (no allocation per frame); resets the view.
+  // The in-game HUD (render/Overlay.h): text, crosshair, bars, in screen
+  // pixels; drawn over everything but the developer UI. Rebuilt every frame.
+  OverlayList overlay;
+
+  // Keeps the lists' capacity (no allocation per frame); empties the lists
+  // (meshes, sprites, point lights, particles, overlay) and resets the view.
   // Lighting and presentation (sun, ambient, environment, fog, sky,
   // exposure, tone map) stay as they were: they are scene state, not per-frame data.
   void clear() noexcept {
     meshes.clear();
     sprites.clear();
+    pointLights.clear();
+    particles.clear();
+    overlay.clear();
     viewProjection.reset();
   }
 };

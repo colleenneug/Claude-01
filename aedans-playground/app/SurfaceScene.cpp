@@ -5,9 +5,13 @@
 #include "SurfaceScene.h"
 
 #include "playground/core/Log.h"
+#include "playground/render/Overlay.h"
 #include "playground/render/Primitives.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <format>
 #include <numbers>
 
 #include <glm/ext/matrix_transform.hpp>
@@ -21,6 +25,11 @@ using render::MaterialType;
 
 const glm::vec3 kSunDirection = glm::normalize(glm::vec3(-0.5f, -0.55f, -0.65f));  // low: a dusk sun
 constexpr f32 kPlanetTurnPerSecond = 0.15f;  // radians
+constexpr f64 kImpactInterval = 2.2;         // seconds between the demo's shots at the wall
+
+// Where the demo's shots land: along the main wall's face (z = -5.7).
+constexpr std::array<glm::vec3, 4> kImpactSpots{{
+    {-4.2f, 1.1f, -5.68f}, {1.6f, 0.7f, -5.68f}, {-1.2f, 1.9f, -5.68f}, {4.4f, 1.3f, -5.68f}}};
 
 // Erebus Cradle's defaults: DrawItem's armour (../cpp/src/Draw.h), and a
 // mission's fog (../cpp/src/Content.h, Scene.h).
@@ -113,15 +122,36 @@ Status SurfaceScene::build() {
   planet.capExtent = 0.3f;
   objects_.push_back({.mesh = *globe, .material = planet, .transform = at({0.0f, 1.95f, 0.5f}), .spins = true});
 
+  // Dust round the camera (moved with it each step); sparks and puffs fired
+  // at the wall. Sparks fly out of it (+z), not into it.
+  motes_ = particles_.addEmitter(engine::particles::dustMotes(500, 14.0f));
+  engine::ParticleEmitterDesc sparks = engine::particles::sparks();
+  sparks.velocity = {0.0f, 1.5f, 3.0f};
+  sparks_ = particles_.addEmitter(sparks);
+  puffs_ = particles_.addEmitter(engine::particles::impactPuff());
+
   controller_.orbit({0.0f, 1.2f, -1.0f}, 11.0f, glm::radians(-28.0f), glm::radians(-16.0f));
   log::info(Category::Game, "surfaces scene: {} objects in Erebus Cradle's procedural surfaces, fog on (F toggles)",
             objects_.size());
   return {};
 }
 
+void SurfaceScene::impact() {
+  const glm::vec3 at = kImpactSpots[impacts_ % kImpactSpots.size()];
+  ++impacts_;
+  particles_.burst(sparks_, 40, at);
+  particles_.burst(puffs_, 12, at);
+}
+
 void SurfaceScene::fixedUpdate(const FixedStep& step, const platform::InputState& /*input*/) {
   previousSpin_ = spin_;
   spin_ += kPlanetTurnPerSecond * static_cast<f32>(step.deltaSeconds);
+  particles_.setPosition(motes_, camera_.position);
+  particles_.update(static_cast<f32>(step.deltaSeconds));
+  if (particles_.time() >= nextImpact_) {
+    nextImpact_ += kImpactInterval;
+    impact();
+  }
 }
 
 void SurfaceScene::update(const FrameTime& time, const platform::InputState& input) {
@@ -129,6 +159,11 @@ void SurfaceScene::update(const FrameTime& time, const platform::InputState& inp
     fog_ = !fog_;
     log::info(Category::Game, "fog {}", fog_ ? "on" : "off");
   }
+  if (input.pressed(platform::Key::V)) {
+    depthOfField_ = !depthOfField_;
+    log::info(Category::Game, "depth of field {}", depthOfField_ ? "on" : "off");
+  }
+  if (input.pressed(platform::Key::G)) impact();
   if (input.pressed(platform::Key::Tab)) {
     controller_.setMode(controller_.mode() == engine::CameraMode::Orbit ? engine::CameraMode::Fly
                                                                         : engine::CameraMode::Orbit);
@@ -149,11 +184,24 @@ void SurfaceScene::extract(render::FrameData& frame, f64 alpha) {
   frame.toneMap = render::ToneMap::Aces;
   frame.exposure = 1.2f;
   frame.bloom = {.enabled = true, .threshold = 1.2f, .knee = 0.6f, .strength = 0.15f};
-  frame.shadows.enabled = true;
-  render::Aabb arena;
-  arena.add({-8.0f, 0.0f, -7.0f});
-  arena.add({7.0f, 4.0f, 5.0f});
-  frame.shadows.bounds = arena;
+  // Three cascades refitted to the view each frame (a mission-sized level
+  // would need them; here they keep the shadows sharp at your feet).
+  frame.shadows = {.enabled = true, .cascades = 3, .maxDistance = 60.0f};
+  // Erebus Cradle's numbers, nearer in: the far wall and the sky soften.
+  frame.depthOfField = {.enabled = depthOfField_, .focusDistance = 14.0f, .focusRange = 30.0f};
+  // Lamps: warm under each light strip, a cold one by the rock pillars, a
+  // faint one over the planet that brightens and dims.
+  for (const f32 x : {-3.0f, 0.0f, 3.0f}) {
+    frame.pointLights.push_back({.position = {x, 2.2f, -5.1f}, .colour = {1.0f, 0.55f, 0.25f}, .intensity = 2.5f,
+                                 .range = 5.0f});
+  }
+  frame.pointLights.push_back({.position = {5.0f, 1.0f, 0.8f}, .colour = {0.35f, 0.6f, 1.0f}, .intensity = 4.0f,
+                               .range = 6.0f});
+  const f32 pulse = 0.5f + 0.5f * std::sin(static_cast<f32>(particles_.time()) * 1.7f);
+  frame.pointLights.push_back({.position = {0.0f, 3.6f, 0.5f}, .colour = {0.5f, 0.8f, 1.0f},
+                               .intensity = 1.0f + 2.0f * pulse, .range = 4.0f});
+  particles_.extract(frame.particles);
+  lastParticleCount_ = static_cast<u32>(frame.particles.size());
   const f32 spin = previousSpin_ + (spin_ - previousSpin_) * static_cast<f32>(alpha);
   for (const Object& object : objects_) {
     const glm::mat4 transform = object.spins ? glm::rotate(object.transform, spin, glm::vec3(0, 1, 0)) : object.transform;
@@ -162,10 +210,28 @@ void SurfaceScene::extract(render::FrameData& frame, f64 alpha) {
   }
 }
 
+// Erebus Cradle's HUD layout: title top-left, status under it, key hints
+// bottom-left, the crosshair in the middle. Colours are its HUD's.
+void SurfaceScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
+  namespace hud = render::overlay;
+  const f32 scale = std::max(1.0f, std::round(screen.y / 360.0f));
+  const glm::vec4 accent{1.0f, 0.85f, 0.45f, 1.0f};
+  const glm::vec4 text{0.92f, 0.94f, 0.96f, 0.9f};
+  const f32 margin = 8.0f * scale;
+  hud::textShadowed(overlay, "EREBUS CRADLE - SURFACES", {margin, margin}, scale, accent);
+  hud::textShadowed(overlay,
+                    std::format("FOG {}  DOF {}  LAMPS 5  PARTICLES {}", fog_ ? "ON" : "OFF",
+                                depthOfField_ ? "ON" : "OFF", lastParticleCount_),
+                    {margin, margin + 11.0f * scale}, scale, text);
+  hud::textShadowed(overlay, "F FOG   V FOCUS   G FIRE   TAB FLY", {margin, screen.y - margin - hud::textHeight(scale)},
+                    scale, {text.r, text.g, text.b, 0.7f});
+  hud::crosshair(overlay, screen * 0.5f, {0.92f, 0.94f, 0.96f, 0.85f});
+}
+
 // One line for the log at exit (surfaces_smoke keeps it in surfaces_smoke.log).
 void SurfaceScene::logSummary() {
-  log::info(Category::Game, "surfaces scene: {} objects drawn for {} frames ({} with fog)", objects_.size(), frames_,
-            framesWithFog_);
+  log::info(Category::Game, "surfaces scene: {} objects drawn for {} frames ({} with fog), {} impacts, {} particles",
+            objects_.size(), frames_, framesWithFog_, impacts_, lastParticleCount_);
 }
 
 }  // namespace playground::app

@@ -30,10 +30,10 @@ class Scene {
   // The developer UI's panels (F1), with what the engine measured; the scene
   // adds its own numbers (entities, physics, network) and draws them.
   virtual void drawDebugUi(engine::ProfilerData data) { (void)data; }
-  // The HUD (cutscene letterbox, subtitles, prompts): drawn when wanted,
-  // whether or not the developer UI is open (engine/Hud.h).
-  [[nodiscard]] virtual bool wantsHud() const { return false; }
-  virtual void drawHud() {}
+  // The in-game HUD (crosshair, cutscene letterbox, subtitles, prompts) as
+  // bitmap-font rectangles (render/Overlay.h), every frame after extract,
+  // whether or not the developer UI is open. `screen` is in pixels.
+  virtual void drawHud(render::OverlayList& overlay, glm::vec2 screen) { (void)overlay, (void)screen; }
   // True while Escape means something else (holding it skips a cutscene),
   // so it does not quit the game.
   [[nodiscard]] virtual bool consumesEscape() const { return false; }

@@ -10,7 +10,10 @@
 //
 //    bloom      (optional) a chain of ever smaller copies of the bright
 //               parts, blurred and added back up (render/shaders/bloom.frag);
-//    composite  the HDR image + bloom -> exposure -> tone mapping -> the
+//    depth of   (optional) a half-size blur of the HDR image, wider the
+//    field      farther each pixel is (render/shaders/dof.frag); the
+//               composite blends it in by each pixel's depth;
+//    composite  the HDR image (+ blur) + bloom -> exposure -> tone mapping -> the
 //               swapchain image, encoding sRGB exactly once
 //               (render/shaders/tonemap.frag).
 //
@@ -53,16 +56,21 @@ class PostProcess {
   // The bloom sweeps; the HDR image must be in SHADER_READ_ONLY. Outside
   // any rendering. Leaves every bloom level in SHADER_READ_ONLY.
   void recordBloom(VkCommandBuffer commands, const BloomSettings& bloom) const;
+  // The depth-of-field blur; the HDR image must be in SHADER_READ_ONLY.
+  // Outside any rendering. Leaves the blur image in SHADER_READ_ONLY.
+  void recordDepthOfField(VkCommandBuffer commands, const DepthOfFieldSettings& settings) const;
   // Inside the swapchain's rendering: one full-screen triangle.
-  void recordComposite(VkCommandBuffer commands, f32 exposure, ToneMap toneMap, const BloomSettings& bloom) const;
+  void recordComposite(VkCommandBuffer commands, f32 exposure, ToneMap toneMap, const BloomSettings& bloom,
+                       const DepthOfFieldSettings& depthOfField) const;
 
   [[nodiscard]] const gpu::Image& hdr() const noexcept { return hdr_; }
   [[nodiscard]] const gpu::Image& bloom() const noexcept { return bloom_; }
   [[nodiscard]] u32 bloomLevels() const noexcept { return bloom_ ? bloom_.mipLevels() : 0; }
+  [[nodiscard]] const gpu::Image& depthOfField() const noexcept { return blur_; }
 
  private:
   explicit PostProcess(const gpu::Context& context) noexcept : context_(&context) {}
-  [[nodiscard]] Result<VkDescriptorSet> makeSet(VkImageView source, VkImageView bloom);
+  [[nodiscard]] Result<VkDescriptorSet> makeSet(VkImageView source, VkImageView bloom, VkImageView blurred);
 
   const gpu::Context* context_;
   gpu::Sampler sampler_;  // linear, clamp to edge
@@ -70,17 +78,20 @@ class PostProcess {
   gpu::PipelineLayout layout_;
   gpu::Pipeline downsample_;  // bloom.frag, writes a level
   gpu::Pipeline upsample_;    // bloom.frag, adds onto a level (blend ONE + ONE)
+  gpu::Pipeline dof_;         // dof.frag, the half-size blur
   gpu::Pipeline composite_;   // tonemap.frag, for the swapchain's format
   VkFormat compositeFormat_ = VK_FORMAT_UNDEFINED;
 
   // Rebuilt by resize(), in this order of destruction (reverse of declaration).
   gpu::Image hdr_;
   gpu::Image bloom_;
+  gpu::Image blur_;                         // depth of field: half size, one level
   std::vector<gpu::ImageView> bloomViews_;  // one per level: drawn into, and read from
   gpu::DescriptorPool pool_;
   std::vector<VkDescriptorSet> downSets_;   // [i] reads level i - 1 (or the HDR image for 0)
   std::vector<VkDescriptorSet> upSets_;     // [i] reads level i + 1
-  VkDescriptorSet compositeSet_ = VK_NULL_HANDLE;
+  VkDescriptorSet dofSet_ = VK_NULL_HANDLE;        // reads the HDR image
+  VkDescriptorSet compositeSet_ = VK_NULL_HANDLE;  // the HDR image, bloom level 0, the blur
 };
 
 }  // namespace playground::render

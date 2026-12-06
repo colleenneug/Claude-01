@@ -16,9 +16,22 @@
 //      shimmer;
 //    - depth runs across the sphere's diameter, REVERSE-Z like the main
 //      camera: 1 nearest the light, 0 farthest.
+//
+//  CASCADES (cascadedShadowMatrices; Erebus Cradle's CascadedShadowMap):
+//  one map over a whole large level spends centimetres per texel and gives
+//  a low sun staircase edges. Instead the camera's view, out to a maximum
+//  distance, is cut into 2 or 3 slices by depth, and each slice gets its
+//  own map fitted round it (same sphere and snapping as above), so the
+//  near map resolves a boot heel while the far one covers a hillside:
+//    - split distances blend logarithmic (detail where you look closely)
+//      and uniform (even far coverage) by `lambda`;
+//    - each map's depth range is stretched toward the sun to take in every
+//      caster (`casters`), so a tall tower outside the slice still shadows it.
 // =============================================================================
 
 #include "playground/core/Types.h"
+
+#include <array>
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -49,5 +62,48 @@ struct ShadowProjection {
 // `mapSize`: the map's width and height in texels.
 [[nodiscard]] ShadowProjection directionalShadowMatrix(glm::vec3 lightDirection, const Aabb& bounds,
                                                        u32 mapSize) noexcept;
+
+// The camera, recovered from its inverse view-projection (reverse-Z; any
+// projection): its axes, and how far ahead its near and far planes are.
+// "Depth" here and in the shaders is distance along `forward` from `eye`.
+struct ViewFrustum {
+  glm::vec3 eye{0.0f};
+  glm::vec3 forward{0.0f, 0.0f, -1.0f};
+  glm::vec3 right{1.0f, 0.0f, 0.0f};
+  glm::vec3 up{0.0f, 1.0f, 0.0f};
+  f32 nearDepth = 0.0f;
+  f32 farDepth = 0.0f;  // +infinity for an infinite far plane
+  // The four corners of the near plane (ndc depth 1) and a direction along
+  // each corner's ray, away from the eye (both world space).
+  std::array<glm::vec3, 4> nearCorners{};
+  std::array<glm::vec3, 4> cornerDirections{};
+
+  // The corners of the slice of the view between depths `from` and `to`.
+  [[nodiscard]] std::array<glm::vec3, 8> slice(f32 from, f32 to) const noexcept;
+};
+
+[[nodiscard]] ViewFrustum viewFrustum(const glm::mat4& inverseViewProjection, glm::vec3 eye) noexcept;
+
+inline constexpr u32 kMaxShadowCascades = 3;
+
+struct CascadedShadows {
+  u32 count = 0;
+  std::array<ShadowProjection, kMaxShadowCascades> cascades{};
+  // Cascade i covers depths splits[i] .. splits[i + 1]; splits[count] is
+  // the maximum shadow distance.
+  std::array<f32, kMaxShadowCascades + 1> splits{};
+};
+
+// Split depths: splits[0] = nearDepth, splits[count] = farDepth, between
+// them lambda * logarithmic + (1 - lambda) * uniform (Erebus Cradle's
+// "practical split scheme").
+[[nodiscard]] std::array<f32, kMaxShadowCascades + 1> cascadeSplits(f32 nearDepth, f32 farDepth, u32 count,
+                                                                    f32 lambda) noexcept;
+
+// `count` is clamped to 1..kMaxShadowCascades; the view is covered out to
+// min(maxDistance, the camera's far plane).
+[[nodiscard]] CascadedShadows cascadedShadowMatrices(glm::vec3 lightDirection, const ViewFrustum& view, u32 count,
+                                                     f32 maxDistance, f32 lambda, const Aabb& casters,
+                                                     u32 mapSize) noexcept;
 
 }  // namespace playground::render
