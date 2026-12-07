@@ -157,6 +157,12 @@ enum class GroundState : u8 {
 struct CharacterMove {
   glm::vec3 velocity{0.0f};  // wanted horizontal velocity, m/s (y is ignored)
   f32 jumpSpeed = 0.0f;      // > 0: jump with this upward speed, if on the ground
+  // Set: the game owns the vertical motion (its own gravity, jump and
+  // wall-run rules, as Erebus Cradle's player has). The character moves up
+  // at exactly this speed this step: world gravity is not added, jumpSpeed
+  // and the ground's own motion are ignored. Collision, stepping up stairs
+  // and ground detection work as usual; read the outcome from the state.
+  std::optional<f32> verticalVelocity;
 };
 
 struct CharacterState {

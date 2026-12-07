@@ -52,6 +52,18 @@ playground_configure_target(playground_game_tests)
 add_test(NAME game_tests COMMAND playground_game_tests)
 set_tests_properties(game_tests PROPERTIES LABELS net)
 
+# --- Erebus Cradle: its content files, its house, its player, Mission 1 ----
+# Read straight from the original game's content folder (../cpp/content).
+get_filename_component(EREBUS_CONTENT_DIR "${PROJECT_SOURCE_DIR}/../cpp/content" ABSOLUTE)
+foreach(name erebus_content_tests erebus_mission_tests)
+  add_executable(playground_${name} ${name}.cpp)
+  target_link_libraries(playground_${name} PRIVATE playground::game doctest::doctest)
+  target_compile_definitions(playground_${name} PRIVATE EREBUS_CONTENT_DIR="${EREBUS_CONTENT_DIR}")
+  playground_configure_target(playground_${name})
+  add_test(NAME ${name} COMMAND playground_${name})
+  set_tests_properties(${name} PROPERTIES LABELS erebus)
+endforeach()
+
 # --- A server and two clients in one process, over a bad simulated network --
 add_executable(playground_netsync_tests netsync_tests.cpp)
 target_link_libraries(playground_netsync_tests PRIVATE playground::game doctest::doctest)

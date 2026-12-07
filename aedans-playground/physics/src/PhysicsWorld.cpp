@@ -580,13 +580,14 @@ CharacterState PhysicsWorld::moveCharacter(CharacterId id, const CharacterMove& 
   const JPH::Vec3 groundVelocity = c.GetGroundVelocity();
   const bool towardsGround = (vertical - groundVelocity).Dot(up) < 0.1f;
   JPH::Vec3 next;
-  if (c.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround && towardsGround) {
-    next = groundVelocity;
+  if (move.verticalVelocity && std::isfinite(*move.verticalVelocity)) {
+    next = *move.verticalVelocity * up;  // the game's own vertical motion, gravity included
+  } else if (c.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround && towardsGround) {
+    next = groundVelocity + gravity * dt;
     if (move.jumpSpeed > 0.0f) next += move.jumpSpeed * up;
   } else {
-    next = vertical;
+    next = vertical + gravity * dt;
   }
-  next += gravity * dt;
   const glm::vec3 wanted = finite(move.velocity) ? glm::vec3(move.velocity.x, 0.0f, move.velocity.z) : glm::vec3(0.0f);
   next += toJolt(wanted);
   c.SetLinearVelocity(next);

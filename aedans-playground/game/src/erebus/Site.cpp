@@ -1,0 +1,440 @@
+// =============================================================================
+//  erebus/Site.cpp — Erebus Cradle's sites (erebus/Site.h).
+//
+//  The builder and HOME below are ../cpp/src/Sites.cpp, box for box: the
+//  same numbers in the same order, with only the C casts made C++ ones.
+//  Change the layout there and here together, or the two builds stop
+//  being the same house.
+// =============================================================================
+
+#include "playground/game/erebus/Site.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include <glm/vec3.hpp>
+
+namespace playground::game::erebus {
+namespace {
+
+
+// Materials, as tints — every surface in this project shades procedurally
+// from world position and normal, so a "material" here is a colour and two
+// numbers rather than a texture set.
+const glm::vec3 WALL(0.27f, 0.29f, 0.33f);
+const glm::vec3 FLOOR_IN(0.19f, 0.20f, 0.23f);
+const glm::vec3 CEILING(0.13f, 0.14f, 0.17f);
+const glm::vec3 BUNK(0.33f, 0.30f, 0.27f);
+const glm::vec3 LOCKER(0.24f, 0.27f, 0.31f);
+const glm::vec3 TABLE(0.30f, 0.26f, 0.22f);
+const glm::vec3 RACK(0.22f, 0.24f, 0.28f);
+const glm::vec3 CONCRETE(0.34f, 0.33f, 0.30f);
+const glm::vec3 STRIP(0.88f, 0.93f, 1.00f);
+const glm::vec3 ALARM(1.00f, 0.42f, 0.30f);
+const glm::vec3 EXIT_SIGN(0.45f, 1.00f, 0.60f);
+// Painted panel, not bare metal. A hull at metallic 0.7 with no strong probe
+// on it goes black the moment it turns away from the sun, and every shot of
+// this ship looks at its shaded side: the sun is off the nose and the ramp
+// is at the tail.
+const glm::vec3 HULL(0.44f, 0.46f, 0.50f);
+const glm::vec3 HULL_DARK(0.25f, 0.26f, 0.29f);
+const glm::vec3 ENGINE_GLOW(0.42f, 0.74f, 1.00f);
+const glm::vec3 STROBE(1.00f, 0.32f, 0.26f);
+const glm::vec3 HOLD_LIGHT(1.00f, 0.86f, 0.62f);
+// Home: painted plaster and wood, a power cut, and the street on fire.
+const glm::vec3 PLASTER(0.42f, 0.39f, 0.35f);
+const glm::vec3 WOOD(0.36f, 0.26f, 0.18f);
+const glm::vec3 FABRIC(0.30f, 0.32f, 0.40f);
+const glm::vec3 ASPHALT(0.17f, 0.17f, 0.18f);
+const glm::vec3 BRICK(0.42f, 0.27f, 0.22f);
+const glm::vec3 FIRE(1.00f, 0.48f, 0.18f);
+const glm::vec3 POD(0.30f, 0.34f, 0.40f);
+
+struct Builder {
+  std::vector<Part> parts;
+
+  void box(f32 x0, f32 x1, f32 y0, f32 y1, f32 z0, f32 z1,
+           glm::vec3 tint, bool solid = true, f32 metallic = 0.25f, f32 rough = 0.7f) {
+    Part p;
+    p.min = {std::min(x0, x1), std::min(y0, y1), std::min(z0, z1)};
+    p.max = {std::max(x0, x1), std::max(y0, y1), std::max(z0, z1)};
+    p.tint = tint;
+    p.metallic = metallic;
+    p.roughness = rough;
+    p.wear = 0.8f;
+    p.solid = solid;
+    parts.push_back(p);
+  }
+
+  void lit(f32 x0, f32 x1, f32 y0, f32 y1, f32 z0, f32 z1,
+           glm::vec3 tint, f32 intensity) {
+    Part p;
+    p.min = {std::min(x0, x1), std::min(y0, y1), std::min(z0, z1)};
+    p.max = {std::max(x0, x1), std::max(y0, y1), std::max(z0, z1)};
+    p.tint = tint;
+    p.emissive = true;
+    p.emissiveIntensity = intensity;
+    p.solid = false;
+    p.castShadow = false;
+    parts.push_back(p);
+  }
+
+  // A room: floor, ceiling, and four walls with a gap left in whichever ends
+  // the route runs through. Doorways are cut rather than modelled, for the
+  // same reason the station's deck plates are cut around their wells — a wall
+  // with a hole in it is two walls, and pretending otherwise means walking
+  // into something you can see through.
+  void room(f32 x0, f32 x1, f32 z0, f32 z1, f32 ceiling,
+            bool openNorth, bool openSouth, f32 doorHalf = 1.6f) {
+    const f32 T = 0.4f;
+    box(x0, x1, -0.4f, 0.0f, z0, z1, FLOOR_IN, true, 0.2f, 0.8f);
+    box(x0, x1, ceiling, ceiling + T, z0, z1, CEILING, false, 0.2f, 0.85f);
+    box(x0 - T, x0, -0.4f, ceiling, z0 - T, z1 + T, WALL);
+    box(x1, x1 + T, -0.4f, ceiling, z0 - T, z1 + T, WALL);
+
+    auto endWall = [&](f32 z, bool open) {
+      if (!open) {
+        box(x0 - T, x1 + T, -0.4f, ceiling, z, z + T, WALL);
+        return;
+      }
+      box(x0 - T, -doorHalf, -0.4f, ceiling, z, z + T, WALL);
+      box(doorHalf, x1 + T, -0.4f, ceiling, z, z + T, WALL);
+      // The lintel over the doorway, so a door reads as a door and not as a
+      // slot the wall happens to stop at. High, deliberately: a player
+      // standing on something knee-high next to a door is 2.25 metres tall,
+      // and a realistic 2.1-metre lintel makes them too tall to walk through
+      // their own armoury.
+      box(-doorHalf, doorHalf, 2.6f, ceiling, z, z + T, WALL);
+    };
+    endWall(z0 - T, openNorth);
+    endWall(z1, openSouth);
+  }
+
+  // A ceiling strip down the middle of a run.
+  void strips(f32 z0, f32 z1, f32 ceiling, f32 spacing, glm::vec3 tint, f32 intensity) {
+    for (f32 z = z0 + spacing * 0.5f; z < z1; z += spacing) {
+      lit(-0.9f, 0.9f, ceiling - 0.14f, ceiling - 0.02f, z - 0.7f, z + 0.7f, tint, intensity);
+    }
+  }
+};
+
+void buildHome(Site& s) {
+  Builder b;
+  const f32 CEIL = 3.0f;   // a house, not a barracks
+
+  // ---------------- bedroom ----------------
+  b.room(-7, 7, -34, -20, CEIL, false, true);
+  // The bed you wake up beside, against the left wall: frame, mattress,
+  // pillow and headboard, so it reads as a bed and not as a crate.
+  b.box(-6.6f, -3.4f, 0.0f, 0.45f, -31.0f, -27.6f, WOOD, true, 0.1f, 0.8f);
+  b.box(-6.5f, -3.5f, 0.45f, 0.65f, -30.9f, -27.7f, FABRIC, true, 0.0f, 0.95f);
+  b.box(-6.3f, -5.3f, 0.65f, 0.8f, -30.6f, -29.6f, glm::vec3(0.62f, 0.62f, 0.60f), false, 0.0f, 0.95f);
+  b.box(-7.0f, -6.6f, 0.0f, 1.3f, -31.0f, -27.6f, WOOD, true, 0.1f, 0.8f);
+  // Wardrobe and desk on the right.
+  b.box(5.2f, 7.0f, 0.0f, 2.3f, -33.6f, -30.6f, WOOD, true, 0.1f, 0.75f);
+  b.box(4.8f, 7.0f, 0.0f, 0.8f, -26.0f, -23.6f, WOOD, true, 0.1f, 0.75f);
+  // The window, and the street on fire behind it.
+  b.lit(-7.05f, -6.95f, 1.0f, 2.3f, -25.6f, -22.4f, FIRE, 1.5f);
+  // The lockbox, standing open, across the room from where you wake up -
+  // far enough that getting to it is the first thing you do. Knee height on
+  // purpose: anything over Level::kStepHeight is a wall, and a wall across
+  // the only lane out of the room is not a lockbox.
+  b.box(-1.2f, 0.4f, 0.0f, 0.42f, -22.6f, -21.4f, LOCKER, true, 0.55f, 0.45f);
+  b.lit(-1.2f, 0.4f, 0.42f, 0.46f, -22.62f, -22.5f, EXIT_SIGN, 0.7f);
+  b.lit(-1.2f, 0.4f, 0.42f, 0.46f, -21.5f, -21.38f, EXIT_SIGN, 0.7f);
+  // The power is out. What light there is comes from the fires outside.
+  b.strips(-34, -20, CEIL, 4.5f, FIRE, 0.45f);
+
+  // ---------------- hallway: bathroom on the left, spare room on the right
+  b.room(-2.6f, 2.6f, -20, -6, CEIL, true, true);
+  for (int side = -1; side <= 1; side += 2) {
+    f32 x0 = side < 0 ? -9.0f : 2.6f, x1 = side < 0 ? -2.6f : 9.0f;
+    b.box(x0, x1, -0.4f, 0.0f, -18.0f, -12.0f, FLOOR_IN, true, 0.2f, 0.8f);
+    b.box(x0, x1, CEIL, CEIL + 0.4f, -18.0f, -12.0f, CEILING, false, 0.2f, 0.85f);
+    f32 far = side < 0 ? x0 : x1;
+    b.box(far - (side < 0 ? 0.4f : 0.0f), far + (side < 0 ? 0.0f : 0.4f), -0.4f, CEIL, -18.4f, -11.6f, PLASTER);
+    b.box(x0, x1, -0.4f, CEIL, -18.4f, -18.0f, PLASTER);
+    b.box(x0, x1, -0.4f, CEIL, -12.0f, -11.6f, PLASTER);
+    if (side < 0) {
+      // the bathroom: a basin, and a bath along the far wall
+      b.box(far, far + 0.9f, 0.85f, 1.05f, -17.0f, -15.9f, LOCKER, true, 0.6f, 0.35f);
+      b.box(far, far + 1.6f, 0.0f, 0.6f, -15.2f, -12.4f, glm::vec3(0.70f, 0.70f, 0.68f), true, 0.3f, 0.4f);
+    } else {
+      // the spare room: a single bed and boxes nobody unpacked
+      b.box(far - 2.0f, far, 0.0f, 0.55f, -17.6f, -14.6f, FABRIC, true, 0.0f, 0.9f);
+      b.box(far - 1.2f, far, 0.0f, 0.7f, -13.4f, -12.4f, WOOD, true, 0.1f, 0.85f);
+    }
+  }
+  b.strips(-20, -6, CEIL, 3.5f, FIRE, 0.5f);
+
+  // ---------------- living room and kitchen ----------------
+  b.room(-8, 8, -6, 10, CEIL, true, true, 1.8f);
+  // The sofa and the bookshelf on the left...
+  b.box(-7.6f, -4.6f, 0.0f, 0.45f, -2.0f, 3.0f, FABRIC, true, 0.0f, 0.9f);
+  b.box(-7.6f, -7.0f, 0.45f, 1.0f, -2.0f, 3.0f, FABRIC, true, 0.0f, 0.9f);
+  b.box(-7.6f, -7.0f, 0.0f, 2.2f, 5.0f, 9.0f, WOOD, true, 0.1f, 0.8f);
+  // ...the kitchen down the right: counter, and the fridge.
+  b.box(5.6f, 8.0f, 0.0f, 0.95f, -5.0f, 3.6f, PLASTER * 0.9f, true, 0.3f, 0.5f);
+  b.box(6.6f, 8.0f, 0.0f, 2.0f, 4.6f, 6.2f, glm::vec3(0.72f, 0.72f, 0.70f), true, 0.5f, 0.35f);
+  // The dining table, the kitchen island, and between them the Division
+  // supply pod that came down through the roof. Its middle is knee height,
+  // so the weapon on it is something you step over, not walk around.
+  b.box(-5.0f, -2.0f, 0.0f, 0.75f, 7.6f, 9.0f, WOOD, true, 0.2f, 0.7f);
+  b.box(2.0f, 5.0f, 0.0f, 0.95f, 7.6f, 9.0f, PLASTER * 0.9f, true, 0.3f, 0.5f);
+  b.box(-2.0f, 2.0f, 0.0f, 0.42f, 7.6f, 9.0f, POD, true, 0.6f, 0.4f);
+  b.lit(-1.6f, 1.6f, 0.42f, 0.46f, 7.7f, 8.9f, EXIT_SIGN, 1.5f);
+  // The hole it came through: the sky, a little, and the glow of the fires.
+  b.lit(-2.4f, 2.4f, CEIL - 0.05f, CEIL + 0.3f, 6.8f, 9.8f, FIRE, 0.6f);
+  b.strips(-6, 10, CEIL, 4.0f, FIRE, 0.6f);
+
+  // ---------------- garage ----------------
+  b.room(-12, 12, 10, 30, 4.0f, true, true, 2.2f);
+  // The family car, a workbench, and shelves. The aisle down the middle is
+  // the way out.
+  b.box(-9.0f, -3.6f, 0.0f, 1.1f, 13.0f, 22.0f, glm::vec3(0.30f, 0.34f, 0.44f), true, 0.6f, 0.35f);
+  b.box(-8.4f, -4.2f, 1.1f, 1.8f, 15.0f, 20.0f, glm::vec3(0.12f, 0.14f, 0.17f), true, 0.7f, 0.2f);
+  b.box(5.0f, 9.0f, 0.0f, 0.95f, 14.0f, 15.6f, WOOD, true, 0.2f, 0.7f);
+  b.box(10.6f, 11.6f, 0.0f, 2.4f, 18.0f, 28.0f, RACK, true, 0.5f, 0.5f);
+  for (int i = 0; i < 4; i++) {
+    const f32 z = 18.6f + static_cast<f32>(i) * 2.4f;
+    b.box(7.0f, 8.4f, 0.0f, 0.8f, z, z + 1.2f, glm::vec3(0.44f, 0.36f, 0.26f), true, 0.0f, 0.9f);
+  }
+  // The garage door is already open; the light over it still works.
+  b.lit(-2.0f, 2.0f, 3.5f, 3.8f, 29.8f, 30.0f, EXIT_SIGN, 2.0f);
+  b.strips(10, 30, 4.0f, 5.0f, STRIP, 1.2f);
+
+  // ---------------- the street ----------------
+  // Outside. The first sky in the game, and it is full of smoke.
+  b.box(-46, 46, -0.4f, 0.0f, 30, 82, ASPHALT, true, 0.1f, 0.85f);
+  // The houses across the street and either side: a row of fronts.
+  b.box(-46, 46, -0.4f, 6.0f, 82, 82.6f, BRICK);
+  b.box(-46.6f, -46, -0.4f, 6.0f, 30, 82.6f, BRICK);
+  b.box(46, 46.6f, -0.4f, 6.0f, 30, 82.6f, BRICK);
+  for (int i = 0; i < 6; i++) {
+    const f32 x = -40.0f + static_cast<f32>(i) * 16.0f;
+    b.lit(x, x + 3.0f, 2.0f, 3.6f, 81.95f, 82.05f, (i % 2) ? FIRE : glm::vec3(0.30f, 0.32f, 0.36f), (i % 2) ? 1.6f : 0.4f);
+  }
+  // Your own house, either side of the garage door.
+  b.box(-46, -2.2f, -0.4f, 7.0f, 29.6f, 30.0f, PLASTER);
+  b.box(2.2f, 46, -0.4f, 7.0f, 29.6f, 30.0f, PLASTER);
+  b.box(-2.2f, 2.2f, 4.0f, 7.0f, 29.6f, 30.0f, PLASTER);
+  // Wrecked cars in the road: cover, and the street as it was left.
+  for (int i = 0; i < 6; i++) {
+    f32 x = -30.0f + static_cast<f32>(i) * 12.0f;
+    f32 z = 44.0f + static_cast<f32>((i * 7) % 5) * 5.0f;
+    b.box(x - 3.2f, x + 3.2f, 0.0f, 1.2f, z, z + 0.8f, glm::vec3(0.28f, 0.22f, 0.20f), true, 0.5f, 0.6f);
+    b.box(x - 2.0f, x + 2.0f, 1.2f, 1.6f, z + 0.1f, z + 0.7f, glm::vec3(0.12f, 0.12f, 0.13f), true, 0.6f, 0.4f);
+    if (i % 3 == 1) b.lit(x - 1.0f, x + 1.0f, 1.6f, 2.4f, z + 0.2f, z + 0.6f, FIRE, 2.0f);
+  }
+  // Street lamps, dead, and the stumps of what were trees.
+  for (int i = 0; i < 4; i++) {
+    f32 x = -32.0f + static_cast<f32>(i) * 16.0f;
+    b.box(x - 0.6f, x + 0.6f, 0.0f, 5.0f, 70.4f, 71.6f, glm::vec3(0.22f, 0.22f, 0.24f), true, 0.6f, 0.4f);
+  }
+
+  // The town beyond: a ground plane out to four hundred metres and the
+  // neighbourhood on it, some of it burning, so nothing above head height
+  // sees the edge of the world.
+  b.box(-420, 420, -0.9f, -0.4f, -420, 440, glm::vec3(0.24f, 0.23f, 0.22f), false, 0.05f, 0.92f);
+  b.parts.back().castShadow = false;
+  {
+    const f32 far_[][5] = {
+      // x, z, half-width, half-depth, height
+      {-150.0f, 210.0f, 14.0f, 10.0f, 9.0f},
+      { -78.0f, 300.0f, 12.0f, 12.0f, 8.0f},
+      {  96.0f, 180.0f, 16.0f, 12.0f, 10.0f},
+      { 190.0f, 260.0f, 30.0f, 20.0f, 34.0f},
+      {-230.0f, 120.0f, 12.0f, 14.0f, 8.0f},
+      { 150.0f,  20.0f, 10.0f, 10.0f, 9.0f},
+      {-140.0f, -60.0f, 14.0f, 10.0f, 9.0f},
+      {  60.0f, -90.0f, 22.0f, 18.0f, 26.0f},
+    };
+    int k = 0;
+    for (const auto& g : far_) {
+      b.box(g[0] - g[2], g[0] + g[2], -0.9f, g[4], g[1] - g[3], g[1] + g[3],
+            BRICK * 0.9f, false, 0.1f, 0.85f);
+      // Every other building is on fire.
+      if (k++ % 2 == 0) {
+        b.lit(g[0] - g[2] * 0.6f, g[0] + g[2] * 0.6f, g[4], g[4] + 2.5f, g[1] - g[3] * 0.6f, g[1] + g[3] * 0.6f,
+              FIRE, 3.0f);
+      }
+    }
+  }
+
+  // The Division ship, down at the end of the street with its ramp lowered
+  // and its hold lit, from the moment you walk out of the garage. It is
+  // here for survivors, and it is visible across the whole fight so that
+  // the pickup at the end is something you have been walking toward rather
+  // than a surprise.
+  //
+  // Parked nose-out (+Z) off to the right of the pan, clear of the pylons,
+  // so the walk out of the blast door puts it in frame without it standing
+  // between you and anything you have to shoot.
+  {
+    const f32 CX = 30.0f;
+    // Legs first: the hull floats 1.7m off the concrete and something has
+    // to be holding it there.
+    for (int sx = -1; sx <= 1; sx += 2) {
+      for (int sz = -1; sz <= 1; sz += 2) {
+        f32 x = CX + static_cast<f32>(sx) * 2.6f;
+        f32 z = 70.0f + static_cast<f32>(sz) * 5.4f;
+        b.box(x - 0.34f, x + 0.34f, 0.0f, 1.9f, z - 0.34f, z + 0.34f, HULL_DARK, true, 0.34f, 0.55f);
+        b.box(x - 0.85f, x + 0.85f, 0.0f, 0.2f, z - 0.85f, z + 0.85f, HULL_DARK, true, 0.30f, 0.62f);
+      }
+    }
+    // Fuselage, nose, dorsal spine, tail fin.
+    b.box(CX - 3.0f, CX + 3.0f, 1.7f, 4.0f, 62.0f, 78.0f, HULL, true, 0.30f, 0.52f);
+    b.box(CX - 2.2f, CX + 2.2f, 2.0f, 3.7f, 78.0f, 81.4f, HULL, true, 0.30f, 0.50f);
+    b.box(CX - 2.4f, CX + 2.4f, 4.0f, 4.7f, 65.0f, 75.0f, HULL_DARK, true, 0.34f, 0.55f);
+    b.box(CX - 0.4f, CX + 0.4f, 4.7f, 7.0f, 62.4f, 66.0f, HULL, true, 0.30f, 0.52f);
+    // Nacelles on their pylons, and the bells facing back down the pad.
+    for (int sx = -1; sx <= 1; sx += 2) {
+      f32 in = CX + static_cast<f32>(sx) * 3.0f;
+      f32 out = CX + static_cast<f32>(sx) * 7.8f;
+      b.box(std::min(in, out), std::max(in, out), 2.5f, 3.2f, 68.0f, 74.0f, HULL_DARK, true, 0.34f, 0.55f);
+      f32 n0 = CX + static_cast<f32>(sx) * 5.0f, n1 = out;
+      f32 a = std::min(n0, n1), c = std::max(n0, n1);
+      b.box(a, c, 2.1f, 3.9f, 65.2f, 77.0f, HULL, true, 0.32f, 0.48f);
+      // The bell: a dark housing with the glow set back inside it. An
+      // emissive panel across the nacelle's whole end face does not read as
+      // an engine, it reads as a lit screen bolted to the back of the wing,
+      // which is exactly what the first pass looked like.
+      b.box(a, c, 2.1f, 3.9f, 64.6f, 65.2f, HULL_DARK, true, 0.30f, 0.60f);
+      b.lit(a + 0.75f, c - 0.75f, 2.65f, 3.35f, 64.74f, 64.86f, ENGINE_GLOW, 1.15f);
+      // Wingtip strobe, and formation lights down the nacelle's outboard
+      // side so the shaded half of the ship is not one black slab.
+      b.lit(a + 0.4f, a + 0.9f, 3.9f, 4.1f, 70.0f, 70.9f, STROBE, 2.4f);
+      f32 outer = (sx < 0) ? a : c;
+      for (int k = 0; k < 3; k++) {
+        f32 z = 67.5f + static_cast<f32>(k) * 4.0f;
+        b.lit(outer - 0.05f, outer + 0.05f, 2.9f, 3.1f, z, z + 1.2f,
+              glm::vec3(0.70f, 0.84f, 1.00f), 0.8f);
+      }
+    }
+    // Cabin windows down both flanks.
+    for (int sx = -1; sx <= 1; sx += 2) {
+      f32 x = CX + static_cast<f32>(sx) * 3.0f;
+      b.lit(x - 0.06f, x + 0.06f, 3.05f, 3.45f, 73.5f, 79.5f, glm::vec3(0.62f, 0.80f, 1.00f), 1.1f);
+    }
+    // The ramp, down on the concrete, and the hold lit behind it. This is
+    // the shot at the end of the mission: you walk up that.
+    b.box(CX - 2.2f, CX + 2.2f, 0.0f, 0.3f, 58.4f, 62.2f, HULL_DARK, true, 0.30f, 0.58f);
+    // The hold behind it, and one strip lighting it. An emissive panel the
+    // size of the whole opening does not read as light spilling out of a
+    // hold — it reads as a white billboard nailed to the back of the ship,
+    // which is exactly what it looked like the first time.
+    // The opening itself glows faintly — a hold with the lights on, seen
+    // from outside — with the strip that is doing the lighting bright above
+    // it. A flat black rectangle here is a hole in the ship, not a door.
+    b.lit(CX - 2.0f, CX + 2.0f, 0.3f, 2.5f, 61.9f, 62.1f, glm::vec3(0.52f, 0.43f, 0.33f), 0.32f);
+    b.lit(CX - 1.7f, CX + 1.7f, 2.18f, 2.34f, 61.95f, 62.08f, HOLD_LIGHT, 1.8f);
+    // Ramp lights either side of it, and a tail beacon. The sun is off the
+    // nose, so every shot that looks at the ramp is looking at the ship's
+    // shadow side: without these the beat where somebody reaches down for
+    // you happens inside a black rectangle.
+    for (int sx = -1; sx <= 1; sx += 2) {
+      f32 x = CX + static_cast<f32>(sx) * 1.9f;
+      b.lit(x - 0.12f, x + 0.12f, 0.30f, 0.40f, 58.6f, 62.0f, HOLD_LIGHT, 1.4f);
+    }
+    b.lit(CX - 0.35f, CX + 0.35f, 6.6f, 6.9f, 62.5f, 63.0f, STROBE, 2.2f);
+  }
+
+  s.parts = std::move(b.parts);
+  s.floorY = 0.0f;
+
+  // You wake up beside your bed, facing the door - which is the way out.
+  s.playerSpawn = glm::vec3(-1.2f, 0.0f, -26.0f);
+  s.playerYawDegrees = 90.0f;    // +Z, through the house
+
+  s.triggers = {
+    {"locker",   {-2.4f, -0.4f, -23.4f}, {1.8f, 2.2f, -20.4f}},
+    {"corridor", {-2.6f, -0.4f, -19.5f}, {2.6f, 2.6f, -16.5f}},
+    {"armoury",  {-8.0f, -0.4f, -5.5f},  {8.0f, 2.6f, -2.5f}},
+    {"muster",   {-12.0f, -0.4f, 10.5f}, {12.0f, 3.6f, 13.5f}},
+    {"outside",  {-8.0f, -0.4f, 30.5f},  {8.0f, 4.0f, 34.0f}},
+  };
+
+  // A sidearm in the footlocker, and your issued weapon in the lit rack.
+  s.drops = {
+    {"sidearm", {-0.4f, 0.60f, -22.0f}, "PISTOL RECOVERED"},
+    {"@issued", {0.0f, 0.60f, 8.3f}, "DIVISION SUPPLY POD - WEAPON RECOVERED"},
+  };
+
+  // Cybers. Nothing is awake in the bedroom - you get a weapon before
+  // anything gets a shot at you - and each room's own wakes when you enter
+  // it, so the house does not empty itself into the hallway behind you.
+  // Scarabs inside, where the swarm got in; Marauders out in the street.
+  s.hostiles = {
+    {"scarab", {-1.6f, 0.0f, -14.0f}, "locker", ""},
+    {"scarab", {1.8f, 0.0f, -9.0f}, "locker", ""},
+    {"scarab", {-5.5f, 0.0f, 1.0f}, "corridor", ""},
+    {"drone", {5.0f, 0.0f, 4.5f}, "corridor", ""},
+    {"scarab", {-8.0f, 0.0f, 19.0f}, "armoury", ""},
+    {"thrall", {7.5f, 0.0f, 22.0f}, "armoury", ""},
+    {"scarab", {0.0f, 0.0f, 26.0f}, "armoury", ""},
+    {"scarab", {-14.0f, 0.0f, 48.0f}, "muster", ""},
+    {"drone", {16.0f, 0.0f, 52.0f}, "muster", ""},
+    {"thrall", {-4.0f, 0.0f, 58.0f}, "muster", ""},
+    {"marauder", {9.0f, 0.0f, 62.0f}, "muster", ""},
+    {"marauder", {0.0f, 0.0f, 70.0f}, "outside", ""},
+  };
+
+  auto obj = [](const char* text, const char* hint, const char* trigger, bool clear) {
+    SiteObjective o;
+    o.text = text;
+    o.hint = hint;
+    o.trigger = trigger;
+    o.needsClear = clear;
+    return o;
+  };
+  s.objectives = {
+    obj("GET UP", "W A S D OR THE ARROW KEYS TO MOVE", "locker", false),
+    obj("GET OUT OF THE BEDROOM", "SHIFT SPRINTS. CTRL OR C CROUCHES - AT SPEED THAT IS A SLIDE.", "corridor", false),
+    obj("REACH THE LIVING ROOM", "LEFT MOUSE FIRES. R RELOADS.", "armoury", false),
+    obj("GET THROUGH THE GARAGE", "Q OR E IS YOUR FIELD ABILITY.", "muster", false),
+    obj("GET OUT TO THE STREET", "RIGHT MOUSE AIMS.", "outside", false),
+    obj("CLEAR THE STREET", "THE DIVISION SHIP IS COMING DOWN", "", true),
+  };
+}
+
+
+}  // namespace
+
+std::optional<Site> buildSite(std::string_view layout) {
+  // "kourou_block_d" is the old name for the same opening, kept so a mission
+  // file that still says it gets the house rather than nothing.
+  if (layout == "home" || layout == "kourou_block_d") {
+    Site site;
+    buildHome(site);
+    return site;
+  }
+  return std::nullopt;
+}
+
+std::vector<Collider> siteColliders(const Site& site) {
+  std::vector<Collider> out;
+  for (const Part& p : site.parts) {
+    if (p.solid) out.push_back({p.min, p.max});
+  }
+  return out;
+}
+
+bool wallAt(std::span<const Collider> colliders, glm::vec3 point, glm::vec3& normalOut) noexcept {
+  for (const Collider& c : colliders) {
+    if (point.x < c.min.x || point.x > c.max.x) continue;
+    if (point.y < c.min.y || point.y > c.max.y) continue;
+    if (point.z < c.min.z || point.z > c.max.z) continue;
+    // Inside this box: the nearest face (on x or z) wins.
+    const f32 dxMin = point.x - c.min.x, dxMax = c.max.x - point.x;
+    const f32 dzMin = point.z - c.min.z, dzMax = c.max.z - point.z;
+    f32 best = dxMin;
+    normalOut = glm::vec3(-1, 0, 0);
+    if (dxMax < best) { best = dxMax; normalOut = glm::vec3(1, 0, 0); }
+    if (dzMin < best) { best = dzMin; normalOut = glm::vec3(0, 0, -1); }
+    if (dzMax < best) normalOut = glm::vec3(0, 0, 1);
+    return true;
+  }
+  return false;
+}
+
+}  // namespace playground::game::erebus

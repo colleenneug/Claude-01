@@ -160,7 +160,7 @@ json save(const Collider& c) {
 }
 json save(const CharacterController& c) {
   return {{"radius", c.radius}, {"height", c.height}, {"maxSlopeDegrees", c.maxSlopeDegrees},
-          {"stepHeight", c.stepHeight}};
+          {"stepHeight", c.stepHeight}, {"stickDownDistance", c.stickDownDistance}};
 }
 
 Transform loadTransform(const json& o) {
@@ -268,6 +268,7 @@ CharacterController loadCharacter(const json& o) {
   optional(o, "height", c.height, scalar);
   optional(o, "maxSlopeDegrees", c.maxSlopeDegrees, scalar);
   optional(o, "stepHeight", c.stepHeight, scalar);
+  optional(o, "stickDownDistance", c.stickDownDistance, scalar);
   return c;
 }
 

@@ -83,7 +83,8 @@ void PhysicsSystem::createNew(ecs::World& world) {
   world.each<Transform3D, CharacterController>([&](ecs::Entity e, Transform3D& t, CharacterController& cc) {
     if (characters_.contains(e.index) || hasFailed(e)) return;
     auto character = physics_.addCharacter({.radius = cc.radius, .height = cc.height, .position = t.position,
-                                            .maxSlopeDegrees = cc.maxSlopeDegrees, .stepHeight = cc.stepHeight},
+                                            .maxSlopeDegrees = cc.maxSlopeDegrees, .stepHeight = cc.stepHeight,
+                                            .stickDownDistance = cc.stickDownDistance},
                                            e);
     if (!character) {
       log::error(Category::Engine, "physics: entity {} gets no character: {}", e.index, character.error().message);
@@ -118,7 +119,9 @@ void PhysicsSystem::step(ecs::World& world, f32 dt) {
     const bool jumped = t.position != tracked.position;
     if (jumped) physics_.setCharacterPosition(tracked.character, t.position);
     const physics::CharacterState state =
-        physics_.moveCharacter(tracked.character, {.velocity = cc.moveVelocity, .jumpSpeed = cc.jumpSpeed}, dt);
+        physics_.moveCharacter(
+            tracked.character,
+            {.velocity = cc.moveVelocity, .jumpSpeed = cc.jumpSpeed, .verticalVelocity = cc.verticalVelocity}, dt);
     cc.jumpSpeed = 0.0f;  // one jump per request
     cc.ground = state.ground;
     cc.velocity = state.velocity;

@@ -84,6 +84,25 @@ TEST_CASE("camera spline: through every key exactly, straight where the keys are
   CHECK(glm::length(before - after) < 0.05f * glm::length(before));
 }
 
+TEST_CASE("two camera keys at the same time are a cut: a jump, and straight segments either side") {
+  // Two shots, each a straight push along x, cut at t = 2 from (2,0,0) to (100,0,0).
+  CutsceneSequence cut{.id = "cut", .duration = 4.0,
+                       .camera = {{.time = 0.0, .position = {0, 0, 0}, .ease = Ease::Linear},
+                                  {.time = 2.0, .position = {2, 0, 0}, .ease = Ease::Linear},
+                                  {.time = 2.0, .position = {100, 0, 0}, .ease = Ease::Linear},
+                                  {.time = 4.0, .position = {102, 0, 0}, .ease = Ease::Linear}}};
+  REQUIRE(cut.validate().has_value());
+  // Neither shot bends toward the other: each stays on its own line, at an even pace.
+  for (const f64 t : {0.5, 1.0, 1.5, 1.999}) {
+    CHECK(glm::length(cut.cameraAt(t).position - glm::vec3(static_cast<f32>(t), 0, 0)) < 1e-4f);
+  }
+  for (const f64 t : {2.001, 2.5, 3.0, 3.5}) {
+    CHECK(glm::length(cut.cameraAt(t).position - glm::vec3(98.0f + static_cast<f32>(t), 0, 0)) < 1e-4f);
+  }
+  // At the cut itself: the second shot.
+  CHECK(cut.cameraAt(2.0).position == glm::vec3(100, 0, 0));
+}
+
 TEST_CASE("camera rotation slerps the short way at an even rate; field of view follows the ease") {
   CutsceneSequence line = straightLine();
   REQUIRE(line.validate().has_value());

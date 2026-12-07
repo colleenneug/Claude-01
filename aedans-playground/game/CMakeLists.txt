@@ -9,7 +9,13 @@ add_library(playground_game STATIC
   src/Interpolation.cpp
   src/Prediction.cpp
   src/Protocol.cpp
-  src/Simulation.cpp)
+  src/Simulation.cpp
+  src/erebus/Content.cpp
+  src/erebus/Cutscenes.cpp
+  src/erebus/MissionWorld.cpp
+  src/erebus/PlayerMotor.cpp
+  src/erebus/Site.cpp
+  src/erebus/SiteRender.cpp)
 add_library(playground::game ALIAS playground_game)
 
 target_include_directories(playground_game PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

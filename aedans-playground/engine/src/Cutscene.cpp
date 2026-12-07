@@ -86,9 +86,13 @@ CameraPose CutsceneSequence::cameraAt(f64 time) const {
   const CameraKey& b = camera[i + 1];
   const f64 span = b.time - a.time;
   const f32 u = ease(a.ease, span > 0.0 ? static_cast<f32>((time - a.time) / span) : 1.0f);
-  // The neighbours; at the ends, mirrored (so the path ends heading straight at the last key).
-  const glm::vec3 before = i > 0 ? camera[i - 1].position : 2.0f * a.position - b.position;
-  const glm::vec3 after = i + 2 < camera.size() ? camera[i + 2].position : 2.0f * b.position - a.position;
+  // The neighbours; at the ends, mirrored (so the path ends heading straight
+  // at the last key). Two keys at the same time are a CUT: a key across one
+  // is not a neighbour, so the path does not bend toward where it cuts to.
+  const bool cutBefore = i == 0 || !(camera[i - 1].time < a.time);
+  const bool cutAfter = i + 2 >= camera.size() || !(camera[i + 2].time > b.time);
+  const glm::vec3 before = cutBefore ? 2.0f * a.position - b.position : camera[i - 1].position;
+  const glm::vec3 after = cutAfter ? 2.0f * b.position - a.position : camera[i + 2].position;
   return {.position = catmullRom(before, a.position, b.position, after, u),
           .rotation = glm::slerp(a.rotation, b.rotation, u),
           .fovDegrees = a.fovDegrees + (b.fovDegrees - a.fovDegrees) * u};

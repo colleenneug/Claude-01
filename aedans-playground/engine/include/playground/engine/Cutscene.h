@@ -11,6 +11,9 @@
 //               its speed does not jump at them), turns by slerp (the short
 //               way, at an even rate) and changes its field of view, all at
 //               the segment's eased pace (`ease` of the key it leaves).
+//               Two keys at the same time are a CUT: the camera jumps from
+//               the first to the second, and neither segment beside it
+//               curves toward the other side.
 //    events     {time, action, target, position, value, fireOnSkip}: named
 //               things to do ("spawn", "light", "sound"...) the game handles
 //               (CutscenePlayer's EventHandler). fireOnSkip: state changes

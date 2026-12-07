@@ -66,10 +66,14 @@ struct CharacterController {
   f32 height = 1.8f;  // the entity's Transform3D position is the feet
   f32 maxSlopeDegrees = 45.0f;
   f32 stepHeight = 0.35f;
+  f32 stickDownDistance = 0.5f;  // 0: walking off a ledge is a fall, not a snap down onto what is below
 
   // Set by the game before each step:
   glm::vec3 moveVelocity{0.0f};  // wanted horizontal velocity, m/s
   f32 jumpSpeed = 0.0f;          // > 0: jump this step if on the ground (cleared after the step)
+  // Set: the game moves it up at this speed itself, its own gravity and
+  // jumps included (physics::CharacterMove::verticalVelocity). Kept until reset.
+  std::optional<f32> verticalVelocity;
 
   // Set by PhysicsSystem after each step:
   physics::CharacterId character;
