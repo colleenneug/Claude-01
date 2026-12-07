@@ -17,13 +17,13 @@ namespace playground::game::erebus {
 
 using namespace movement;
 
-f32 PlayerMotor::planarSpeed() const noexcept { return glm::length(glm::vec2(velocity_.x, velocity_.z)); }
+f32 PlayerMotor::planarSpeed() const noexcept { return glm::length(glm::vec2(s_.velocity.x, s_.velocity.z)); }
 
 void PlayerMotor::reset() noexcept { *this = PlayerMotor{}; }
 
 glm::vec3 PlayerMotor::update(f32 dt, const MotorInput& input, f32 yawRadians, glm::vec3 feet,
                               std::span<const Collider> colliders) {
-  if (!(dt > 0.0f)) return velocity_;
+  if (!(dt > 0.0f)) return s_.velocity;
   const glm::vec3 fwd(std::cos(yawRadians), 0.0f, std::sin(yawRadians));
   const glm::vec3 right(-fwd.z, 0.0f, fwd.x);
 
@@ -32,157 +32,157 @@ glm::vec3 PlayerMotor::update(f32 dt, const MotorInput& input, f32 yawRadians, g
   if (moving) wish = glm::normalize(wish);
 
   // "Sprint needs to be going forwards, and crouch outranks it."
-  const bool sprinting = input.sprint && !input.crouch && !sliding_ && moving && input.forwardHeld;
+  const bool sprinting = input.sprint && !input.crouch && !s_.sliding && moving && input.forwardHeld;
 
   // ---- starting a slide: crouch PRESSED, at speed, on the ground, cooldown clear.
-  slideCooldown_ = std::max(0.0f, slideCooldown_ - dt);
+  s_.slideCooldown = std::max(0.0f, s_.slideCooldown - dt);
   const f32 speedNow = planarSpeed();
-  if (!sliding_ && input.crouch && !crouchWasHeld_ && grounded_ && slideCooldown_ <= 0.0f &&
+  if (!s_.sliding && input.crouch && !s_.crouchWasHeld && s_.grounded && s_.slideCooldown <= 0.0f &&
       speedNow > kWalkSpeed * kSlideEntryFraction) {
-    sliding_ = true;
-    slideTime_ = kSlideTime;
+    s_.sliding = true;
+    s_.slideTime = kSlideTime;
     const f32 boosted = std::clamp(speedNow * kSlideKick, kSlideFloor, kSlideCeiling);
     const f32 scale = speedNow > 0.01f ? boosted / speedNow : 0.0f;
-    velocity_.x *= scale;
-    velocity_.z *= scale;
+    s_.velocity.x *= scale;
+    s_.velocity.z *= scale;
   }
-  crouchWasHeld_ = input.crouch;
+  s_.crouchWasHeld = input.crouch;
 
-  if (sliding_) {
+  if (s_.sliding) {
     // "Bleed off, steer a little, and end when it is over."
-    slideTime_ -= dt;
+    s_.slideTime -= dt;
     const f32 drag = std::max(0.0f, 1.0f - kSlideDrag * dt);
-    velocity_.x *= drag;
-    velocity_.z *= drag;
+    s_.velocity.x *= drag;
+    s_.velocity.z *= drag;
     if (moving) {
-      velocity_.x += wish.x * kSlideSteer * dt;
-      velocity_.z += wish.z * kSlideSteer * dt;
+      s_.velocity.x += wish.x * kSlideSteer * dt;
+      s_.velocity.z += wish.z * kSlideSteer * dt;
     }
-    if (slideTime_ <= 0.0f || planarSpeed() < kSlideExit || !grounded_ || !input.crouch) {
-      sliding_ = false;
-      slideCooldown_ = kSlideCooldown;
+    if (s_.slideTime <= 0.0f || planarSpeed() < kSlideExit || !s_.grounded || !input.crouch) {
+      s_.sliding = false;
+      s_.slideCooldown = kSlideCooldown;
     }
   } else {
     // "Crouch only slows you on the ground - ducking in mid-air should not brake you."
-    const f32 targetSpeed = (input.crouch && grounded_) ? kCrouchSpeed : sprinting ? kSprintSpeed : kWalkSpeed;
+    const f32 targetSpeed = (input.crouch && s_.grounded) ? kCrouchSpeed : sprinting ? kSprintSpeed : kWalkSpeed;
     const glm::vec3 targetVelocity = wish * targetSpeed;
-    const f32 accel = grounded_ ? kGroundAccel : kAirAccel;
-    const glm::vec3 delta = targetVelocity - glm::vec3(velocity_.x, 0.0f, velocity_.z);
+    const f32 accel = s_.grounded ? kGroundAccel : kAirAccel;
+    const glm::vec3 delta = targetVelocity - glm::vec3(s_.velocity.x, 0.0f, s_.velocity.z);
     const f32 deltaLength = glm::length(delta);
     if (deltaLength > 1e-5f) {
       const glm::vec3 add = delta * std::min(1.0f, accel * dt / deltaLength);
-      velocity_.x += add.x;
-      velocity_.z += add.z;
+      s_.velocity.x += add.x;
+      s_.velocity.z += add.z;
     }
-    if (grounded_ && !moving) {
+    if (s_.grounded && !moving) {
       const f32 friction = std::max(0.0f, 1.0f - kGroundFriction * dt);
-      velocity_.x *= friction;
-      velocity_.z *= friction;
+      s_.velocity.x *= friction;
+      s_.velocity.z *= friction;
     }
   }
 
-  crouching_ = input.crouch || sliding_;
+  s_.crouching = input.crouch || s_.sliding;
 
-  if (grounded_ && input.jump) {
+  if (s_.grounded && input.jump) {
     // "Jumping out of a slide keeps the speed you built - that is the trick."
-    if (sliding_) {
-      sliding_ = false;
-      slideCooldown_ = kSlideCooldown;
+    if (s_.sliding) {
+      s_.sliding = false;
+      s_.slideCooldown = kSlideCooldown;
     }
-    velocity_.y = kJumpSpeed;
-    grounded_ = false;
+    s_.velocity.y = kJumpSpeed;
+    s_.grounded = false;
   }
 
   // ---- the wall run: off the ground, moving, with something solid beside you.
-  wallCooldown_ = std::max(0.0f, wallCooldown_ - dt);
-  if (grounded_) {
-    wallLast_ = glm::vec3(0.0f);
-    wallRunning_ = false;
-    wallSide_ = 0.0f;
+  s_.wallCooldown = std::max(0.0f, s_.wallCooldown - dt);
+  if (s_.grounded) {
+    s_.wallLast = glm::vec3(0.0f);
+    s_.wallRunning = false;
+    s_.wallSide = 0.0f;
   }
   const f32 flatSpeed = planarSpeed();
   const f32 reach = kRadius + kWallReach;
   const glm::vec3 shoulder(0.0f, kHeight * 0.6f, 0.0f);
-  if (!grounded_ && wallCooldown_ <= 0.0f && flatSpeed > kWallMinSpeed) {
+  if (!s_.grounded && s_.wallCooldown <= 0.0f && flatSpeed > kWallMinSpeed) {
     // "Once attached, only re-probe the side already held."
-    const f32 sides[2] = {wallRunning_ ? wallSide_ : 1.0f, -1.0f};
-    const int sideCount = wallRunning_ ? 1 : 2;
+    const f32 sides[2] = {s_.wallRunning ? s_.wallSide : 1.0f, -1.0f};
+    const int sideCount = s_.wallRunning ? 1 : 2;
     for (int i = 0; i < sideCount; ++i) {
       const f32 side = sides[i];
       glm::vec3 normal;
       if (!wallAt(colliders, feet + right * reach * side + shoulder, normal)) continue;
-      if (!wallRunning_ && normal == wallLast_ && side == wallSide_) continue;
-      if (!wallRunning_) {
-        wallRunning_ = true;
-        wallTime_ = kWallTime;
-        wallSide_ = side;
-        wallLast_ = normal;
-        velocity_.y = std::max(velocity_.y, 0.0f);  // "catch the fall on contact"
+      if (!s_.wallRunning && normal == s_.wallLast && side == s_.wallSide) continue;
+      if (!s_.wallRunning) {
+        s_.wallRunning = true;
+        s_.wallTime = kWallTime;
+        s_.wallSide = side;
+        s_.wallLast = normal;
+        s_.velocity.y = std::max(s_.velocity.y, 0.0f);  // "catch the fall on contact"
       }
-      wallNormal_ = normal;
+      s_.wallNormal = normal;
       break;
     }
-    if (wallRunning_) {
+    if (s_.wallRunning) {
       glm::vec3 normal;
-      if (!wallAt(colliders, feet + right * reach * wallSide_ + shoulder, normal)) {
-        wallRunning_ = false;
-        wallCooldown_ = kWallCooldown;
+      if (!wallAt(colliders, feet + right * reach * s_.wallSide + shoulder, normal)) {
+        s_.wallRunning = false;
+        s_.wallCooldown = kWallCooldown;
       }
     }
-  } else if (wallRunning_) {
-    wallRunning_ = false;
-    wallCooldown_ = kWallCooldown;
+  } else if (s_.wallRunning) {
+    s_.wallRunning = false;
+    s_.wallCooldown = kWallCooldown;
   }
-  if (wallRunning_) {
-    wallTime_ -= dt;
-    if (wallTime_ <= 0.0f) {
-      wallRunning_ = false;
-      wallCooldown_ = kWallCooldown;
+  if (s_.wallRunning) {
+    s_.wallTime -= dt;
+    if (s_.wallTime <= 0.0f) {
+      s_.wallRunning = false;
+      s_.wallCooldown = kWallCooldown;
     }
   }
-  if (wallRunning_) {
+  if (s_.wallRunning) {
     // "Kill the component going into the wall, keep the one along it, and
     // lean on it so you track the surface instead of drifting off."
-    const glm::vec3& n = wallNormal_;
-    const f32 into = velocity_.x * n.x + velocity_.z * n.z;
+    const glm::vec3& n = s_.wallNormal;
+    const f32 into = s_.velocity.x * n.x + s_.velocity.z * n.z;
     if (into < 0.0f) {
-      velocity_.x -= n.x * into;
-      velocity_.z -= n.z * into;
+      s_.velocity.x -= n.x * into;
+      s_.velocity.z -= n.z * into;
     }
-    velocity_.x -= n.x * kWallStick * dt;
-    velocity_.z -= n.z * kWallStick * dt;
+    s_.velocity.x -= n.x * kWallStick * dt;
+    s_.velocity.z -= n.z * kWallStick * dt;
     const f32 along = planarSpeed();
     if (along > 0.01f) {
       const f32 want = along * (1.0f + (kWallAlong - 1.0f) * dt);
-      velocity_.x *= want / along;
-      velocity_.z *= want / along;
+      s_.velocity.x *= want / along;
+      s_.velocity.z *= want / along;
     }
     if (input.jump) {  // "Kicking off: away from the wall as well as up."
-      velocity_.x += n.x * kWallJumpOut;
-      velocity_.z += n.z * kWallJumpOut;
-      velocity_.y = kWallJumpUp;
-      wallRunning_ = false;
-      wallCooldown_ = kWallCooldown;
+      s_.velocity.x += n.x * kWallJumpOut;
+      s_.velocity.z += n.z * kWallJumpOut;
+      s_.velocity.y = kWallJumpUp;
+      s_.wallRunning = false;
+      s_.wallCooldown = kWallCooldown;
     }
   }
 
-  velocity_.y -= (wallRunning_ ? kWallGravity : kGravity) * dt;
+  s_.velocity.y -= (s_.wallRunning ? kWallGravity : kGravity) * dt;
 
   // "Ease the camera between standing and crouched rather than snapping it."
-  const f32 targetEye = crouching_ ? kEyeCrouch : kEyeStand;
-  eyeHeight_ += (targetEye - eyeHeight_) * std::min(1.0f, kEyeEaseRate * dt);
-  return velocity_;
+  const f32 targetEye = s_.crouching ? kEyeCrouch : kEyeStand;
+  s_.eyeHeight += (targetEye - s_.eyeHeight) * std::min(1.0f, kEyeEaseRate * dt);
+  return s_.velocity;
 }
 
 void PlayerMotor::land(bool onGround, glm::vec3 velocityAfterMove) noexcept {
   // Still rising from a jump is not standing, even with the floor a hair
   // below (the physics counts ground a few centimetres off as touching).
-  grounded_ = onGround && velocity_.y <= 0.0f;
-  if (grounded_ && velocity_.y < 0.0f) velocity_.y = 0.0f;
+  s_.grounded = onGround && s_.velocity.y <= 0.0f;
+  if (s_.grounded && s_.velocity.y < 0.0f) s_.velocity.y = 0.0f;
   // A head hit on the way up (a lintel, the bottom of a ship) ends the climb.
   // The original has nothing solid overhead to hit; the house's lintels are.
-  if (!grounded_ && velocity_.y > 0.0f && velocityAfterMove.y < velocity_.y - 1e-3f) {
-    velocity_.y = std::max(velocityAfterMove.y, 0.0f);
+  if (!s_.grounded && s_.velocity.y > 0.0f && velocityAfterMove.y < s_.velocity.y - 1e-3f) {
+    s_.velocity.y = std::max(velocityAfterMove.y, 0.0f);
   }
 }
 

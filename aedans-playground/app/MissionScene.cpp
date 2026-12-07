@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <cctype>
 #include <initializer_list>
 
 #include <glm/ext/matrix_transform.hpp>
@@ -71,23 +72,28 @@ MissionScene::~MissionScene() {
   window_.setCursorCaptured(false);
   if (unitBox_.valid()) renderer_.destroyMesh(unitBox_);
   if (sound_ != nullptr) {
-    for (const audio::ClipId clip : {commsClip_, pickupClip_, chimeClip_}) {
+    for (const audio::ClipId clip :
+         {commsClip_, pickupClip_, chimeClip_, shotClip_, hitClip_, hurtClip_, blastClip_}) {
       if (clip.valid()) sound_->removeClip(clip);
     }
   }
 }
 
 Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
-  auto content = erebus::ContentLibrary::load(desc.contentRoot);
-  if (!content) return tl::unexpected(std::move(content.error()));
-  for (const erebus::ContentWarning& w : content->warnings()) {
-    log::warn(Category::Game, "{}:{}: {}", w.file, w.line, w.message);
+  content_ = desc.content;
+  if (!content_) {
+    auto loaded = erebus::ContentLibrary::load(desc.contentRoot);
+    if (!loaded) return tl::unexpected(std::move(loaded.error()));
+    for (const erebus::ContentWarning& w : loaded->warnings()) {
+      log::warn(Category::Game, "{}:{}: {}", w.file, w.line, w.message);
+    }
+    content_ = std::make_shared<const erebus::ContentLibrary>(std::move(*loaded));
   }
-  const erebus::MissionDef* mission = content->mission(desc.missionId);
+  const erebus::MissionDef* mission = content_->mission(desc.missionId);
   if (mission == nullptr) {
     return fail(Errc::InvalidArgument, "no mission \"{}\" in {}", desc.missionId, desc.contentRoot.string());
   }
-  auto world = erebus::MissionWorld::create(*mission, *content, &jobs);
+  auto world = erebus::MissionWorld::create(*mission, *content_, &jobs, std::span(&desc.loadout, 1));
   if (!world) return tl::unexpected(std::move(world.error()));
   world_ = std::move(*world);
   controls_ = erebus::erebusControls();
@@ -137,6 +143,10 @@ void MissionScene::makeSounds() {
   commsClip_ = clip(notes({1760.0f, 2349.0f}, 0.06f, 0.06f, rate, 0.5f), "comms");
   pickupClip_ = clip(notes({660.0f, 990.0f}, 0.06f, 0.2f, rate, 0.5f), "pickup");
   chimeClip_ = clip(notes({523.0f, 659.0f, 784.0f}, 0.09f, 0.4f, rate, 0.8f), "objective");
+  shotClip_ = clip(audio::synth::impact(rate, 7), "shot");
+  hitClip_ = clip(notes({1320.0f}, 0.0f, 0.05f, rate, 0.35f), "hit");
+  hurtClip_ = clip(audio::synth::tone(110.0f, 0.18f, rate, 0.6f), "hurt");
+  blastClip_ = clip(audio::synth::explosion(rate, 3), "blast");
 }
 
 void MissionScene::play(audio::ClipId clip, f32 volume) {
@@ -177,6 +187,40 @@ void MissionScene::handleEvents(u64 tick) {
         play(commsClip_, 0.3f);
         break;
       case Kind::MissionComplete: log::info(Category::Game, "mission complete"); break;
+      case Kind::MissionFailed: log::info(Category::Game, "mission failed"); break;
+      case Kind::SupplyTaken: play(pickupClip_, 0.4f); break;
+      case Kind::Shot:
+        ++shotsFired_;
+        if (event.player == 0) muzzle_ = 1.0f;
+        play(shotClip_, event.player == 0 ? 0.55f : 0.3f);
+        break;
+      case Kind::Impact:
+        if (sparks_.size() >= 48) sparks_.erase(sparks_.begin());
+        sparks_.push_back({.at = event.at,
+                           .tint = event.amount > 0.0f ? glm::vec3(1.0f, 0.36f, 0.30f) : glm::vec3(1.0f, 0.84f, 0.55f),
+                           .life = 0.22f});
+        break;
+      case Kind::HostileHurt:
+        if (event.player == 0) play(hitClip_, event.text == "head" ? 0.6f : 0.4f);
+        break;
+      case Kind::HostileKilled:
+        ++kills_;
+        play(blastClip_, 0.25f);
+        break;
+      case Kind::HostileAttack: break;
+      case Kind::PlayerHurt:
+        if (event.player == 0) {
+          ++hurts_;
+          play(hurtClip_, std::min(1.0f, 0.4f + event.amount * 0.03f));
+        }
+        break;
+      case Kind::PlayerDowned:
+        if (event.player == 0) ++downs_;
+        break;
+      case Kind::PlayerRevived:
+      case Kind::PlayerOut:
+      case Kind::Reloading:
+      case Kind::DryFire: break;
     }
   }
 }
@@ -200,13 +244,40 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
   if (cutsceneWasActive_ && !active) jumpNeedsRelease_ = true;
   cutsceneWasActive_ = active;
 
-  erebus::MotorInput controls = erebus::readControls(controls_, input);
-  if (!controls.jump) jumpNeedsRelease_ = false;
-  if (jumpNeedsRelease_) controls.jump = false;
-  world_->step(dt, controls, glm::radians(yawDegrees_), active);
+  // The scene's player ended or skipped it: the world stops holding still.
+  if (!active && world_->cutscenePlaying()) world_->skipCutscene();
+
+  world_->step(dt, readCommand(input));
+  muzzle_ = std::max(0.0f, muzzle_ - dt * 12.0f);
+  for (Spark& s : sparks_) s.life -= dt;
+  std::erase_if(sparks_, [](const Spark& s) { return s.life <= 0.0f; });
+  if (world_->failed()) endedFor_ += dt;
 
   particles_.setPosition(motes_, world_->playerEye());
   particles_.update(dt);
+}
+
+erebus::PlayerCommand MissionScene::readCommand(const platform::InputState& input) {
+  erebus::MotorInput move = erebus::readControls(controls_, input);
+  if (!move.jump) jumpNeedsRelease_ = false;
+  if (jumpNeedsRelease_) move.jump = false;
+  // The trigger only with the mouse captured: the click that takes the
+  // mouse is not a shot.
+  const bool aiming = window_.cursorCaptured() && !cutscene_.active();
+  const i8 select = controls_.down(input, erebus::controls::kSidearm)   ? i8{0}
+                    : controls_.down(input, erebus::controls::kPrimary) ? i8{1}
+                                                                        : i8{-1};
+  return {.move = move,
+          .yaw = glm::radians(yawDegrees_),
+          .pitch = glm::radians(pitchDegrees_),
+          .fire = aiming && controls_.down(input, engine::actions::kFire),
+          .reload = controls_.down(input, erebus::controls::kReload),
+          .select = select};
+}
+
+bool MissionScene::finished() const noexcept {
+  return (world_->complete() && !world_->cutscenePlaying() && !cutscene_.active()) ||
+         (world_->failed() && endedFor_ > 4.0f);
 }
 
 void MissionScene::update(const FrameTime& /*time*/, const platform::InputState& input) {
@@ -276,12 +347,71 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   render::Material glow{.type = render::MaterialType::Emissive, .baseColourFactor = glm::vec4(kPickupTint, 1.0f)};
   glow.emissiveFactor = kPickupTint * kPickupGlow;
   for (const erebus::MissionWorld::Pickup& p : world_->pickups()) {
-    if (p.taken) continue;
+    if (p.takenBy(0)) continue;
     const glm::vec3 at = p.drop.position + glm::vec3(0.0f, std::sin(p.bob) * 0.12f, 0.0f);
     glm::mat4 transform = glm::translate(glm::mat4(1.0f), at);
     transform = glm::rotate(transform, p.bob * 0.8f, glm::normalize(glm::vec3(0.2f, 1.0f, 0.1f)));
     transform = glm::scale(transform, kPickupSize);
     frame.meshes.push_back({.mesh = unitBox_, .material = glow, .transform = transform, .castsShadow = false});
+  }
+  extractCombat(frame, blend);
+}
+
+// The Cybers (a body in their colour, a head that glows in their glow),
+// the other players, resupply, rounds in flight and where rounds struck.
+void MissionScene::extractCombat(render::FrameData& frame, f32 /*alpha*/) const {
+  auto box = [&](glm::vec3 centre, glm::vec3 size, f32 yaw, const render::Material& material, bool shadow) {
+    glm::mat4 t = glm::translate(glm::mat4(1.0f), centre);
+    t = glm::rotate(t, yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+    t = glm::scale(t, size);
+    frame.meshes.push_back({.mesh = unitBox_, .material = material, .transform = t, .castsShadow = shadow});
+  };
+  auto emissive = [](glm::vec3 tint, f32 strength) {
+    render::Material m{.type = render::MaterialType::Emissive, .baseColourFactor = glm::vec4(tint, 1.0f)};
+    m.emissiveFactor = tint * strength;
+    return m;
+  };
+  for (const erebus::Hostile& h : world_->hostiles()) {
+    if (!h.alive() || h.type == nullptr) continue;
+    const erebus::EnemyType& t = *h.type;
+    // Dying: it sinks into the floor over its 1.4 s.
+    const f32 sink = h.state == erebus::HostileState::Dying ? h.deathT / erebus::Hostile::kDyingSeconds : 0.0f;
+    const f32 hover = t.flying ? 0.35f + std::sin(h.bob) * 0.08f : std::abs(std::sin(h.bob)) * 0.04f;
+    const f32 height = t.height * h.bossScale * (1.0f - sink * 0.85f);
+    const glm::vec3 base = h.pos + glm::vec3(0.0f, hover, 0.0f);
+    render::Material body{.baseColourFactor = glm::vec4(glm::mix(t.colour, glm::vec3(1.0f), h.hitFlash * 0.6f), 1.0f)};
+    body.metallicFactor = 0.5f;
+    body.roughnessFactor = 0.55f;
+    const f32 width = t.radius * 1.7f * h.bossScale;
+    box(base + glm::vec3(0.0f, height * 0.42f, 0.0f), {width, height * 0.84f, width * 0.7f}, h.yaw, body, true);
+    const f32 glow = h.asleep() ? 0.4f : (h.state == erebus::HostileState::Dying ? 0.6f : 3.0f);
+    box(base + glm::vec3(0.0f, height * 0.92f, 0.0f), glm::vec3(width * 0.55f), h.yaw, emissive(t.glow, glow), false);
+  }
+  for (usize i = 1; i < world_->operatives().size(); ++i) {
+    const erebus::Operative& op = world_->operative(i);
+    if (op.out) continue;
+    const f32 standing = op.downed() ? 0.35f : 1.0f;
+    render::Material suit{.baseColourFactor = glm::vec4(0.30f, 0.36f, 0.44f, 1.0f)};
+    box(op.feet + glm::vec3(0.0f, 0.85f * standing, 0.0f), {0.62f, 1.7f * standing, 0.42f}, -op.yaw, suit, true);
+    box(op.feet + glm::vec3(0.0f, 1.62f * standing, 0.0f), {0.5f, 0.12f, 0.46f}, -op.yaw, emissive(kHudAccent, 2.0f),
+        false);
+  }
+  for (const erebus::MissionWorld::Supply& s : world_->supplies()) {
+    const glm::vec3 tint = s.health ? glm::vec3(0.35f, 1.0f, 0.55f) : glm::vec3(1.0f, 0.78f, 0.32f);
+    box(s.pos + glm::vec3(0.0f, std::sin(s.bob) * 0.1f, 0.0f), glm::vec3(0.32f), s.bob, emissive(tint, 2.0f), false);
+  }
+  for (const erebus::Projectile& p : world_->projectiles()) {
+    box(p.pos, glm::vec3(0.14f), 0.0f, emissive({1.0f, 0.6f, 0.25f}, 6.0f), false);
+  }
+  for (const Spark& s : sparks_) {
+    box(s.at, glm::vec3(0.07f + s.life * 0.3f), s.life * 20.0f, emissive(s.tint, 8.0f), false);
+    if (frame.pointLights.size() < 200) {
+      frame.pointLights.push_back({.position = s.at, .colour = s.tint, .intensity = s.life * 30.0f, .range = 3.0f});
+    }
+  }
+  if (muzzle_ > 0.0f) {
+    const glm::vec3 at = world_->playerEye() + lookDirection() * 0.8f;
+    frame.pointLights.push_back({.position = at, .colour = {1.0f, 0.8f, 0.5f}, .intensity = muzzle_ * 20.0f, .range = 5.0f});
   }
 }
 
@@ -324,7 +454,7 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     return;
   }
   const glm::vec2 centre = screen * 0.5f;
-  hud::crosshair(overlay, centre, glm::vec4(kHudAccent, 0.9f));
+  hud::crosshair(overlay, centre, glm::vec4(kHudAccent, 0.9f), world_->operative(0).hitMarker > 0.0f);
   hud::textCentred(overlay, world_->mission().name, centre.x, 14.0f, 2.0f, glm::vec4(kHudAccent, 0.9f));
 
   if (const erebus::SiteObjective* objective = world_->objective()) {
@@ -343,9 +473,61 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     hud::textCentred(overlay, world_->pickupNote(), centre.x, centre.y + 34.0f, 2.0f, {0.95f, 0.8f, 0.35f, a});
   }
   drawComms(overlay, screen);
+  drawCombatHud(overlay, screen);
   if (!window_.cursorCaptured()) {
     const char* prompt = "CLICK TO LOOK AROUND";
     hud::textCentred(overlay, prompt, centre.x, screen.y - 40.0f, 2.0f, {0.72f, 0.78f, 0.86f, 0.8f});
+  }
+}
+
+// Health and harness bottom-left, the gun bottom-right, a red edge when hit,
+// and what being down or out means (Hud::draw).
+void MissionScene::drawCombatHud(render::OverlayList& overlay, glm::vec2 screen) const {
+  namespace hud = render::overlay;
+  const erebus::Operative& me = world_->operative(0);
+  const glm::vec2 centre = screen * 0.5f;
+  if (me.hurtFlash > 0.0f) {
+    const glm::vec4 red{0.75f, 0.05f, 0.04f, 0.35f * me.hurtFlash};
+    const f32 edge = 28.0f;
+    hud::rect(overlay, {0.0f, 0.0f}, {screen.x, edge}, red);
+    hud::rect(overlay, {0.0f, screen.y - edge}, {screen.x, edge}, red);
+    hud::rect(overlay, {0.0f, edge}, {edge, screen.y - edge * 2.0f}, red);
+    hud::rect(overlay, {screen.x - edge, edge}, {edge, screen.y - edge * 2.0f}, red);
+  }
+  // Health: a bar, the number, and a pip per harness charge left.
+  const f32 left = 24.0f, bottom = screen.y - 64.0f, width = 260.0f;
+  const f32 frac = me.maxHp > 0.0f ? std::clamp(me.hp / me.maxHp, 0.0f, 1.0f) : 0.0f;
+  const glm::vec4 barColour = frac < 0.3f ? glm::vec4(1.0f, 0.35f, 0.3f, 0.95f) : glm::vec4(kHudAccent, 0.9f);
+  hud::rect(overlay, {left, bottom}, {width, 14.0f}, {0.0f, 0.0f, 0.0f, 0.45f});
+  hud::rect(overlay, {left + 2.0f, bottom + 2.0f}, {(width - 4.0f) * frac, 10.0f}, barColour);
+  hud::text(overlay, std::format("INTEGRITY {}", static_cast<i32>(std::ceil(me.hp))), {left, bottom - 24.0f}, 2.0f,
+            {0.72f, 0.78f, 0.86f, 0.9f});
+  for (i32 i = 0; i < me.harnessMax; ++i) {
+    const bool full = i < me.harnessLeft;
+    hud::rect(overlay, {left + static_cast<f32>(i) * 18.0f, bottom + 22.0f}, {12.0f, 12.0f},
+              full ? glm::vec4(kHudAccent, 0.9f) : glm::vec4(0.3f, 0.32f, 0.36f, 0.6f));
+  }
+  // The gun.
+  if (const erebus::Weapon* w = me.weapon(); w != nullptr && w->def != nullptr) {
+    const std::string rounds = std::format("{} / {}", w->ammoInMag, w->reserveAmmo);
+    const f32 right = screen.x - 24.0f;
+    hud::text(overlay, rounds, {right - hud::textWidth(rounds, 3.0f), bottom - 16.0f}, 3.0f,
+              w->ammoInMag == 0 ? glm::vec4(1.0f, 0.4f, 0.35f, 0.95f) : glm::vec4(kHudAccent, 0.95f));
+    std::string name = w->def->name;
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    hud::text(overlay, name, {right - hud::textWidth(name, 2.0f), bottom + 18.0f}, 2.0f, {0.72f, 0.78f, 0.86f, 0.9f});
+    if (w->reloading) hud::textCentred(overlay, "RELOADING", centre.x, centre.y + 60.0f, 2.0f, {0.95f, 0.8f, 0.35f, 0.9f});
+    else if (w->ammoInMag == 0 && w->reserveAmmo == 0) {
+      hud::textCentred(overlay, "OUT OF AMMO", centre.x, centre.y + 60.0f, 2.0f, {1.0f, 0.4f, 0.35f, 0.9f});
+    }
+  }
+  if (world_->failed()) {
+    hud::textCentred(overlay, "MISSION FAILED", centre.x, centre.y - 80.0f, 3.0f, {1.0f, 0.4f, 0.35f, 0.95f});
+  } else if (me.out) {
+    hud::textCentred(overlay, "OUT - YOUR SQUAD FIGHTS ON", centre.x, centre.y - 80.0f, 3.0f, {1.0f, 0.4f, 0.35f, 0.95f});
+  } else if (me.downed()) {
+    hud::textCentred(overlay, "DOWN - THE HARNESS IS GETTING YOU UP", centre.x, centre.y - 80.0f, 2.0f,
+                     {1.0f, 0.6f, 0.4f, 0.95f});
   }
 }
 
@@ -354,10 +536,12 @@ void MissionScene::logSummary() {
   const usize objectives = world_->site().objectives.size();
   log::info(Category::Game,
             "mission scene: {} ran {:.1f} s over {} frames; objective {}/{}{}, {} trigger(s), {} pickup(s), "
-            "{} chime(s), {} radio line(s), {} cutscene(s) ({} skipped)",
+            "{} chime(s), {} radio line(s), {} cutscene(s) ({} skipped); {} shot(s), {} kill(s), {} hit(s) taken, "
+            "{} down(s){}",
             world_->mission().id, world_->missionSeconds(), frames_, std::min(world_->objectiveIndex(), objectives),
             objectives, world_->complete() ? " (complete)" : "", triggersFired_, pickupsTaken_, chimes_, commsLines_,
-            cutscenesPlayed_, cutscenesSkipped_);
+            cutscenesPlayed_, cutscenesSkipped_, shotsFired_, kills_, hurts_, downs_,
+            world_->failed() ? " (failed)" : "");
 }
 
 }  // namespace playground::app

@@ -14,8 +14,12 @@
 //      click to capture the mouse, Escape to let it go) and its movement;
 //    - the mission's cutscenes (its `scene` lines, through the cutscene
 //      player: letterbox, captions, hold Space or Escape to skip);
-//    - its HUD: objective and hint, crosshair, radio box, pickup note;
-//    - its sounds, synthesised: the radio blip, the pickup, the chime.
+//    - its HUD: objective and hint, crosshair, radio box, pickup note,
+//      health and harness charges, the gun and its rounds;
+//    - the fight: left mouse fires, R reloads, 1 and 2 pick the sidearm or
+//      the primary; the Cybers drawn as their colour with a glowing head;
+//    - its sounds, synthesised: the radio blip, the pickup, the chime, shots,
+//      hits and being hit.
 // =============================================================================
 
 #include "Scene.h"
@@ -42,6 +46,9 @@ namespace playground::app {
 
 struct MissionSceneDesc {
   std::filesystem::path contentRoot;     // Erebus Cradle's content folder (missions/, weapons/)
+  // Already loaded (the game flow loads it once); null: load from contentRoot.
+  std::shared_ptr<const game::erebus::ContentLibrary> content;
+  game::erebus::Loadout loadout;         // who you are (a record's, or the defaults)
   std::string missionId = "tutorial_earth";
   bool captureMouse = true;              // grab the mouse at start, as the original does
 };
@@ -65,6 +72,10 @@ class MissionScene final : public Scene {
   void logSummary() override;
   [[nodiscard]] bool consumesEscape() const override;
 
+  // Over: complete and its closing scene done, or failed and the news read.
+  [[nodiscard]] bool finished() const noexcept;
+  [[nodiscard]] const game::erebus::MissionWorld& world() const noexcept { return *world_; }
+
  private:
   MissionScene(render::Renderer& renderer, platform::Window& window, audio::AudioEngine* sound) noexcept
       : renderer_(renderer), window_(window), sound_(sound) {}
@@ -73,6 +84,9 @@ class MissionScene final : public Scene {
   void handleEvents(u64 tick);
   void play(audio::ClipId clip, f32 volume);
   void drawComms(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawCombatHud(render::OverlayList& overlay, glm::vec2 screen) const;
+  void extractCombat(render::FrameData& frame, f32 alpha) const;
+  [[nodiscard]] game::erebus::PlayerCommand readCommand(const platform::InputState& input);
   [[nodiscard]] glm::vec3 lookDirection() const noexcept;
   [[nodiscard]] engine::CameraPose playerPose(f32 alpha) const;
 
@@ -80,6 +94,7 @@ class MissionScene final : public Scene {
   platform::Window& window_;
   audio::AudioEngine* sound_;  // may be null: no sound card and no null device
 
+  std::shared_ptr<const game::erebus::ContentLibrary> content_;  // the world points into it
   std::unique_ptr<game::erebus::MissionWorld> world_;
   engine::ActionMap controls_;
   render::MeshHandle unitBox_;
@@ -103,12 +118,23 @@ class MissionScene final : public Scene {
   engine::ParticleSystem particles_;
   engine::EmitterId motes_;
 
-  audio::ClipId commsClip_, pickupClip_, chimeClip_;
+  audio::ClipId commsClip_, pickupClip_, chimeClip_, shotClip_, hitClip_, hurtClip_, blastClip_;
+
+  // Where rounds struck, for a moment (Game::addImpact).
+  struct Spark {
+    glm::vec3 at{0.0f};
+    glm::vec3 tint{1.0f};
+    f32 life = 0.0f;
+  };
+  std::vector<Spark> sparks_;
+  f32 muzzle_ = 0.0f;       // the flash at your gun, fading
+  f32 endedFor_ = 0.0f;     // seconds since the mission failed
 
   // For the summary line.
   u64 frames_ = 0;
   u32 cutscenesPlayed_ = 0, cutscenesSkipped_ = 0;
   u32 commsLines_ = 0, chimes_ = 0, pickupsTaken_ = 0, triggersFired_ = 0;
+  u32 shotsFired_ = 0, kills_ = 0, hurts_ = 0, downs_ = 0;
 };
 
 }  // namespace playground::app

@@ -90,29 +90,37 @@ class PlayerMotor {
   // Back to standing still on the ground (a respawn, a cutscene's end).
   void reset() noexcept;
 
-  [[nodiscard]] glm::vec3 velocity() const noexcept { return velocity_; }
+  [[nodiscard]] glm::vec3 velocity() const noexcept { return s_.velocity; }
   [[nodiscard]] f32 planarSpeed() const noexcept;
-  [[nodiscard]] f32 eyeHeight() const noexcept { return eyeHeight_; }
-  [[nodiscard]] bool grounded() const noexcept { return grounded_; }
-  [[nodiscard]] bool crouching() const noexcept { return crouching_; }
-  [[nodiscard]] bool sliding() const noexcept { return sliding_; }
-  [[nodiscard]] bool wallRunning() const noexcept { return wallRunning_; }
+  [[nodiscard]] f32 eyeHeight() const noexcept { return s_.eyeHeight; }
+  [[nodiscard]] bool grounded() const noexcept { return s_.grounded; }
+  [[nodiscard]] bool crouching() const noexcept { return s_.crouching; }
+  [[nodiscard]] bool sliding() const noexcept { return s_.sliding; }
+  [[nodiscard]] bool wallRunning() const noexcept { return s_.wallRunning; }
+
+ // Everything the motor remembers between steps. Plain data, so a step can
+  // be saved, sent and replayed (co-op prediction, erebus/Coop.h).
+  struct State {
+    glm::vec3 velocity{0.0f};
+    f32 eyeHeight = movement::kEyeStand;
+    bool grounded = true;
+    bool crouching = false;
+    bool sliding = false;
+    bool wallRunning = false;
+    bool crouchWasHeld = false;
+    f32 wallSide = 0.0f;  // -1 left, +1 right
+    glm::vec3 wallNormal{0.0f};
+    f32 slideTime = 0.0f;
+    f32 slideCooldown = 0.0f;
+    f32 wallTime = 0.0f;
+    f32 wallCooldown = 0.0f;
+    glm::vec3 wallLast{0.0f};  // the face last run on: no climbing the same wall twice
+  };
+  [[nodiscard]] const State& state() const noexcept { return s_; }
+  void setState(const State& state) noexcept { s_ = state; }
 
  private:
-  glm::vec3 velocity_{0.0f};
-  f32 eyeHeight_ = movement::kEyeStand;
-  bool grounded_ = true;
-  bool crouching_ = false;
-  bool sliding_ = false;
-  bool wallRunning_ = false;
-  f32 wallSide_ = 0.0f;  // -1 left, +1 right
-  glm::vec3 wallNormal_{0.0f};
-  f32 slideTime_ = 0.0f;
-  f32 slideCooldown_ = 0.0f;
-  bool crouchWasHeld_ = false;
-  f32 wallTime_ = 0.0f;
-  f32 wallCooldown_ = 0.0f;
-  glm::vec3 wallLast_{0.0f};  // the face last run on: no climbing the same wall twice
+  State s_;
 };
 
 }  // namespace playground::game::erebus

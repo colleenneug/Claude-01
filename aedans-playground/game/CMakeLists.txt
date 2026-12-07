@@ -10,6 +10,7 @@ add_library(playground_game STATIC
   src/Prediction.cpp
   src/Protocol.cpp
   src/Simulation.cpp
+  src/erebus/Combat.cpp
   src/erebus/Content.cpp
   src/erebus/Cutscenes.cpp
   src/erebus/MissionWorld.cpp src/erebus/Profile.cpp

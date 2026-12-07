@@ -6,7 +6,7 @@
 //   - the same motor driving a Jolt character through the HOME site
 //     (MissionWorld): walls stop you, knee-high boxes are stepped onto, and
 //     walking the length of the house fires every trigger in order, picks up
-//     both weapons and completes the mission;
+//     both weapons, wakes every Cyber, and the mission ends when they are down;
 //   - the radio: lines after their delays, one at a time, paused by cutscenes.
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
@@ -62,6 +62,7 @@ struct FlatBody {
 };
 
 const MotorInput kForward{.move = {0.0f, 1.0f}, .forwardHeld = true};
+PlayerCommand cmd(MotorInput move = {}, f32 yaw = 0.0f) { return {.move = move, .yaw = yaw}; }
 MotorInput with(MotorInput in, bool jump, bool crouch, bool sprint) {
   in.jump = jump;
   in.crouch = crouch;
@@ -83,7 +84,8 @@ std::vector<MissionEvent> walkTo(MissionWorld& w, glm::vec2 target, f32 seconds,
     const glm::vec3 p = w.playerFeet();
     const glm::vec2 to = target - glm::vec2(p.x, p.z);
     if (glm::length(to) < 0.3f) break;
-    w.step(kDt, kForward, std::atan2(to.y, to.x), false);
+    if (w.cutscenePlaying()) w.skipCutscene();  // as a player holding Space would
+    w.step(kDt, cmd(kForward, std::atan2(to.y, to.x)));
     if (maxY != nullptr) *maxY = std::max(*maxY, w.playerFeet().y);
     for (MissionEvent& e : w.takeEvents()) seen.push_back(std::move(e));
   }
@@ -287,7 +289,7 @@ TEST_CASE("Mission 1 refuses a layout that is not ported, with a reason") {
 
 TEST_CASE("standing still stays put on the floor (no sinking, no drifting)") {
   auto world = makeMission();
-  for (int i = 0; i < 240; ++i) world->step(kDt, {}, 0.0f, false);
+  for (int i = 0; i < 240; ++i) world->step(kDt, cmd());
   CHECK(glm::length(world->playerFeet() - world->site().playerSpawn) < 1e-3f);
   CHECK(world->motor().grounded());
 }
@@ -295,7 +297,7 @@ TEST_CASE("standing still stays put on the floor (no sinking, no drifting)") {
 TEST_CASE("a wall stops you at your radius from it; you do not climb it") {
   auto world = makeMission();
   // West from the spawn, into the bedroom's left wall (its face at x = -7).
-  for (int i = 0; i < 360; ++i) world->step(kDt, kForward, kPi, false);
+  for (int i = 0; i < 360; ++i) world->step(kDt, cmd(kForward, kPi));
   CHECK(world->playerFeet().x == doctest::Approx(-7.0f + kRadius).epsilon(0.01));
   CHECK(std::abs(world->playerFeet().y) < 0.01f);
   CHECK(std::abs(world->playerFeet().z - world->site().playerSpawn.z) < 0.05f);
@@ -304,11 +306,11 @@ TEST_CASE("a wall stops you at your radius from it; you do not climb it") {
 TEST_CASE("the jump, through Jolt: the same 1.44 m, and you land on the floor") {
   auto world = makeMission();
   world->teleport({0.0f, 0.0f, 20.0f});  // the garage: four metres of headroom
-  for (int i = 0; i < 10; ++i) world->step(kDt, {}, 0.0f, false);
-  world->step(kDt, with({}, true, false, false), 0.0f, false);
+  for (int i = 0; i < 10; ++i) world->step(kDt, cmd());
+  world->step(kDt, cmd(with({}, true, false, false)));
   f32 top = 0.0f;
   for (int i = 0; i < 240; ++i) {
-    world->step(kDt, {}, 0.0f, false);
+    world->step(kDt, cmd());
     top = std::max(top, world->playerFeet().y);
   }
   CHECK(top == doctest::Approx(kJumpSpeed * kJumpSpeed / (2.0f * kGravity)).epsilon(0.03));
@@ -337,14 +339,32 @@ TEST_CASE("walking the length of the house: every trigger in order, both weapons
   }
   CHECK(triggers == std::vector<std::string>{"locker", "corridor", "armoury", "muster", "outside"});
   CHECK(pickups == std::vector<std::string>{"sidearm", "maul_12"});
-  CHECK(cutscenes == std::vector<std::string>{"outside", "complete"});
-  // Six objectives met; the first ("GET UP") within a second of waking, which
-  // in the original gets no chime ("met the moment you land").
+  CHECK(cutscenes == std::vector<std::string>{"outside"});
+  // Five objectives met; the first ("GET UP") within a second of waking, which
+  // in the original gets no chime ("met the moment you land"). The last waits
+  // for the street to be clear: every Cyber is awake now, none is down.
+  CHECK(chimes == 4);
+  CHECK_FALSE(completed);
+  REQUIRE(world->objective() != nullptr);
+  CHECK(world->objective()->text == "CLEAR THE STREET");
+  CHECK(world->heldWeapon() == "maul_12");
+  for (const Hostile& h : world->hostiles()) CHECK_FALSE(h.asleep());
+
+  // Every one of them down: 1.4 s to finish dying, then the street is clear.
+  for (usize i = 0; i < world->hostiles().size(); ++i) world->hurtHostile(i, 1e6f);
+  for (int i = 0; i < static_cast<int>(1.6f / kDt) && !world->complete(); ++i) {
+    world->step(kDt, cmd());
+    for (MissionEvent& e : world->takeEvents()) {
+      if (e.kind == MissionEvent::Kind::ObjectiveDone) ++chimes;
+      if (e.kind == MissionEvent::Kind::PlayCutscene) cutscenes.push_back(e.text);
+      if (e.kind == MissionEvent::Kind::MissionComplete) completed = true;
+    }
+  }
   CHECK(chimes == 5);
   CHECK(completed);
   CHECK(world->complete());
   CHECK(world->objective() == nullptr);
-  CHECK(world->heldWeapon() == "maul_12");
+  CHECK(cutscenes.back() == "complete");
   // The lockbox and the supply pod are knee-high (0.42 m) and in the way:
   // stepped onto, not walked round and not jumped.
   CHECK(maxY > 0.38f);
@@ -354,27 +374,42 @@ TEST_CASE("walking the length of the house: every trigger in order, both weapons
 
 TEST_CASE("nothing is picked up during a cutscene, and the player does not move") {
   auto world = makeMission();
+  world->start();  // the wake scene
+  REQUIRE(world->cutscenePlaying());
   world->teleport({-0.4f, 0.42f, -22.0f});  // on the lockbox, over the sidearm
-  for (int i = 0; i < 60; ++i) world->step(kDt, kForward, 0.0f, true);
-  CHECK_FALSE(world->pickups()[0].taken);
+  for (int i = 0; i < 60; ++i) world->step(kDt, cmd(kForward));
+  CHECK_FALSE(world->pickups()[0].takenBy(0));
   CHECK(std::abs(world->playerFeet().x - -0.4f) < 0.01f);
-  world->step(kDt, {}, 0.0f, false);
-  CHECK(world->pickups()[0].taken);
+  world->skipCutscene();
+  world->step(kDt, cmd());
+  CHECK(world->pickups()[0].takenBy(0));
   CHECK(world->heldWeapon() == "sidearm");
   CHECK(world->pickupNote() == "PISTOL RECOVERED");
+}
+
+TEST_CASE("the wake scene ends by itself when its shots have run (9.6 s and a beat)") {
+  auto world = makeMission();
+  world->start();
+  int steps = 0;
+  while (world->cutscenePlaying() && steps < 2000) {
+    world->step(kDt, cmd());
+    ++steps;
+  }
+  CHECK(static_cast<f32>(steps) * kDt == doctest::Approx(3.4f + 3.2f + 3.0f + 0.5f).epsilon(0.01));
 }
 
 TEST_CASE("the radio: lines after their delays, one at a time, held long enough to read; cutscenes pause it") {
   auto world = makeMission();
   world->start();
   (void)world->takeEvents();
-  // A cutscene playing: the radio clock waits.
-  for (int i = 0; i < static_cast<int>(5.0f / kDt); ++i) world->step(kDt, {}, 0.0f, true);
+  // The wake scene playing: the radio clock waits.
+  for (int i = 0; i < static_cast<int>(5.0f / kDt); ++i) world->step(kDt, cmd());
   CHECK(world->commsLine().empty());
+  world->skipCutscene();
   // Then the first line, one second in.
   f32 t = 0.0f;
   while (world->commsLine().empty() && t < 3.0f) {
-    world->step(kDt, {}, 0.0f, false);
+    world->step(kDt, cmd());
     t += kDt;
   }
   CHECK(t == doctest::Approx(1.0f).epsilon(0.02));
@@ -383,13 +418,13 @@ TEST_CASE("the radio: lines after their delays, one at a time, held long enough 
   // On screen for max(2.4, 0.055 x 62 characters) = 3.41 s, then 0.6 s of silence.
   f32 shown = 0.0f;
   while (!world->commsLine().empty() && shown < 10.0f) {
-    world->step(kDt, {}, 0.0f, false);
+    world->step(kDt, cmd());
     shown += kDt;
   }
   CHECK(shown == doctest::Approx(0.055f * 62.0f + 0.6f).epsilon(0.02));
   // The second at 8 s on the radio clock.
   while (world->commsLine().empty() && t + shown < 20.0f) {
-    world->step(kDt, {}, 0.0f, false);
+    world->step(kDt, cmd());
     shown += kDt;
   }
   CHECK(t + shown == doctest::Approx(8.0f).epsilon(0.02));
