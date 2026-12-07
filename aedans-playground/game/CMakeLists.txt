@@ -5,12 +5,14 @@
 add_library(playground_game STATIC
   src/GameClient.cpp
   src/GameServer.cpp
-  src/InputQueue.cpp
   src/Interpolation.cpp
   src/Prediction.cpp
   src/Protocol.cpp
   src/Simulation.cpp
+  src/erebus/Bot.cpp
   src/erebus/Combat.cpp
+  src/erebus/Coop.cpp
+  src/erebus/CoopProtocol.cpp
   src/erebus/Campaign.cpp
   src/erebus/Content.cpp
   src/erebus/Cutscenes.cpp

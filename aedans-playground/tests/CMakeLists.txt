@@ -55,7 +55,7 @@ set_tests_properties(game_tests PROPERTIES LABELS net)
 # --- Erebus Cradle: its content files, its house, its player, Mission 1 ----
 # Read straight from the original game's content folder (../cpp/content).
 get_filename_component(EREBUS_CONTENT_DIR "${PROJECT_SOURCE_DIR}/../cpp/content" ABSOLUTE)
-foreach(name erebus_content_tests erebus_mission_tests erebus_game_tests erebus_combat_tests)
+foreach(name erebus_content_tests erebus_mission_tests erebus_game_tests erebus_combat_tests erebus_coop_tests)
   add_executable(playground_${name} ${name}.cpp)
   target_link_libraries(playground_${name} PRIVATE playground::game doctest::doctest)
   target_compile_definitions(playground_${name} PRIVATE EREBUS_CONTENT_DIR="${EREBUS_CONTENT_DIR}")
@@ -63,6 +63,9 @@ foreach(name erebus_content_tests erebus_mission_tests erebus_game_tests erebus_
   add_test(NAME ${name} COMMAND playground_${name})
   set_tests_properties(${name} PROPERTIES LABELS erebus)
 endforeach()
+# Co-op: a server and two clients over UDP on this machine (Mission 1 played
+# through by two bots, and a few seconds in real time over a bad network).
+set_tests_properties(erebus_coop_tests PROPERTIES LABELS "erebus;net" TIMEOUT 300)
 
 # --- A server and two clients in one process, over a bad simulated network --
 add_executable(playground_netsync_tests netsync_tests.cpp)

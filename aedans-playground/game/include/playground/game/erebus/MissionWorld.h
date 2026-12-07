@@ -95,6 +95,10 @@ struct PlayerCommand {
   bool fire = false;    // the trigger, held
   bool reload = false;  // pressed
   i8 select = -1;       // pick a gun: 0 the sidearm, 1 the primary, -1 neither
+  // Co-op: no command of this player's arrived for this tick. The body waits
+  // where it is, as it was (motor untouched), and nothing is pressed, so a
+  // late packet costs a pause, not a step the client never predicted.
+  bool idle = false;
 };
 
 // What a player brings into a mission (Game::init's numbers).
@@ -340,6 +344,16 @@ class MissionWorld {
   void setLocalBody(usize local, glm::vec3 feet, const PlayerMotor::State& motor);
   // Adds a player at the spawn (a client that joins late); returns its index.
   usize addPlayer(const Loadout& loadout);
+  // A player whose client left: out of the fight (not drawn, not hunted, not
+  // waited for), until rejoin().
+  void setAbsent(usize player);
+  // A client in an absent player's place: standing, with this loadout's
+  // health, harness and guns (where the body is, it stays).
+  void rejoin(usize player, const Loadout& loadout);
+  // A replica's frame between snapshots: what fades fades (hit flashes, the
+  // radio box), what turns turns, and the other players and the Cybers
+  // glide to where the last snapshot put them instead of jumping there.
+  void stepReplica(f32 dt);
 
   // Testing: puts player 0 somewhere at once (standing, still).
   void teleport(glm::vec3 feet, usize player = 0);
@@ -381,6 +395,8 @@ class MissionWorld {
   usize objectiveIndex_ = 0;
   bool complete_ = false, failed_ = false;
   bool replica_ = false;
+  usize local_ = 0;                        // a replica's own player
+  std::vector<glm::vec3> opTargets_, foeTargets_;  // a replica's: where the last snapshot put them
   f64 missionTime_ = 0.0;
   std::string cutscene_;
   f32 cutsceneLeft_ = 0.0f;

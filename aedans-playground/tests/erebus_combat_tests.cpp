@@ -12,6 +12,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include "playground/game/erebus/Bot.h"
 #include "playground/game/erebus/Combat.h"
 #include "playground/game/erebus/MissionWorld.h"
 #include "playground/game/erebus/Profile.h"
@@ -316,74 +317,17 @@ TEST_CASE("kills drop resupply: ammo, ammo, health, in that order") {
 // ---------------------------------------------------------------- Mission 1, played
 
 namespace {
-// What a player would do: skip the cutscenes, shoot the nearest Cyber that is
-// awake and in sight, otherwise walk the route (the length of the house, then
-// out into the street). Returns whether the mission was completed.
+// MissionBot (erebus/Bot.h) playing alone: it skips the cutscenes; this
+// counts what it did.
 struct Bot {
   MissionWorld& world;
-  std::vector<glm::vec2> route{{0.0f, -24.0f}, {0.0f, 33.0f}, {0.0f, 45.0f}};
-  usize leg = 0;
+  MissionBot brain;
   u32 shots = 0, kills = 0, downs = 0;
-
-  PlayerCommand think() {
-    const Operative& me = world.operative(0);
-    PlayerCommand c{.yaw = me.yaw};
-    const glm::vec3 eye = me.eye();
-    const Hostile* target = nullptr;
-    f32 best = 35.0f;
-    for (const Hostile& h : world.hostiles()) {
-      if (!h.blocksShots() || h.asleep()) continue;
-      const f32 d = glm::length(h.bodyCentre() - eye);
-      if (d < best && clearLine(eye, h.bodyCentre(), world.colliders())) {
-        best = d;
-        target = &h;
-      }
-    }
-    if (target != nullptr && me.armed()) {
-      const glm::vec3 to = target->bodyCentre() - eye;
-      c.yaw = std::atan2(to.z, to.x);
-      c.pitch = std::atan2(to.y, glm::length(glm::vec2(to.x, to.z)));
-      c.fire = true;
-      // Too close: back off while shooting, rather than stand in the swing.
-      if (best < 4.0f) c.move = {.move = {0.0f, -1.0f}};
-      if (me.active == 0 && me.filled[1]) c.select = 1;  // the bigger gun, if it has one
-      return c;
-    }
-    // Hurt, and nothing in sight: the nearest health drop first.
-    if (me.hp < me.maxHp * 0.6f) {
-      for (const MissionWorld::Supply& s : world.supplies()) {
-        const glm::vec2 to = glm::vec2(s.pos.x, s.pos.z) - glm::vec2(me.feet.x, me.feet.z);
-        if (s.health && glm::length(to) < 25.0f) {
-          return {.move = {.move = {0.0f, 1.0f}, .forwardHeld = true}, .yaw = std::atan2(to.y, to.x)};
-        }
-      }
-    }
-    while (leg < route.size()) {
-      const glm::vec2 to = route[leg] - glm::vec2(me.feet.x, me.feet.z);
-      if (glm::length(to) > 0.5f) {
-        const bool low = me.weapon() != nullptr && me.weapon()->ammoInMag < me.weapon()->magSize / 2;
-        return {.move = {.move = {0.0f, 1.0f}, .forwardHeld = true}, .yaw = std::atan2(to.y, to.x), .reload = low};
-      }
-      ++leg;
-    }
-    // The route walked: go after whatever is still standing.
-    const Hostile* nearest = nullptr;
-    for (const Hostile& h : world.hostiles()) {
-      if (h.blocksShots() && (nearest == nullptr || glm::length(h.pos - me.feet) < glm::length(nearest->pos - me.feet))) {
-        nearest = &h;
-      }
-    }
-    if (nearest != nullptr) {
-      const glm::vec3 to = nearest->pos - me.feet;
-      return {.move = {.move = {0.0f, 1.0f}, .forwardHeld = true}, .yaw = std::atan2(to.z, to.x)};
-    }
-    return c;
-  }
 
   bool play(f32 seconds) {
     for (int i = 0; i < static_cast<int>(seconds / kDt); ++i) {
       if (world.cutscenePlaying() && !world.complete()) world.skipCutscene();
-      world.step(kDt, think());
+      world.step(kDt, brain.think(world));
       for (const MissionEvent& e : world.takeEvents()) {
         shots += e.kind == MissionEvent::Kind::Shot ? 1 : 0;
         kills += e.kind == MissionEvent::Kind::HostileKilled ? 1 : 0;
@@ -437,10 +381,15 @@ TEST_CASE("co-op: a replica predicts its own body exactly as the server moves it
   }
   CHECK(glm::length(server->operative(1).feet - client->operative(1).feet) < 1e-3f);
   CHECK(glm::length(server->operative(1).feet - server->site().playerSpawn) > 3.0f);
-  // Player 0 stood still on the server; the replica draws it where the
-  // server says, once it hears.
+  // Player 0 walked off on the server; the replica glides it to where the
+  // server says once it hears (no jump: a few ticks).
+  server->teleport(server->operative(0).feet + glm::vec3(1.5f, 0.0f, 0.0f), 0);
   client->applySnapshot(server->snapshot(1, {}), 1);
-  CHECK(glm::length(client->operative(0).feet - server->operative(0).feet) < 1e-4f);
+  client->stepReplica(kDt);
+  const f32 firstTick = glm::length(client->operative(0).feet - server->operative(0).feet);
+  CHECK(firstTick > 0.5f);
+  for (int i = 0; i < 30; ++i) client->stepReplica(kDt);
+  CHECK(glm::length(client->operative(0).feet - server->operative(0).feet) < 1e-3f);
 }
 
 TEST_CASE("co-op: the server's snapshot becomes the replica's events and state") {

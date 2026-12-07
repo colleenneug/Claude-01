@@ -363,17 +363,24 @@ void MissionWorld::movePlayers(f32 dt, std::span<const PlayerCommand> commands) 
     Operative& op = players_[i];
     const PlayerCommand none;
     const PlayerCommand& cmd = i < commands.size() ? commands[i] : none;
+    engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
+    if (cmd.idle) {  // no command this tick: wait exactly as it is
+      cc.moveVelocity = glm::vec3(0.0f);
+      cc.verticalVelocity = 0.0f;
+      continue;
+    }
     op.yaw = cmd.yaw;
     op.pitch = std::clamp(cmd.pitch, -1.5f, 1.5f);
     const bool still = cutscenePlaying() || !op.up() || complete_ || failed_;
-    engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
     const glm::vec3 v = op.motor.update(dt, still ? MotorInput{} : cmd.move, cmd.yaw, op.feet, colliders_);
     cc.moveVelocity = {v.x, 0.0f, v.z};
     cc.verticalVelocity = v.y;
   }
   physicsSystem_->step(world_, dt);
   readPlayers();
-  for (Operative& op : players_) {
+  for (usize i = 0; i < players_.size(); ++i) {
+    if (i < commands.size() && commands[i].idle) continue;
+    Operative& op = players_[i];
     const engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
     op.motor.land(cc.ground == physics::GroundState::OnGround, cc.velocity);
   }
@@ -398,6 +405,7 @@ void MissionWorld::predictLocal(f32 dt, usize local, const PlayerCommand& comman
 
 void MissionWorld::makeReplica(usize local) {
   replica_ = true;
+  local_ = local;
   // Only the local player is a body; the others are positions from the
   // server, so the predicted body never bumps into a ghost of theirs.
   for (usize i = 0; i < players_.size(); ++i) {
@@ -419,6 +427,64 @@ void MissionWorld::setLocalBody(usize local, glm::vec3 feet, const PlayerMotor::
   op.motor.setState(motor);
 }
 
+void MissionWorld::setAbsent(usize player) {
+  if (player >= players_.size()) return;
+  Operative& op = players_[player];
+  op.out = true;
+  op.hp = 0.0f;
+  op.downT = 0.0f;
+  if (!replica_) {  // a body nobody steers stops where it is
+    engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
+    cc.moveVelocity = glm::vec3(0.0f);
+    cc.verticalVelocity = 0.0f;
+  }
+}
+
+void MissionWorld::rejoin(usize player, const Loadout& loadout) {
+  if (player >= players_.size()) return;
+  Operative& op = players_[player];
+  op.name = loadout.name;
+  op.out = false;
+  op.maxHp = std::max(1.0f, loadout.maxHp);
+  op.hp = op.maxHp;
+  op.damageReduction = std::clamp(loadout.damageReduction, 0.0f, 0.95f);
+  op.harnessMax = mission_.bossId.empty() ? loadout.harness : 0;
+  op.harnessLeft = op.harnessMax;
+  op.downT = 0.0f;
+  op.guns = {};
+  op.filled = {};
+  op.active = -1;
+  if (!mission_.startUnarmed) {
+    equip(op, loadout.sidearm);
+    equip(op, loadout.primary.empty() ? loadout.issuedWeapon : loadout.primary);
+  }
+}
+
+void MissionWorld::stepReplica(f32 dt) {
+  if (!(dt > 0.0f)) return;
+  // A third of the way there each 1/120 s: a 25 Hz gap closes in ~3 ticks.
+  const f32 glide = 1.0f - std::pow(0.67f, dt * 120.0f);
+  auto ease = [glide](glm::vec3& at, glm::vec3 target) {
+    at = glm::length(target - at) > 3.0f ? target : glm::mix(at, target, glide);  // far off: a teleport, not a glide
+  };
+  for (usize i = 0; i < players_.size(); ++i) {
+    Operative& op = players_[i];
+    op.hurtFlash = std::max(0.0f, op.hurtFlash - dt * 1.6f);
+    op.hitMarker = std::max(0.0f, op.hitMarker - dt * 7.0f);
+    if (i == local_ || i >= opTargets_.size()) continue;
+    op.previousFeet = op.feet;
+    ease(op.feet, opTargets_[i]);
+  }
+  for (usize i = 0; i < hostiles_.size(); ++i) {
+    Hostile& h = hostiles_[i];
+    h.hitFlash = std::max(0.0f, h.hitFlash - dt * 4.0f);
+    if (i < foeTargets_.size()) ease(h.pos, foeTargets_[i]);
+  }
+  for (Pickup& p : pickups_) p.bob += dt * kPickupBobRate;
+  for (Supply& s : supplies_) s.bob += dt * kPickupBobRate;
+  commsShown_ += dt;  // the next snapshot sets it right; between them, the box fades on time
+}
+
 // Game::update's firing: the gun in hand, the reload, the swap.
 void MissionWorld::updateWeapons(f32 dt, std::span<const PlayerCommand> commands) {
   for (usize i = 0; i < players_.size(); ++i) {
@@ -431,6 +497,7 @@ void MissionWorld::updateWeapons(f32 dt, std::span<const PlayerCommand> commands
       if (static_cast<i32>(g) == op.active) op.guns[g].update(dt);
       else op.guns[g].cooldown = std::max(0.0f, op.guns[g].cooldown - dt);
     }
+    if (cmd.idle) continue;  // nothing pressed, nothing let go
     const bool canAct = op.up() && !cutscenePlaying();
     const bool reloadPressed = cmd.reload && !op.reloadWas;
     op.reloadWas = cmd.reload;
@@ -567,7 +634,8 @@ void MissionWorld::updateHealth(f32 dt) {
       emit({.kind = MissionEvent::Kind::PlayerOut, .player = static_cast<u8>(i)});
     }
   }
-  if (!failed_ && !complete_ && std::all_of(players_.begin(), players_.end(), [](const Operative& op) { return op.out; })) {
+  // (A station has nothing to fail: everyone there may have left.)
+  if (!site_.station && !failed_ && !complete_ && std::all_of(players_.begin(), players_.end(), [](const Operative& op) { return op.out; })) {
     failed_ = true;
     log::info(Category::Game, "mission \"{}\" failed after {:.1f} s", mission_.id, missionTime_);
     emit({.kind = MissionEvent::Kind::MissionFailed});
@@ -869,8 +937,8 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
       if (taken) pickups_[p].takenMask |= 1u << i;
     }
     if (i != local) {
-      op.previousFeet = op.feet;
-      op.feet = o.feet;
+      if (opTargets_.size() <= i) opTargets_.resize(i + 1, o.feet);
+      opTargets_[i] = o.feet;  // stepReplica glides it there
       op.yaw = o.yaw;
       op.pitch = o.pitch;
       op.motor.setState(o.motor);
@@ -908,12 +976,15 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     if (h.type == nullptr) continue;
     if (f.hp < h.hp - 0.01f) {
       h.hitFlash = 1.0f;
-      emit({.kind = MissionEvent::Kind::HostileHurt, .at = h.bodyCentre(), .amount = h.hp - f.hp});
+      // Whose round it was is not in the snapshot: every hit is heard.
+      emit({.kind = MissionEvent::Kind::HostileHurt, .player = static_cast<u8>(local), .at = h.bodyCentre(),
+            .amount = h.hp - f.hp});
     }
     if (f.state == HostileState::Dying && h.state != HostileState::Dying && h.state != HostileState::Gone) {
       emit({.kind = MissionEvent::Kind::HostileKilled, .text = h.type->id, .at = f.pos});
     }
-    h.pos = f.pos;
+    if (foeTargets_.size() <= i) foeTargets_.resize(i + 1, f.pos);
+    foeTargets_[i] = f.pos;  // stepReplica glides it there
     h.yaw = f.yaw;
     h.hp = f.hp;
     h.deathT = f.deathT;
