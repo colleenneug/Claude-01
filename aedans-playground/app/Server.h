@@ -22,6 +22,20 @@
 //
 //  --net-latency MS and --net-loss PERCENT make either end's outgoing
 //  traffic slower and lossier (net::NetworkConditions), for testing.
+//
+//  EREBUS CRADLE CO-OP (--scene erebus, game/erebus/Coop.h):
+//    --server --scene erebus [--mission ID]   the co-op server: everyone at
+//                                     the Kourou hideout (or in mission ID
+//                                     from the start); a launch from THE
+//                                     PAD takes everyone into a mission,
+//                                     its end brings them back. Two players.
+//    --connect HOST --scene erebus --headless a bot (erebus/Bot.h) on its
+//                                     replica: walks to THE PAD, launches
+//                                     Mission 1, plays it, and once it is
+//                                     back at the hideout logs a summary and
+//                                     leaves (exit 0 if the mission was
+//                                     completed). --frames N caps the ticks.
+//  (--connect HOST --scene erebus with a window is the game: ErebusGame.h.)
 // =============================================================================
 
 #include "playground/core/Result.h"
@@ -63,5 +77,18 @@ struct ClientOptions {
 // welcomed, rejected, or dropped by the server).
 [[nodiscard]] int runServer(const ServerOptions& options);
 [[nodiscard]] int runClient(const ClientOptions& options);
+
+struct ErebusServerOptions {
+  u16 port = game::protocol::kDefaultPort;
+  u32 maxPlayers = 2;
+  std::string startMission;  // "": the hideout
+  u64 maxTicks = 0;          // 0: until Ctrl+C
+  net::NetworkConditions network;
+  std::filesystem::path contentRoot;  // Erebus Cradle's content folder
+};
+// Exit codes: 0 clean stop; 1 could not start. The bot: 0 if it played a
+// mission to completion and came back to the hideout; 1 otherwise.
+[[nodiscard]] int runErebusServer(const ErebusServerOptions& options);
+[[nodiscard]] int runErebusBot(const ClientOptions& options, const std::filesystem::path& contentRoot);
 
 }  // namespace playground::app

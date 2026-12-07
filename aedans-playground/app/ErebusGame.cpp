@@ -65,6 +65,7 @@ Result<std::unique_ptr<ErebusGame>> ErebusGame::create(render::Renderer& rendere
   }
   log::info(Category::Game, "Erebus Cradle: {} missions, {} doctrines, saves in {}", game->content_->missions().size(),
             game->content_->classes().size(), desc.saveFolder.string());
+  game->coopAddress_ = desc.coop;
   if (desc.slot) {
     if (*desc.slot < 1 || *desc.slot > erebus::ProfileStore::kSlots) {
       return fail(Errc::InvalidArgument, "--slot expects 1..{}, got {}", erebus::ProfileStore::kSlots, *desc.slot);
@@ -72,6 +73,11 @@ Result<std::unique_ptr<ErebusGame>> ErebusGame::create(render::Renderer& rendere
     game->pickSlot(*desc.slot - 1);
   }
   return game;
+}
+
+ErebusGame::~ErebusGame() {
+  place_.reset();  // it draws the co-op client's world: gone before the client is
+  if (coop_) coop_->disconnect(300);
 }
 
 // ------------------------------------------------------------------ places
@@ -93,7 +99,7 @@ void ErebusGame::pickSlot(u32 slot) {
     profile_.ensureStarterGear();
     log::info(Category::Game, "slot {}: {} ({}), {} mission(s) done", slot + 1, profile_.name, profile_.classId,
               profile_.completedMissions.size());
-    go(erebus::afterSlot(profile_, *content_));
+    enterGame();
     return;
   }
   // Empty (or a record with no doctrine): make one.
@@ -101,6 +107,64 @@ void ErebusGame::pickSlot(u32 slot) {
   profile_.name = std::format("OPERATIVE {}", slot + 1);
   screen_ = Screen::NewRecord;
   cursor_ = 0;
+}
+
+void ErebusGame::enterGame() {
+  if (coopAddress_) joinServer();
+  else go(erebus::afterSlot(profile_, *content_));
+}
+
+// ------------------------------------------------------------------ co-op
+
+void ErebusGame::joinServer() {
+  auto client = erebus::CoopClient::connect(*content_, &jobs_,
+                                            {.host = coopAddress_->host,
+                                             .port = coopAddress_->port,
+                                             .loadout = erebus::loadoutFor(profile_, *content_),
+                                             .network = coopAddress_->network});
+  if (!client) {
+    notice("CO-OP - COULD NOT CONNECT", client.error().message);
+    return;
+  }
+  coop_ = std::move(*client);
+  screen_ = Screen::Connecting;
+}
+
+void ErebusGame::leaveServer(std::string why) {
+  log::warn(Category::Net, "co-op: {}", why);
+  place_.reset();
+  coop_.reset();
+  inMission_ = false;
+  notice("CO-OP - DISCONNECTED", std::move(why));
+}
+
+// The server has everyone somewhere new (or, the first time, somewhere).
+void ErebusGame::followServer() {
+  bool debrief = false;
+  if (place_ && inMission_) {
+    // The mission is over for the squad: bank what we did in it.
+    const erebus::MissionWorld& world = place_->world();
+    const erebus::Operative& me = world.operative(place_->localPlayer());
+    result_ = erebus::settleMission(profile_, *content_, world.mission(), world.complete(), me.xp, me.kills,
+                                    place_->weaponsFound());
+    if (world.complete()) ++missionsCompleted_;
+    save();
+    debrief = true;
+  }
+  place_.reset();  // before the world it draws goes
+  coop_->adoptPlace();
+  const erebus::coop::Place& at = coop_->place();
+  auto scene = MissionScene::create(renderer_, window_, jobs_, sound_, {.content = content_, .coop = coop_.get()});
+  if (!scene) {
+    leaveServer(std::format("could not show \"{}\": {}", at.id, scene.error().message));
+    return;
+  }
+  place_ = std::move(*scene);
+  inMission_ = !at.station;
+  if (at.station) station_ = at.id;
+  if (inMission_) ++missionsPlayed_;
+  window_.setCursorCaptured(!debrief);
+  screen_ = debrief ? Screen::Debrief : Screen::Playing;
 }
 
 void ErebusGame::go(const erebus::Destination& to) {
@@ -199,6 +263,19 @@ void ErebusGame::notice(std::string heading, std::string body) {
 // ------------------------------------------------------------------ frames
 
 void ErebusGame::fixedUpdate(const FixedStep& step, const platform::InputState& input) {
+  if (coop_) {
+    // The server's world goes on whatever screen is up: the place steps
+    // every tick (with no input behind a menu), and so does the client.
+    static const platform::InputState kNoInput;
+    if (place_) place_->fixedUpdate(step, screen_ == Screen::Playing ? input : kNoInput);
+    else coop_->step({}, false);
+    if (coop_->state() == erebus::CoopState::Rejected || coop_->state() == erebus::CoopState::Disconnected) {
+      leaveServer(coop_->failure());
+    } else if (coop_->placePending() || (!place_ && coop_->world() != nullptr)) {
+      followServer();
+    }
+    return;
+  }
   if (screen_ != Screen::Playing || !place_) return;
   place_->fixedUpdate(step, input);
   if (inMission_ && place_->finished()) finishMission();
@@ -216,8 +293,21 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
         if (std::optional<std::string> id = place_->takeInteraction()) openTerminal(*id);
       }
       break;
+    case Screen::Connecting:
+      if (input.pressed(platform::Key::Escape)) {
+        coop_.reset();
+        screen_ = Screen::SlotSelect;
+      }
+      break;
     case Screen::Debrief:
-      if (pressedAny(input, {platform::Key::Enter, platform::Key::Space})) go(erebus::afterMission(profile_, *content_));
+      if (pressedAny(input, {platform::Key::Enter, platform::Key::Space})) {
+        if (coop_) {  // the server has us at the hideout already
+          screen_ = Screen::Playing;
+          window_.setCursorCaptured(true);
+        } else {
+          go(erebus::afterMission(profile_, *content_));
+        }
+      }
       break;
     case Screen::Hub: updateHub(input); break;
     case Screen::Notice:
@@ -273,7 +363,7 @@ void ErebusGame::updateNewRecord(const platform::InputState& input) {
     profile_.ensureStarterGear();
     log::info(Category::Game, "new record in slot {}: {}, {}", slot_ + 1, profile_.name, profile_.classId);
     save();
-    go(erebus::afterSlot(profile_, *content_));
+    enterGame();
   }
 }
 
@@ -306,6 +396,11 @@ void ErebusGame::updateHub(const platform::InputState& input) {
       return;
     }
     save();
+    if (coop_) {  // the server takes the whole squad, us included
+      coop_->requestLaunch(entry.mission->id);
+      hubNote_ = "LAUNCH REQUESTED - THE SQUAD GOES TOGETHER";
+      return;
+    }
     if (!startMission(entry.mission->id)) hubNote_ = "THE MISSION COULD NOT START - SEE THE LOG";
     return;
   }
@@ -351,6 +446,7 @@ void ErebusGame::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     case Screen::Debrief: drawDebrief(overlay, screen); break;
     case Screen::Hub: drawHub(overlay, screen); break;
     case Screen::Notice: drawNotice(overlay, screen); break;
+    case Screen::Connecting: drawConnecting(overlay, screen); break;
     case Screen::Playing:
       if (!inMission_) {
         const std::string chits = std::format("{}  -  {} CHITS", profile_.name, profile_.chits);
@@ -508,8 +604,25 @@ void ErebusGame::drawNotice(render::OverlayList& overlay, glm::vec2 screen) cons
   hud::text(overlay, "ENTER", {left + 24.0f, top + height - 32.0f}, 2.0f, kDim);
 }
 
+void ErebusGame::drawConnecting(render::OverlayList& overlay, glm::vec2 screen) const {
+  const f32 cx = screen.x * 0.5f, width = std::min(620.0f, screen.x - 48.0f), left = cx - width * 0.5f;
+  const f32 top = screen.y * 0.5f - 70.0f;
+  panel(overlay, {left, top}, {width, 140.0f});
+  hud::text(overlay, "CO-OP", {left + 24.0f, top + 20.0f}, 3.0f, kAccent);
+  const std::string to = std::format("CONNECTING TO {}:{} AS {}", upper(coopAddress_->host), coopAddress_->port,
+                                     upper(profile_.name));
+  hud::text(overlay, to, {left + 24.0f, top + 62.0f}, 2.0f, kAccent);
+  hud::text(overlay, "ESCAPE  BACK", {left + 24.0f, top + 108.0f}, 2.0f, kDim);
+}
+
 void ErebusGame::logSummary() {
   if (place_) place_->logSummary();
+  if (coop_) {
+    const erebus::CoopClientStats stats = coop_->stats();
+    log::info(Category::Game, "erebus co-op: slot {}, at \"{}\", {} snapshots, prediction {} confirmed / {} corrected",
+              coop_->slot() + 1, coop_->place().id, stats.snapshots, stats.prediction.confirmed,
+              stats.prediction.corrections);
+  }
   log::info(Category::Game, "erebus game: slot {}, {} ({}), {} mission(s) played, {} complete, {} save(s); {} done in "
             "the record, {} chits, {} xp",
             slot_ + 1, profile_.name, profile_.classId.empty() ? "no doctrine" : profile_.classId, missionsPlayed_,

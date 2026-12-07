@@ -15,6 +15,9 @@
 //    answer, so they see a clean disconnect, not a timeout.
 //
 //  The bot client runs the same loop shape around a GameClient.
+//
+//  Erebus Cradle's co-op server and bot (runErebusServer, runErebusBot) are
+//  the same loops around erebus::CoopServer and erebus::CoopClient.
 // =============================================================================
 
 #include "Server.h"
@@ -26,12 +29,16 @@
 #include "playground/engine/Cutscene.h"
 #include "playground/game/GameClient.h"
 #include "playground/game/GameServer.h"
+#include "playground/game/erebus/Bot.h"
+#include "playground/game/erebus/Campaign.h"
+#include "playground/game/erebus/Coop.h"
 
 #include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <numbers>
+#include <thread>
 
 #include <glm/geometric.hpp>
 
@@ -188,6 +195,149 @@ int runClient(const ClientOptions& options) {
     client.disconnect(500);
   }
   return welcomed && !lost ? 0 : 1;
+}
+
+// =================================================================== Erebus co-op
+
+namespace {
+
+[[nodiscard]] Result<game::erebus::ContentLibrary> loadErebusContent(const std::filesystem::path& root) {
+  auto content = game::erebus::ContentLibrary::load(root);
+  if (!content) return content;
+  for (const game::erebus::ContentWarning& w : content->warnings()) {
+    log::warn(Category::Game, "{}:{}: {}", w.file, w.line, w.message);
+  }
+  return content;
+}
+
+}  // namespace
+
+int runErebusServer(const ErebusServerOptions& options) {
+  InterruptGuard interrupts;
+  auto content = loadErebusContent(options.contentRoot);
+  if (!content) {
+    log::critical(Category::Game, "co-op server: Erebus Cradle's content could not be read: {}", content.error().message);
+    return 1;
+  }
+  auto started = game::erebus::CoopServer::start(*content, nullptr,
+                                                 {.port = options.port, .maxPlayers = options.maxPlayers,
+                                                  .startMission = options.startMission, .network = options.network});
+  if (!started) {
+    log::critical(Category::Net, "co-op server could not start: {}", started.error().message);
+    return 1;
+  }
+  game::erebus::CoopServer& server = **started;
+  log::info(Category::Engine, "entering co-op server loop; Ctrl+C stops it");
+
+  FrameClock clock;
+  FixedStepAccumulator steps(1.0 / game::erebus::coop::kTickRate);
+  auto lastStatus = Clock::now();
+  while (!InterruptGuard::interruptRequested() && (options.maxTicks == 0 || server.tick() < options.maxTicks)) {
+    server.pumpNetwork(msUntilNextStep(steps));
+    const FixedStepPlan plan = steps.advance(clock.tick().rawDeltaSeconds);
+    for (u32 i = 0; i < plan.steps; ++i) server.step();
+    if (Clock::now() - lastStatus >= std::chrono::seconds(5)) {
+      lastStatus = Clock::now();
+      const game::erebus::MissionWorld& world = server.world();
+      log::info(Category::Game, "co-op server: tick {}, {} player(s), {} \"{}\", {} Cyber(s) standing, objective {}/{}",
+                server.tick(), server.playerCount(), server.place().station ? "station" : "mission",
+                server.place().id, world.hostilesLeft(), world.objectiveIndex(), world.site().objectives.size());
+      for (const game::erebus::Operative& op : world.operatives()) {
+        if (op.out) continue;
+        log::info(Category::Game, "  {} at ({:.1f}, {:.1f}, {:.1f}), {:.0f} hp, {} kill(s)", op.name, op.feet.x,
+                  op.feet.y, op.feet.z, op.hp, op.kills);
+      }
+    }
+  }
+  log::info(Category::Engine, "co-op server stopping: {}",
+            InterruptGuard::interruptRequested() ? "interrupted (Ctrl+C or SIGTERM)" : "tick limit reached");
+  server.shutdown(500);
+  const game::erebus::CoopServerStats& stats = server.stats();
+  log::info(Category::Game, "co-op server stopped after {} ticks: {} joined, {} left, {} rejected, {} malformed "
+            "packets, {} snapshots ({} bytes), {} place changes, {} mission(s) completed, {} failed",
+            server.tick(), stats.joined, stats.left, stats.rejected, stats.malformed, stats.snapshotsSent,
+            stats.snapshotBytes, stats.placeChanges, stats.missionsCompleted, stats.missionsFailed);
+  return 0;
+}
+
+int runErebusBot(const ClientOptions& options, const std::filesystem::path& contentRoot) {
+  namespace erebus = game::erebus;
+  InterruptGuard interrupts;
+  auto content = loadErebusContent(contentRoot);
+  if (!content) {
+    log::critical(Category::Game, "co-op bot: Erebus Cradle's content could not be read: {}", content.error().message);
+    return 1;
+  }
+  auto connected = erebus::CoopClient::connect(*content, nullptr,
+                                               {.host = options.host, .port = options.port,
+                                                .loadout = erebus::Loadout{.name = "BOT"}, .network = options.network});
+  if (!connected) {
+    log::critical(Category::Net, "co-op bot could not start: {}", connected.error().message);
+    return 1;
+  }
+  erebus::CoopClient& client = **connected;
+
+  // Walk to THE PAD, launch Mission 1, play it, and once back at the
+  // hideout stand a second (every command acknowledged) and leave.
+  constexpr u64 kStandTicks = 120;
+  erebus::MissionBot bot;
+  bool launched = false, missionOver = false, completed = false;
+  i32 kills = 0;
+  u64 ticks = 0, backFor = 0;
+  FrameClock clock;
+  FixedStepAccumulator steps(1.0 / erebus::coop::kTickRate);
+  bool done = false;
+  while (!done && !InterruptGuard::interruptRequested()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(msUntilNextStep(steps)));
+    const FixedStepPlan plan = steps.advance(clock.tick().rawDeltaSeconds);
+    for (u32 i = 0; i < plan.steps && !done; ++i) {
+      if (client.state() == erebus::CoopState::Rejected || client.state() == erebus::CoopState::Disconnected) {
+        done = true;
+        break;
+      }
+      if (client.placePending()) {
+        if (const erebus::MissionWorld* left = client.world(); left != nullptr && !client.place().station) {
+          missionOver = true;
+          completed = left->complete();
+          kills = left->operative(client.slot()).kills;
+          log::info(Category::Game, "co-op bot: mission \"{}\" {}, {} kill(s) of mine, {} for the team",
+                    client.place().id, completed ? "complete" : "not complete", kills,
+                    left->site().hostiles.size() - left->hostilesLeft());
+        }
+        client.adoptPlace();
+        bot = erebus::MissionBot{.player = client.slot()};
+        log::info(Category::Game, "co-op bot: now at {} \"{}\" as slot {}",
+                  client.place().station ? "the station" : "the mission", client.place().id, client.slot() + 1);
+      }
+      const erebus::MissionWorld* world = client.world();
+      const bool atStation = world != nullptr && client.place().station;
+      // Back at the hideout after the mission: stand still.
+      const erebus::PlayerCommand command =
+          world == nullptr || (atStation && missionOver) ? erebus::PlayerCommand{} : bot.think(*world);
+      client.step(command, world != nullptr && world->cutscenePlaying());
+      if (atStation && !missionOver && !launched && bot.atPad(*world)) {
+        client.requestLaunch(std::string(erebus::kTutorialMission));
+        launched = true;
+      }
+      if (atStation && missionOver && ++backFor >= kStandTicks) done = true;
+      if (options.ticks > 0 && ++ticks >= options.ticks) done = true;
+    }
+  }
+
+  const erebus::CoopClientStats stats = client.stats();
+  log::info(Category::Game, "co-op bot summary: slot {}, last server tick {}, {} snapshots ({} out of order, {} for "
+            "another place), {} malformed, prediction {} confirmed / {} corrected, now {:.4f} m from the server; "
+            "mission {}, {} kill(s)",
+            client.slot() + 1, client.lastServerTick(), stats.snapshots, stats.outOfOrder, stats.otherPlace,
+            stats.malformed, stats.prediction.confirmed, stats.prediction.corrections, client.predictionError(),
+            missionOver ? (completed ? "COMPLETE" : "NOT COMPLETE") : "NOT PLAYED", kills);
+  const bool lost = client.state() == erebus::CoopState::Disconnected || client.state() == erebus::CoopState::Rejected;
+  if (lost) {
+    log::error(Category::Net, "co-op bot: {}", client.failure());
+  } else {
+    client.disconnect(500);
+  }
+  return !lost && missionOver && completed ? 0 : 1;
 }
 
 }  // namespace playground::app

@@ -20,6 +20,13 @@
 //      the primary; the Cybers drawn as their colour with a glowing head;
 //    - its sounds, synthesised: the radio blip, the pickup, the chime, shots,
 //      hits and being hit.
+//
+//  CO-OP: given a CoopClient (erebus/Coop.h), the scene plays the client's
+//  replica instead of a world of its own: each tick its command goes to the
+//  client (predicted at once, sent to the server), the other players are
+//  drawn where the server has them, and when your cutscene is over (or
+//  skipped) your vote to skip goes to the server, which ends it once every
+//  player has voted.
 // =============================================================================
 
 #include "Scene.h"
@@ -29,6 +36,7 @@
 #include "playground/engine/Actions.h"
 #include "playground/engine/Cutscene.h"
 #include "playground/engine/Particles.h"
+#include "playground/game/erebus/Coop.h"
 #include "playground/game/erebus/MissionWorld.h"
 #include "playground/platform/Window.h"
 #include "playground/render/Renderer.h"
@@ -54,6 +62,9 @@ struct MissionSceneDesc {
   std::optional<game::erebus::MissionDef> missionDef;
   std::string missionId = "tutorial_earth";
   bool captureMouse = true;              // grab the mouse at start, as the original does
+  // Co-op: play this client's current place (it must outlive the scene, and
+  // `content` must be the one it was given). Mission and loadout are the server's.
+  game::erebus::CoopClient* coop = nullptr;
 };
 
 class MissionScene final : public Scene {
@@ -78,9 +89,11 @@ class MissionScene final : public Scene {
   // Over: complete and its closing scene done, or failed and the news read.
   [[nodiscard]] bool finished() const noexcept;
   [[nodiscard]] const game::erebus::MissionWorld& world() const noexcept { return *world_; }
+  // Which of the world's players is you (0, or a co-op client's slot).
+  [[nodiscard]] usize localPlayer() const noexcept { return local_; }
   // At a station: the terminal E was pressed at since the last call, if any.
   [[nodiscard]] std::optional<std::string> takeInteraction();
-  // The weapons player 0 picked up (for the record).
+  // The weapons you picked up (for the record).
   [[nodiscard]] std::vector<std::string> weaponsFound() const;
 
  private:
@@ -92,6 +105,7 @@ class MissionScene final : public Scene {
   void play(audio::ClipId clip, f32 volume);
   void drawComms(render::OverlayList& overlay, glm::vec2 screen) const;
   void drawCombatHud(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawSquad(render::OverlayList& overlay, glm::vec2 screen) const;
   void extractCombat(render::FrameData& frame, f32 alpha) const;
   [[nodiscard]] game::erebus::PlayerCommand readCommand(const platform::InputState& input);
   [[nodiscard]] glm::vec3 lookDirection() const noexcept;
@@ -102,7 +116,10 @@ class MissionScene final : public Scene {
   audio::AudioEngine* sound_;  // may be null: no sound card and no null device
 
   std::shared_ptr<const game::erebus::ContentLibrary> content_;  // the world points into it
-  std::unique_ptr<game::erebus::MissionWorld> world_;
+  std::unique_ptr<game::erebus::MissionWorld> ownWorld_;  // single player: the scene's own
+  game::erebus::MissionWorld* world_ = nullptr;           // that, or the co-op client's replica
+  game::erebus::CoopClient* coop_ = nullptr;
+  usize local_ = 0;
   engine::ActionMap controls_;
   render::MeshHandle unitBox_;
   std::vector<render::MeshInstance> siteMeshes_;  // built once: the site never moves

@@ -269,6 +269,17 @@ endif()
 # The windowed client (--connect) against a dedicated server: joins, draws
 # the server's world for 240 frames, leaves (tests/e2e/netclient.sh).
 if(UNIX AND NOT APPLE)
+  # Erebus Cradle co-op: a server and two headless bots, three processes,
+  # no display: the hideout, THE PAD, Mission 1 cleared together, and back
+  # (tests/e2e/erebus_coop.sh).
+  add_test(NAME erebus_coop_e2e
+           COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/e2e/erebus_coop.sh $<TARGET_FILE:playground_app> erebus_coop_e2e)
+  set_tests_properties(erebus_coop_e2e PROPERTIES LABELS "erebus;net" TIMEOUT 240)
+  # And the windowed game on that server, with a record of its own
+  # (tests/e2e/erebus_netgame.sh).
+  add_test(NAME erebus_netgame_e2e
+           COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/e2e/erebus_netgame.sh $<TARGET_FILE:playground_app> erebus_netgame_e2e)
+  set_tests_properties(erebus_netgame_e2e PROPERTIES SKIP_RETURN_CODE 77 LABELS "display;erebus;net" TIMEOUT 300)
   add_test(NAME netclient_e2e
            COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/e2e/netclient.sh $<TARGET_FILE:playground_app> netclient_e2e)
   set_tests_properties(netclient_e2e PROPERTIES SKIP_RETURN_CODE 77 LABELS "display;net" TIMEOUT 90)
@@ -278,7 +289,7 @@ endif()
 # The game opens the sound card when there is one. Tests should never make a
 # developer's speakers go off: they use miniaudio's null device (same mixing,
 # not heard). ENVIRONMENT_MODIFICATION adds to, not replaces, any preload set below.
-foreach(appTest app_smoke surfaces_smoke mission_smoke erebus_smoke keyboard_e2e camera_e2e physics_e2e cutscene_e2e ui_e2e netclient_e2e)
+foreach(appTest app_smoke surfaces_smoke mission_smoke erebus_smoke keyboard_e2e camera_e2e physics_e2e cutscene_e2e ui_e2e netclient_e2e erebus_netgame_e2e)
   if(TEST ${appTest})
     set_property(TEST ${appTest} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PLAYGROUND_AUDIO=set:null")
   endif()
@@ -305,7 +316,7 @@ if(PLAYGROUND_SANITIZERS AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND UNIX AND N
     # The keyboard test is a shell script driving xdotool: only the game itself
     # may get the preload, so it is passed through a variable the script reads.
     if(TEST keyboard_e2e)
-      set_tests_properties(keyboard_e2e camera_e2e physics_e2e cutscene_e2e ui_e2e netclient_e2e PROPERTIES
+      set_tests_properties(keyboard_e2e camera_e2e physics_e2e cutscene_e2e ui_e2e netclient_e2e erebus_netgame_e2e PROPERTIES
         ENVIRONMENT "PLAYGROUND_APP_PRELOAD=${playgroundAsanRuntime}:${PLAYGROUND_MESA_LAVAPIPE}")
     endif()
   endif()

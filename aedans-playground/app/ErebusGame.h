@@ -19,17 +19,29 @@
 //                  the game says so and keeps you at the hideout (so does
 //                  the Cradle, the orbital station).
 //
+//  CO-OP (--connect HOST --scene erebus): pick a record as above; then,
+//  instead of going where the record says, the game joins the server
+//  (erebus/Coop.h) as that record's operative and goes where the server
+//  says: the Kourou hideout with the squad, and the mission anyone launches
+//  from THE PAD (the hub's route asks the server). When a mission ends, what
+//  YOU did in it (your kills, the weapons you picked up, whether the squad
+//  completed it) is banked into your record, saved and debriefed, as alone.
+//  The quartermaster is your own record's, as alone. If the server goes,
+//  the game says why and goes back to the slot screen.
+//
 //  The rules (where a record goes, what a mission pays, what a counter
 //  offers) are game::erebus::Campaign, which the tests walk without a window.
 // =============================================================================
 
 #include "MissionScene.h"
 #include "Scene.h"
+#include "Server.h"
 
 #include "playground/audio/AudioEngine.h"
 #include "playground/core/Result.h"
 #include "playground/game/erebus/Campaign.h"
 #include "playground/game/erebus/Content.h"
+#include "playground/game/erebus/Coop.h"
 #include "playground/game/erebus/Profile.h"
 #include "playground/platform/Window.h"
 #include "playground/render/Renderer.h"
@@ -50,6 +62,7 @@ struct ErebusGameDesc {
   std::filesystem::path contentRoot;  // Erebus Cradle's content folder
   std::filesystem::path saveFolder;   // where save1.dat .. save3.dat live
   std::optional<u32> slot;            // 1..3: skip the slot screen and play that record
+  std::optional<ClientOptions> coop;  // play on this co-op server (--connect HOST --scene erebus)
 };
 
 class ErebusGame final : public Scene {
@@ -57,7 +70,7 @@ class ErebusGame final : public Scene {
   [[nodiscard]] static Result<std::unique_ptr<ErebusGame>> create(render::Renderer& renderer, platform::Window& window,
                                                                   JobSystem& jobs, audio::AudioEngine* sound,
                                                                   const ErebusGameDesc& desc);
-  ~ErebusGame() override = default;
+  ~ErebusGame() override;
   ErebusGame(const ErebusGame&) = delete;
   ErebusGame& operator=(const ErebusGame&) = delete;
 
@@ -69,7 +82,7 @@ class ErebusGame final : public Scene {
   [[nodiscard]] bool consumesEscape() const override;
 
  private:
-  enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Playing, Debrief, Hub, Notice };
+  enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Connecting, Playing, Debrief, Hub, Notice };
   enum class HubTab : u8 { Route, Gear };
 
   ErebusGame(render::Renderer& renderer, platform::Window& window, JobSystem& jobs, audio::AudioEngine* sound)
@@ -84,6 +97,7 @@ class ErebusGame final : public Scene {
   void drawDebrief(render::OverlayList& overlay, glm::vec2 screen) const;
   void drawHub(render::OverlayList& overlay, glm::vec2 screen) const;
   void drawNotice(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawConnecting(render::OverlayList& overlay, glm::vec2 screen) const;
 
   // Places.
   void pickSlot(u32 slot);
@@ -94,6 +108,13 @@ class ErebusGame final : public Scene {
   void openTerminal(const std::string& id);
   void notice(std::string heading, std::string body);
   void save();
+  // The record goes where it should: alone, where the campaign says; in
+  // co-op, onto the server.
+  void enterGame();
+  // Co-op.
+  void joinServer();
+  void followServer();         // a new place from the server: settle what was left, play the next
+  void leaveServer(std::string why);
 
   render::Renderer& renderer_;
   platform::Window& window_;
@@ -118,6 +139,9 @@ class ErebusGame final : public Scene {
   std::vector<std::string> hubStock_;
   std::string hubNote_;
   std::string noticeHeading_, noticeBody_;
+
+  std::optional<ClientOptions> coopAddress_;
+  std::unique_ptr<game::erebus::CoopClient> coop_;  // place_ draws its world: ~ErebusGame drops place_ first
 
   u32 missionsPlayed_ = 0, missionsCompleted_ = 0, saves_ = 0;
 };

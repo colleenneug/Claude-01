@@ -17,9 +17,11 @@
 //  --scene sprites, Erebus Cradle's procedural surfaces and fog
 //  (SurfaceScene.h) with --scene surfaces, an Erebus Cradle mission
 //  (MissionScene.h; Mission 1, "HOME", unless --mission says) with
-//  --scene mission, and the network client
-//  (NetScene.h) with --connect.
-//  --server, and --connect with --headless, open no window (Server.h).
+//  --scene mission, the whole of Erebus Cradle (ErebusGame.h) with
+//  --scene erebus, and the network client (NetScene.h) with --connect.
+//  --server, and --connect with --headless, open no window (Server.h);
+//  with --scene erebus they are Erebus Cradle's co-op server and bot, and
+//  --connect HOST --scene erebus is the game played on that server.
 //
 //  Exit codes: 0 clean exit, 1 start-up or runtime failure (including any
 //  Vulkan validation error), 2 bad arguments.
@@ -75,6 +77,7 @@ struct Options {
   u16 port = game::protocol::kDefaultPort;  // --port N
   net::NetworkConditions network;           // --net-latency, --net-loss
   std::string mission = "tutorial_earth";   // --mission: the Erebus Cradle mission --scene mission plays
+  bool missionGiven = false;                // --mission was on the command line (the co-op server starts there)
   std::optional<u32> slot;                  // --slot N: --scene erebus plays that record, no slot screen
   std::optional<std::filesystem::path> saveDir;  // --save-dir: where --scene erebus keeps its records
   u32 sprites = 25'000;  // how many bouncing squares the sprite scene spawns
@@ -104,6 +107,10 @@ void printUsage() {
       "  --port N         the server's UDP port (default 27015)\n"
       "  --connect HOST[:PORT]  play on a server: a window showing its world, WASD moves your player\n"
       "  --headless       with --connect: no window, a bot walks for --frames ticks and reports\n"
+      "  Erebus Cradle co-op (two players):\n"
+      "    --server --scene erebus [--mission ID]  the co-op server (at the Kourou hideout, or in mission ID)\n"
+      "    --connect HOST[:PORT] --scene erebus    join it with one of your records\n"
+      "    --connect HOST[:PORT] --scene erebus --headless  a bot joins, launches Mission 1, plays it and reports\n"
       "  --net-latency MS     testing: delay everything this end sends by MS (plus up to MS/5 jitter)\n"
       "  --net-loss PERCENT   testing: lose this share of the unreliable packets this end sends\n"
       "  --frames N       run N frames, then exit (used by the automated tests)\n"
@@ -164,7 +171,8 @@ Result<Options> parseOptions(std::span<char*> args) {
       auto value = nextValue();
       if (!value) return tl::unexpected(std::move(value.error()));
       options.mission = std::string(*value);
-      options.scene = SceneChoice::Mission;
+      options.missionGiven = true;
+      if (options.scene != SceneChoice::Erebus) options.scene = SceneChoice::Mission;
     } else if (arg == "--slot") {
       auto value = nextValue();
       if (!value) return tl::unexpected(std::move(value.error()));
@@ -299,6 +307,15 @@ int main(int argc, char** argv) {
   }
 
   // The headless modes: no window, no GPU, nothing of GLFW or Vulkan started.
+  const std::filesystem::path exeDir = std::filesystem::path(argv[0]).parent_path();
+  const bool erebus = options->scene == SceneChoice::Erebus || options->scene == SceneChoice::Mission;
+  if (options->server && erebus) {
+    return app::runErebusServer({.port = options->port,
+                                 .startMission = options->missionGiven ? options->mission : std::string(),
+                                 .maxTicks = options->frames,
+                                 .network = options->network,
+                                 .contentRoot = exeDir / "assets" / "erebus"});
+  }
   if (options->server) {
     return app::runServer({.port = options->port, .maxTicks = options->frames, .network = options->network,
                            .cutsceneAfterSeconds = options->cutsceneAfter,
@@ -313,6 +330,10 @@ int main(int argc, char** argv) {
       return 2;
     }
     if (options->frames > 0) client.ticks = options->frames;
+    if (options->headless && erebus) {
+      client.ticks = options->frames;  // 0: until the bot is back from its mission
+      return app::runErebusBot(client, exeDir / "assets" / "erebus");
+    }
     if (options->headless) return app::runClient(client);
   } else if (options->headless) {
     std::fprintf(stderr, "error: --headless only goes with --connect\n");
@@ -370,7 +391,7 @@ int main(int argc, char** argv) {
   // The scene. Declared after the Application, so it is destroyed first;
   // shutdown() also drops the callbacks below that refer to it.
   std::unique_ptr<app::Scene> scene;
-  if (options->connect) {
+  if (options->connect && options->scene != SceneChoice::Erebus) {
     auto netScene = app::NetScene::create(application, client, options->sceneFile,
                                           std::filesystem::path(argv[0]).parent_path() / "assets" / "cutscenes");
     if (!netScene) {
@@ -388,11 +409,11 @@ int main(int argc, char** argv) {
     }
     scene = std::move(*surfaceScene);
   } else if (options->scene == SceneChoice::Erebus) {
-    const std::filesystem::path exeDir = std::filesystem::path(argv[0]).parent_path();
     auto erebusGame = app::ErebusGame::create(renderer, application.window(), jobs, sound.get(),
                                               {.contentRoot = exeDir / "assets" / "erebus",
                                                .saveFolder = options->saveDir.value_or(exeDir / "saves"),
-                                               .slot = options->slot});
+                                               .slot = options->slot,
+                                               .coop = options->connect ? std::optional(client) : std::nullopt});
     if (!erebusGame) {
       log::critical(Category::Game, "Erebus Cradle could not start ({}): {}", describe(erebusGame.error().code),
                     erebusGame.error().message);
