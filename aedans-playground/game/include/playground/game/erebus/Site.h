@@ -8,9 +8,10 @@
 //  boxes, pickups, hostiles and objectives that make it a mission. A
 //  mission file picks one with `layout = <name>`.
 //
-//  Only "home" is ported so far (Mission 1, tutorial_earth.cfg): your house
-//  on the night the Cybers reach your street. Its numbers are the
-//  original's, box for box.
+//  Ported so far: "home" (Mission 1, tutorial_earth.cfg), your house on the
+//  night the Cybers reach your street; and the station "kourou", the
+//  Division hideout where a record spends the Earth programme. Their
+//  numbers are the original's, box for box.
 //
 //  Collision is the original's too: every solid part is a box you cannot
 //  walk through, anything no higher than kStepHeight above your feet is a
@@ -72,6 +73,18 @@ struct SiteObjective {
   bool needsClear = false;  // ends when every awake hostile is down
 };
 
+// Somewhere to walk up to and press E (Station::Terminal, or a crew
+// member's counter): it opens the hub on what that place offers.
+struct SiteTerminal {
+  std::string id;       // "pad", or the crew member's id
+  std::string name;     // "THE PAD", "HALE"
+  std::string line;     // "Out to the flight line.", or their title
+  glm::vec3 position{0.0f};
+  glm::vec3 colour{0.6f, 0.9f, 1.0f};
+  bool crew = false;    // a person behind a counter
+  f32 facingDegrees = 0.0f;
+};
+
 struct Site {
   std::vector<Part> parts;
   glm::vec3 playerSpawn{0.0f};  // feet
@@ -81,7 +94,18 @@ struct Site {
   std::vector<SiteHostile> hostiles;
   std::vector<WeaponDrop> drops;
   std::vector<SiteObjective> objectives;
+  // A station: no objectives and nothing to finish, just places to go to.
+  bool station = false;
+  std::string title, subtitle;  // "DIVISION HIDEOUT"
+  std::vector<SiteTerminal> terminals;
+  glm::vec3 sunDirection{0.0f};  // zero: the mission scene's own
 };
+
+struct CrewDef;  // Content.h
+// Lays out the station's crew posts (Station.cpp buildPosts): a counter
+// with a lit front edge in front of each person who keeps a desk, a board
+// of slates behind a contracts post; and a terminal for each person.
+void addCrewPosts(Site& site, std::span<const CrewDef* const> crew);
 
 // The site a mission's `layout` names ("home", or its old name
 // "kourou_block_d"); empty for a layout this port does not have yet.

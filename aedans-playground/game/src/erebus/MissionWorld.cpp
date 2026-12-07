@@ -14,6 +14,7 @@
 #include <numbers>
 
 #include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
 
 namespace playground::game::erebus {
 namespace {
@@ -93,7 +94,7 @@ Result<std::unique_ptr<MissionWorld>> MissionWorld::create(const MissionDef& mis
                                                            JobSystem* jobs, std::span<const Loadout> players) {
   std::optional<Site> site = buildSite(mission.layout);
   if (!site) {
-    return fail(Errc::Unsupported, "mission \"{}\": no site called \"{}\" (only \"home\" is ported so far)",
+    return fail(Errc::Unsupported, "mission \"{}\": no site called \"{}\" (only \"home\" and the station \"kourou\" are ported so far)",
                 mission.id, mission.layout);
   }
   std::unique_ptr<MissionWorld> world(new MissionWorld(mission, content, std::move(*site)));
@@ -111,6 +112,11 @@ Status MissionWorld::build(JobSystem* jobs, std::span<const Loadout> players) {
 
   // Every solid part, a static box; and the ground plane that holds you up
   // anywhere (Level::resolve's floorTop_), its top at the site's floor.
+  // A station's crew are content: their counters are laid out now.
+  if (site_.station) {
+    const std::vector<const CrewDef*> crew = content_.crewAt(mission_.layout);
+    addCrewPosts(site_, crew);
+  }
   colliders_ = siteColliders(site_);
   auto addStatic = [&](glm::vec3 centre, glm::vec3 half) {
     const ecs::Entity e = world_.create();
@@ -245,6 +251,44 @@ bool MissionWorld::triggerFired(std::string_view id) const noexcept {
     if (site_.triggers[i].id == id && triggerFired_[i]) return true;
   }
   return false;
+}
+
+const SiteTerminal* MissionWorld::terminalInReach(usize player) const noexcept {
+  if (!site_.station || player >= players_.size()) return nullptr;
+  constexpr f32 kReach = 3.2f;
+  const glm::vec3 feet = players_[player].feet;
+  const SiteTerminal* best = nullptr;
+  f32 bestDistance = kReach;
+  for (const SiteTerminal& t : site_.terminals) {
+    if (std::abs(t.position.y - feet.y) > 2.0f) continue;
+    const f32 d = glm::length(glm::vec2(t.position.x - feet.x, t.position.z - feet.z));
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = &t;
+    }
+  }
+  return best;
+}
+
+MissionDef stationVisit(std::string_view layout) {
+  MissionDef def;
+  def.id = "station_" + std::string(layout.empty() ? "kourou" : layout);
+  def.layout = "kourou";
+  def.name = "DIVISION HIDEOUT";
+  def.objective = "SOMEWHERE ON EARTH - STRIDER PROGRAMME";
+  def.campaign.clear();
+  def.expedition = false;
+  // Daylight through a pad door, through smoke: the world outside is burning.
+  def.sunColour = {1.00f, 0.78f, 0.58f};
+  def.sunIntensity = 3.2f;
+  def.fogDensity = 0.0040f;
+  def.fogColour = {0.42f, 0.36f, 0.32f};
+  def.skyZenith = {0.16f, 0.15f, 0.17f};
+  def.skyHorizon = {0.62f, 0.46f, 0.34f};
+  def.floorColour = {0.35f, 0.33f, 0.28f};
+  def.ambient = {0.150f, 0.152f, 0.158f};
+  def.ambientSet = true;
+  return def;
 }
 
 usize MissionWorld::hostilesLeft() const noexcept {
@@ -585,7 +629,7 @@ void MissionWorld::updateTriggers() {
 // The current objective ends when its trigger has fired, or, for one that
 // needs the place clear, when every Cyber is gone.
 void MissionWorld::updateObjectives() {
-  if (complete_ || failed_) return;
+  if (complete_ || failed_ || site_.station) return;
   while (const SiteObjective* o = objective()) {
     const bool done = o->needsClear ? hostilesLeft() == 0 : (!o->trigger.empty() && triggerFired(o->trigger));
     if (!done) break;

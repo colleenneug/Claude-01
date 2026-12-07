@@ -9,9 +9,13 @@
 
 #include "playground/game/erebus/Site.h"
 
+#include "playground/game/erebus/Content.h"
+
 #include <algorithm>
 #include <cmath>
 
+#include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
 #include <glm/vec3.hpp>
 
 namespace playground::game::erebus {
@@ -398,7 +402,160 @@ void buildHome(Site& s) {
 }
 
 
+// ---------------------------------------------------------------- Kourou
+
+// The Strider programme's ground station (Station.cpp buildKourou): one
+// long shed, its near end open onto the pad in full (smoky) sun, a
+// mezzanine over each side bay, benches on the muster floor, and THE PAD's
+// kiosk by the door. Everything else you talk to is a person (addCrewPosts).
+void buildKourou(Site& site) {
+  Builder b;
+  constexpr f32 FLOOR = 0.0f, MEZZ = 5.2f, ROOF = 11.0f, HALFW = 26.0f, T = 0.5f, RISE = 0.29f;
+  const glm::vec3 SLAB(0.215f, 0.215f, 0.205f);
+  const glm::vec3 PANEL(0.43f, 0.44f, 0.46f);
+  const glm::vec3 TRUSS(0.30f, 0.31f, 0.34f);
+  const glm::vec3 BENCH(0.36f, 0.30f, 0.24f);
+  const glm::vec3 SUNLIT(1.00f, 0.97f, 0.90f);
+  const glm::vec3 YARD(0.40f, 0.39f, 0.36f);
+  // The station's surfaces: a little more metal than a house, a little less wear.
+  auto box = [&](f32 x0, f32 x1, f32 y0, f32 y1, f32 z0, f32 z1, glm::vec3 tint, bool solid = true,
+                 f32 metallic = 0.5f, f32 rough = 0.5f) {
+    b.box(x0, x1, y0, y1, z0, z1, tint, solid, metallic, rough);
+    b.parts.back().wear = 0.7f;
+  };
+  auto plate = [&](f32 x0, f32 x1, f32 z0, f32 z1, f32 y, glm::vec3 tint) {
+    box(x0, x1, y - 0.4f, y, z0, z1, tint, true, 0.35f, 0.62f);
+  };
+
+  // The floor, the apron out through the door, and the ground beyond.
+  plate(-HALFW, HALFW, -32, 28, FLOOR, SLAB);
+  box(-14, 14, FLOOR - 0.4f, FLOOR, -88, -32, YARD, true, 0.08f, 0.88f);
+  box(-400, 400, FLOOR - 0.9f, FLOOR - 0.4f, -400, 400, glm::vec3(0.35f, 0.33f, 0.28f), false, 0.05f, 0.92f);
+  b.parts.back().castShadow = false;
+
+  // Walls; the pad end is an eight-metre doorway with a lintel.
+  box(-HALFW - T, -HALFW, FLOOR - 0.4f, ROOF, -32 - T, 28 + T, PANEL, true, 0.35f, 0.62f);
+  box(HALFW, HALFW + T, FLOOR - 0.4f, ROOF, -32 - T, 28 + T, PANEL, true, 0.35f, 0.62f);
+  box(-HALFW - T, HALFW + T, FLOOR - 0.4f, ROOF, 28, 28 + T, PANEL, true, 0.35f, 0.62f);
+  box(-HALFW - T, -8, FLOOR - 0.4f, ROOF, -32 - T, -32, PANEL, true, 0.35f, 0.62f);
+  box(8, HALFW + T, FLOOR - 0.4f, ROOF, -32 - T, -32, PANEL, true, 0.35f, 0.62f);
+  box(-8, 8, 6.5f, ROOF, -32 - T, -32, PANEL, true, 0.35f, 0.62f);
+  box(-HALFW - T, HALFW + T, ROOF, ROOF + T, -32 - T, 28 + T, TRUSS, false, 0.4f, 0.6f);
+  for (int i = 0; i < 11; ++i) {  // roof trusses: what gives the volume a scale
+    const f32 z = -30.0f + static_cast<f32>(i) * 5.6f;
+    box(-HALFW, HALFW, ROOF - 0.9f, ROOF - 0.55f, z - 0.22f, z + 0.22f, TRUSS, false, 0.5f, 0.5f);
+  }
+
+  // The mezzanine over each side bay, its rail, and the stairs up to it.
+  plate(-HALFW, -13, -8, 20, MEZZ, SLAB);
+  plate(13, HALFW, -8, 20, MEZZ, SLAB);
+  for (const f32 x : {-13.0f, 13.0f}) {
+    for (int i = 0; i < 15; ++i) {
+      const f32 z = -8.0f + static_cast<f32>(i) * 2.0f;
+      box(x - 0.06f, x + 0.06f, MEZZ, MEZZ + 1.05f, z - 0.06f, z + 0.06f, TRUSS, false, 0.6f, 0.4f);
+    }
+    box(x - 0.08f, x + 0.08f, MEZZ + 1.0f, MEZZ + 1.1f, -8, 20, TRUSS, false, 0.6f, 0.4f);
+  }
+  for (int side = -1; side <= 1; side += 2) {
+    const f32 x = static_cast<f32>(side) * 20.0f;
+    for (int i = 0; i < 18; ++i) {
+      const f32 y = FLOOR + static_cast<f32>(i) * RISE;
+      const f32 z = 21.5f - static_cast<f32>(i) * 0.62f;
+      box(x - 2.2f, x + 2.2f, y - 0.4f, y, z - 0.31f, z + 0.31f, TRUSS, true, 0.45f, 0.55f);
+    }
+  }
+
+  // The muster floor: benches in rows.
+  for (int r = 0; r < 4; ++r) {
+    const f32 z = -20.0f + static_cast<f32>(r) * 4.5f;
+    for (int c = -1; c <= 1; c += 2) {
+      const f32 x = static_cast<f32>(c) * 6.5f;
+      box(x - 4.0f, x + 4.0f, FLOOR + 0.30f, FLOOR + 0.42f, z - 0.35f, z + 0.35f, BENCH, true, 0.1f, 0.8f);
+      box(x - 4.0f, x + 4.0f, FLOOR, FLOOR + 0.30f, z - 0.10f, z + 0.10f, TRUSS, true, 0.5f, 0.5f);
+    }
+  }
+
+  // The range window in the far wall.
+  box(-10, 10, 1.6f, 4.2f, 27.9f, 28.1f, glm::vec3(0.06f, 0.08f, 0.12f), false, 0.9f, 0.08f);
+  for (const f32 x : {-6.0f, -2.0f, 2.0f, 6.0f}) box(x - 0.1f, x + 0.1f, 1.6f, 4.2f, 27.8f, 28.2f, TRUSS, false, 0.2f, 0.85f);
+
+  // Light: strips down the hall, the patch of sun inside the door, the
+  // hazard stripe across it and the exit marker.
+  for (int i = 0; i < 9; ++i) {
+    const f32 z = -28.0f + static_cast<f32>(i) * 6.5f;
+    b.lit(-1.6f, 1.6f, ROOF - 1.35f, ROOF - 1.15f, z - 2.4f, z + 2.4f, SUNLIT, 2.2f);
+    b.lit(-18.0f, -15.0f, ROOF - 1.35f, ROOF - 1.15f, z - 2.4f, z + 2.4f, SUNLIT, 1.5f);
+    b.lit(15.0f, 18.0f, ROOF - 1.35f, ROOF - 1.15f, z - 2.4f, z + 2.4f, SUNLIT, 1.5f);
+  }
+  b.lit(-7.6f, 7.6f, FLOOR + 0.01f, FLOOR + 0.03f, -32.0f, -25.0f, glm::vec3(1.00f, 0.94f, 0.80f), 0.22f);
+  for (int i = 0; i < 8; ++i) {
+    const f32 x = -7.5f + static_cast<f32>(i) * 2.0f;
+    b.lit(x, x + 1.0f, FLOOR + 0.02f, FLOOR + 0.04f, -25.4f, -24.6f, glm::vec3(1.0f, 0.72f, 0.20f), 1.1f);
+  }
+  b.lit(-1.6f, 1.6f, 6.6f, 6.9f, -32.05f, -31.95f, EXIT_SIGN, 2.0f);
+
+  // THE PAD: the one unattended kiosk.
+  const SiteTerminal pad{.id = "pad", .name = "THE PAD", .line = "Out to the flight line.",
+                         .position = {-9.5f, FLOOR, -27.0f}, .colour = {0.49f, 1.0f, 0.61f}};
+  box(pad.position.x - 1.1f, pad.position.x + 1.1f, pad.position.y, pad.position.y + 1.0f, pad.position.z - 0.7f,
+      pad.position.z + 0.7f, TRUSS, true, 0.4f, 0.55f);
+  b.lit(pad.position.x - 0.95f, pad.position.x + 0.95f, pad.position.y + 1.0f, pad.position.y + 1.12f,
+        pad.position.z - 0.06f, pad.position.z + 0.06f, pad.colour, 2.0f);
+
+  site.parts = std::move(b.parts);
+  site.terminals = {pad};
+  site.station = true;
+  site.title = "DIVISION HIDEOUT";
+  site.subtitle = "SOMEWHERE ON EARTH - STRIDER PROGRAMME";
+  site.playerSpawn = {0.0f, 0.0f, -29.5f};
+  site.playerYawDegrees = 90.0f;
+  site.floorY = FLOOR;
+  site.sunDirection = glm::normalize(glm::vec3(-0.35f, -0.62f, 0.70f));
+}
+
 }  // namespace
+
+void addCrewPosts(Site& site, std::span<const CrewDef* const> crew) {
+  Builder b;
+  for (const CrewDef* def : crew) {
+    if (def == nullptr) continue;
+    site.terminals.push_back({.id = def->id, .name = def->name, .line = def->title, .position = def->position,
+                              .colour = def->colour, .crew = true, .facingDegrees = def->facingDegrees});
+    if (!def->desk) continue;
+    // Facings are quarter turns: the counter is laid along whichever axis
+    // it faces, so its box is the box you see.
+    const f32 yaw = def->facingDegrees;
+    const bool alongZ = std::abs(std::fmod(std::abs(yaw), 180.0f)) < 45.0f;
+    const f32 fx = -std::sin(glm::radians(yaw)), fz = -std::cos(glm::radians(yaw));
+    const glm::vec3 forward{fx, 0.0f, fz};
+    const glm::vec3 front = def->position + forward * 1.3f;
+    const glm::vec3 half = alongZ ? glm::vec3(1.3f, 0.0f, 0.45f) : glm::vec3(0.45f, 0.0f, 1.3f);
+    const f32 y = def->position.y;
+    b.box(front.x - half.x, front.x + half.x, y, y + 1.05f, front.z - half.z, front.z + half.z,
+          glm::vec3(0.19f, 0.21f, 0.25f), true, 0.75f, 0.45f);
+    b.parts.back().wear = 0.7f;
+    // A lit front edge, not a lit top (a glowing slab silhouettes the person).
+    const glm::vec3 edge = front + forward * 0.40f;
+    const glm::vec3 eh = alongZ ? glm::vec3(half.x * 0.92f, 0.0f, 0.05f) : glm::vec3(0.05f, 0.0f, half.z * 0.92f);
+    b.lit(edge.x - eh.x, edge.x + eh.x, y + 1.02f, y + 1.08f, edge.z - eh.z, edge.z + eh.z, def->colour, 1.4f);
+    if (!def->board) continue;
+    const glm::vec3 back = def->position - forward * 1.5f;
+    const glm::vec3 bh = alongZ ? glm::vec3(2.3f, 0.0f, 0.125f) : glm::vec3(0.125f, 0.0f, 2.3f);
+    b.box(back.x - bh.x, back.x + bh.x, y + 0.3f, y + 3.3f, back.z - bh.z, back.z + bh.z,
+          glm::vec3(0.11f, 0.13f, 0.16f), true, 0.6f, 0.6f);
+    for (int r = 0; r < 2; ++r) {
+      for (int c = 0; c < 3; ++c) {
+        const f32 off = (static_cast<f32>(c) - 1.0f) * 1.42f;
+        const f32 sy = y + 2.45f - static_cast<f32>(r) * 1.3f;
+        const glm::vec3 at = back + forward * 0.18f + (alongZ ? glm::vec3(off, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, off));
+        const glm::vec3 sh = alongZ ? glm::vec3(0.62f, 0.0f, 0.04f) : glm::vec3(0.04f, 0.0f, 0.62f);
+        b.lit(at.x - sh.x, at.x + sh.x, sy - 0.57f, sy + 0.57f, at.z - sh.z, at.z + sh.z, def->colour * 0.55f, 0.55f);
+      }
+    }
+  }
+  site.parts.insert(site.parts.end(), b.parts.begin(), b.parts.end());
+}
+
 
 std::optional<Site> buildSite(std::string_view layout) {
   // "kourou_block_d" is the old name for the same opening, kept so a mission
@@ -406,6 +563,11 @@ std::optional<Site> buildSite(std::string_view layout) {
   if (layout == "home" || layout == "kourou_block_d") {
     Site site;
     buildHome(site);
+    return site;
+  }
+  if (layout == "kourou") {
+    Site site;
+    buildKourou(site);
     return site;
   }
   return std::nullopt;

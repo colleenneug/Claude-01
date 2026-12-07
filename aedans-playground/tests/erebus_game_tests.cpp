@@ -3,13 +3,25 @@
 //     saved, loaded and deleted on disk, a damaged file read as far as it
 //     goes;
 //   - the campaign rules: what HOME pays, where a record stands after it,
-//     experience held short of the campaign-gated rank, promotions paid.
+//     experience held short of the campaign-gated rank, promotions paid;
+//   - the flow (erebus/Campaign.h): where a record goes from the slot screen
+//     and after a mission, the hub's route and gear, the counters that refuse;
+//   - end to end without a window: a new record plays Mission 1 to the end,
+//     is saved and loaded, arrives at the Kourou hideout, walks to THE PAD,
+//     and the route offers what comes next.
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include "playground/game/erebus/Campaign.h"
 #include "playground/game/erebus/Content.h"
+#include "playground/game/erebus/MissionWorld.h"
 #include "playground/game/erebus/Profile.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include <glm/geometric.hpp>
 
 #include <cstdlib>
 #include <filesystem>
@@ -192,4 +204,149 @@ TEST_CASE("experience stops short of the campaign's rank, and promotions pay onc
   CHECK(settleRank(p, content, &promoted) == rank);
   CHECK(promoted.empty());
   CHECK(p.chits == chitsBefore + 640);
+}
+
+// ---------------------------------------------------------------- the flow
+
+TEST_CASE("the flow: a new record plays HOME; washed out, HOME again; done, the hideout") {
+  Profile p;
+  p.classId = "bulwark";
+  p.ensureStarterGear();
+  using Place = Destination::Place;
+  CHECK(afterSlot(p, library()) == Destination{Place::Mission, "tutorial_earth"});
+  CHECK(afterMission(p, library()) == Destination{Place::Mission, "tutorial_earth"});
+  const MissionDef& home = *library().mission("tutorial_earth");
+  const MissionResult r = settleMission(p, library(), home, true, 200, 12, std::vector<std::string>{"sidearm", "maul_12"});
+  CHECK(r.completed);
+  CHECK(r.chits == home.rewardChits);
+  CHECK(r.xp == 200 + home.rewardXp);
+  CHECK(r.weapons == std::vector<std::string>{"maul_12"});  // the sidearm was owned already
+  CHECK(p.equippedWeapon == "maul_12");
+  CHECK(afterSlot(p, library()) == Destination{Place::Station, "kourou"});
+  CHECK(afterMission(p, library()) == Destination{Place::Station, "kourou"});
+  // Played again: the experience again, the reward not.
+  const MissionResult again = settleMission(p, library(), home, true, 0, 0, {});
+  CHECK(again.chits == 0);
+  CHECK(again.xp > 0);
+}
+
+TEST_CASE("the route at Kourou: the Earth programme in order, HOME done, the next one next, the rest locked") {
+  Profile p;
+  p.classId = "wraith";
+  p.ensureStarterGear();
+  p.recordMissionComplete("tutorial_earth", 40);
+  const std::vector<RouteEntry> route = routeFor(p, library(), "kourou");
+  const std::vector<std::string> earth = library().campaignIds("earth");
+  REQUIRE(route.size() == earth.size());
+  CHECK(route[0].mission->id == "tutorial_earth");
+  CHECK(route[0].status == RouteEntry::Status::Done);
+  CHECK(route[0].playable);
+  CHECK(canLaunch(route[0]));  // HOME can be played again
+  REQUIRE(route.size() > 2);
+  CHECK(route[1].status == RouteEntry::Status::Next);
+  CHECK(route[2].status == RouteEntry::Status::Locked);
+  // Only HOME's site is ported: the next one is listed, not launchable.
+  CHECK_FALSE(route[1].playable);
+  CHECK_FALSE(canLaunch(route[1]));
+}
+
+TEST_CASE("the counters: Hale will not fly an unrated operative; Teal's board waits for the campaign") {
+  Profile p;
+  p.ensureStarterGear();
+  const Refusal hale = counterRefusal(*library().crew("hale"), "kourou", p, library());
+  CHECK(hale.refused());
+  CHECK(hale.heading == "RATED OPERATIVES ONLY");
+  CHECK(counterRefusal(*library().crew("teal"), "kourou", p, library()).heading == "AFTER THE CAMPAIGN");
+  CHECK_FALSE(counterRefusal(*library().crew("ondo"), "kourou", p, library()).refused());
+}
+
+TEST_CASE("the quartermaster: owned first, then the stock; buying costs chits and owns it; equipping holsters it") {
+  Profile p;
+  p.ensureStarterGear();
+  const CrewDef& ondo = *library().crew("ondo");
+  std::vector<GearEntry> gear = gearFor(p, library(), ondo.stock);
+  REQUIRE_FALSE(gear.empty());
+  CHECK(gear.front().owned);  // the sidearm
+  const auto forSale = std::find_if(gear.begin(), gear.end(), [](const GearEntry& e) { return !e.owned; });
+  REQUIRE(forSale != gear.end());
+  const WeaponDef& w = *forSale->weapon;
+  p.chits = w.cost - 1;
+  CHECK_FALSE(buyWeapon(p, library(), w.id).has_value());
+  CHECK_FALSE(p.ownsWeapon(w.id));
+  p.chits = w.cost + 5;
+  REQUIRE(buyWeapon(p, library(), w.id).has_value());
+  CHECK(p.chits == 5);
+  CHECK(p.ownsWeapon(w.id));
+  CHECK_FALSE(buyWeapon(p, library(), w.id).has_value());  // owned already
+  REQUIRE(equipWeapon(p, library(), w.id).has_value());
+  CHECK((p.equippedWeapon == w.id || p.equippedSidearm == w.id));
+  CHECK_FALSE(equipWeapon(p, library(), "maul_12").has_value());  // not owned
+}
+
+TEST_CASE("end to end: a new record, Mission 1 to the end, saved, the hideout, THE PAD, the route") {
+  TempFolder folder("playground_erebus_flow");
+  ProfileStore store(folder.path);
+  Profile p = *store.load(0);
+  p.classId = "bulwark";
+  p.ensureStarterGear();
+  REQUIRE(store.save(0, p).has_value());
+  REQUIRE(afterSlot(p, library()).where == "tutorial_earth");
+
+  // Mission 1: through the house, every room's trigger, then the street
+  // cleared (the shooting itself is erebus_combat_tests' bot).
+  const MissionDef& home = *library().mission("tutorial_earth");
+  const Loadout loadout = loadoutFor(p, library());
+  auto world = MissionWorld::create(home, library(), nullptr, std::span(&loadout, 1));
+  REQUIRE(world.has_value());
+  MissionWorld& w = **world;
+  w.start();
+  constexpr f32 kDt = 1.0f / 120.0f;
+  auto walkTo = [&](glm::vec2 target) {
+    for (int i = 0; i < 2400; ++i) {
+      if (w.cutscenePlaying()) w.skipCutscene();
+      const glm::vec3 f = w.playerFeet();
+      const glm::vec2 to = target - glm::vec2(f.x, f.z);
+      if (glm::length(to) < 0.4f) return;
+      w.step(kDt, PlayerCommand{.move = {.move = {0.0f, 1.0f}, .forwardHeld = true}, .yaw = std::atan2(to.y, to.x)});
+    }
+  };
+  walkTo({0.0f, -24.0f});
+  walkTo({0.0f, 33.0f});
+  for (usize i = 0; i < w.hostiles().size(); ++i) w.hurtHostile(i, 1e6f);
+  for (int i = 0; i < 240 && !w.complete(); ++i) w.step(kDt, PlayerCommand{});
+  REQUIRE(w.complete());
+  std::vector<std::string> found;
+  for (const MissionWorld::Pickup& pk : w.pickups()) {
+    if (pk.takenBy(0)) found.push_back(pk.weaponId);
+  }
+  const MissionResult r = settleMission(p, library(), home, true, w.operative(0).xp, w.operative(0).kills, found);
+  CHECK(r.kills == 12);
+  CHECK(r.chits == 40);
+  REQUIRE(store.save(0, p).has_value());
+
+  // Loaded again, the record is at the hideout.
+  Profile loaded = *store.load(0);
+  CHECK(loaded.hasCompleted("tutorial_earth"));
+  CHECK(loaded.ownsWeapon("maul_12"));
+  const Destination next = afterSlot(loaded, library());
+  REQUIRE(next == Destination{Destination::Place::Station, "kourou"});
+
+  // The hideout: the crew at their counters; walk to THE PAD by the door.
+  auto station = MissionWorld::create(stationVisit(next.where), library());
+  REQUIRE(station.has_value());
+  MissionWorld& s = **station;
+  CHECK(s.site().station);
+  CHECK(s.site().terminals.size() == 1 + library().crewAt("kourou").size());
+  CHECK(s.terminalInReach() == nullptr);  // the spawn is by the door, not at the kiosk
+  for (int i = 0; i < 600 && s.terminalInReach() == nullptr; ++i) {
+    const glm::vec3 f = s.playerFeet();
+    const glm::vec2 to = glm::vec2(-9.5f, -27.0f) - glm::vec2(f.x, f.z);
+    s.step(kDt, PlayerCommand{.move = {.move = {0.0f, 1.0f}, .forwardHeld = true}, .yaw = std::atan2(to.y, to.x)});
+  }
+  REQUIRE(s.terminalInReach() != nullptr);
+  CHECK(s.terminalInReach()->id == "pad");
+  CHECK_FALSE(s.complete());  // a station is never "complete"
+  const std::vector<RouteEntry> route = routeFor(loaded, library(), "kourou");
+  CHECK(route[0].status == RouteEntry::Status::Done);
+  CHECK(route[1].status == RouteEntry::Status::Next);
 }

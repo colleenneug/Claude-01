@@ -1,0 +1,125 @@
+#pragma once
+// =============================================================================
+//  ErebusGame.h — Erebus Cradle, the whole game (--scene erebus): its
+//  screens in the 5x7 font, its records on disk, and the places between.
+//
+//    SLOT SELECT   three records (save1.dat .. save3.dat). 1 2 3 or Up/Down
+//                  and Enter; D deletes (Y to confirm). An empty slot makes
+//                  a new record.
+//    NEW RECORD    pick a doctrine (1 2 3 or Left/Right, Enter; Escape back).
+//    MISSION       a MissionScene. When it ends, what it earned is banked
+//                  into the record and saved, and the DEBRIEF says what.
+//    STATION       the Kourou hideout, walked like a mission (MissionScene
+//                  on erebus::stationVisit). E at THE PAD or a crew counter
+//                  opens the HUB, or says why that counter will not serve.
+//    HUB           THE PAD / the flight line: the route (Enter launches);
+//                  the quartermaster: gear (Enter buys or equips). Escape
+//                  or Q back to the station; the record is saved.
+//    SPACE         reached only after the whole campaign, and not ported:
+//                  the game says so and keeps you at the hideout (so does
+//                  the Cradle, the orbital station).
+//
+//  The rules (where a record goes, what a mission pays, what a counter
+//  offers) are game::erebus::Campaign, which the tests walk without a window.
+// =============================================================================
+
+#include "MissionScene.h"
+#include "Scene.h"
+
+#include "playground/audio/AudioEngine.h"
+#include "playground/core/Result.h"
+#include "playground/game/erebus/Campaign.h"
+#include "playground/game/erebus/Content.h"
+#include "playground/game/erebus/Profile.h"
+#include "playground/platform/Window.h"
+#include "playground/render/Renderer.h"
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace playground {
+class JobSystem;
+}
+
+namespace playground::app {
+
+struct ErebusGameDesc {
+  std::filesystem::path contentRoot;  // Erebus Cradle's content folder
+  std::filesystem::path saveFolder;   // where save1.dat .. save3.dat live
+  std::optional<u32> slot;            // 1..3: skip the slot screen and play that record
+};
+
+class ErebusGame final : public Scene {
+ public:
+  [[nodiscard]] static Result<std::unique_ptr<ErebusGame>> create(render::Renderer& renderer, platform::Window& window,
+                                                                  JobSystem& jobs, audio::AudioEngine* sound,
+                                                                  const ErebusGameDesc& desc);
+  ~ErebusGame() override = default;
+  ErebusGame(const ErebusGame&) = delete;
+  ErebusGame& operator=(const ErebusGame&) = delete;
+
+  void fixedUpdate(const FixedStep& step, const platform::InputState& input) override;
+  void update(const FrameTime& time, const platform::InputState& input) override;
+  void extract(render::FrameData& frame, f64 alpha) override;
+  void drawHud(render::OverlayList& overlay, glm::vec2 screen) override;
+  void logSummary() override;
+  [[nodiscard]] bool consumesEscape() const override;
+
+ private:
+  enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Playing, Debrief, Hub, Notice };
+  enum class HubTab : u8 { Route, Gear };
+
+  ErebusGame(render::Renderer& renderer, platform::Window& window, JobSystem& jobs, audio::AudioEngine* sound)
+      : renderer_(renderer), window_(window), jobs_(jobs), sound_(sound) {}
+
+  // Screens.
+  void updateSlotSelect(const platform::InputState& input);
+  void updateNewRecord(const platform::InputState& input);
+  void updateHub(const platform::InputState& input);
+  void drawSlotSelect(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawNewRecord(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawDebrief(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawHub(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawNotice(render::OverlayList& overlay, glm::vec2 screen) const;
+
+  // Places.
+  void pickSlot(u32 slot);
+  void go(const game::erebus::Destination& to);
+  bool startMission(const std::string& missionId);
+  bool startStation(const std::string& layout);
+  void finishMission();
+  void openTerminal(const std::string& id);
+  void notice(std::string heading, std::string body);
+  void save();
+
+  render::Renderer& renderer_;
+  platform::Window& window_;
+  JobSystem& jobs_;
+  audio::AudioEngine* sound_;
+  std::shared_ptr<const game::erebus::ContentLibrary> content_;
+  std::unique_ptr<game::erebus::ProfileStore> store_;
+
+  Screen screen_ = Screen::SlotSelect;
+  u32 cursor_ = 0;        // the slot, the doctrine, the hub line
+  u32 slot_ = 0;          // the record being played (0..2)
+  game::erebus::Profile profile_;
+  std::vector<std::optional<game::erebus::Profile>> slots_;  // what each slot holds (for the screen)
+
+  std::unique_ptr<MissionScene> place_;  // the mission or the station
+  bool inMission_ = false;
+  std::string station_ = "kourou";
+  game::erebus::MissionResult result_;
+
+  HubTab hubTab_ = HubTab::Route;
+  std::string hubHost_, hubTitle_;
+  std::vector<std::string> hubStock_;
+  std::string hubNote_;
+  std::string noticeHeading_, noticeBody_;
+
+  u32 missionsPlayed_ = 0, missionsCompleted_ = 0, saves_ = 0;
+};
+
+}  // namespace playground::app

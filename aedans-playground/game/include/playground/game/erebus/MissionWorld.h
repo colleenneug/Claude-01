@@ -225,6 +225,11 @@ struct WorldSnapshot {
   std::vector<glm::vec3> projectiles;
 };
 
+// A visit to a station as a "mission" with nothing to finish: its layout,
+// its light (Station::init's numbers) and no comms or scenes. Only
+// "kourou" is ported; anything else is the same hideout.
+[[nodiscard]] MissionDef stationVisit(std::string_view layout);
+
 class MissionWorld {
  public:
   // Builds the mission's site, physics and the players (one per loadout;
@@ -284,6 +289,9 @@ class MissionWorld {
   [[nodiscard]] bool complete() const noexcept { return complete_; }
   [[nodiscard]] bool failed() const noexcept { return failed_; }
   [[nodiscard]] bool triggerFired(std::string_view id) const noexcept;
+  // At a station: the terminal or crew counter player `player` is close
+  // enough to use (3.2 m, Station::kReach), or null.
+  [[nodiscard]] const SiteTerminal* terminalInReach(usize player = 0) const noexcept;
 
   struct Pickup {
     WeaponDrop drop;

@@ -6,7 +6,7 @@
 //  first and goes last so that every other step, including a failed
 //  start-up, is recorded.
 //
-//  Usage: playground_app [--scene models|sprites|surfaces|mission] [--mission ID] [--model PATH] [--environment PATH] [--frames N]
+//  Usage: playground_app [--scene models|sprites|surfaces|mission|erebus] [--mission ID] [--slot N] [--model PATH] [--environment PATH] [--frames N]
 //                        [--sprites N] [--verbose] [--log-file PATH]
 //                        [--server [--port N]] [--connect HOST[:PORT] [--headless]]
 //                        [--net-latency MS] [--net-loss PERCENT]
@@ -25,6 +25,7 @@
 //  Vulkan validation error), 2 bad arguments.
 // =============================================================================
 
+#include "ErebusGame.h"
 #include "MissionScene.h"
 #include "ModelScene.h"
 #include "NetScene.h"
@@ -58,7 +59,7 @@ namespace {
 using namespace playground;
 using log::Category;
 
-enum class SceneChoice : u8 { Models, Sprites, Surfaces, Mission };
+enum class SceneChoice : u8 { Models, Sprites, Surfaces, Mission, Erebus };
 
 struct Options {
   u64 frames = 0;  // 0 = until the window is closed
@@ -74,6 +75,8 @@ struct Options {
   u16 port = game::protocol::kDefaultPort;  // --port N
   net::NetworkConditions network;           // --net-latency, --net-loss
   std::string mission = "tutorial_earth";   // --mission: the Erebus Cradle mission --scene mission plays
+  std::optional<u32> slot;                  // --slot N: --scene erebus plays that record, no slot screen
+  std::optional<std::filesystem::path> saveDir;  // --save-dir: where --scene erebus keeps its records
   u32 sprites = 25'000;  // how many bouncing squares the sprite scene spawns
   bool editor = false;                        // --editor: start with the developer UI shown
   bool cutscene = false;                      // --cutscene: play the 3D scene's cutscene at start
@@ -84,12 +87,16 @@ struct Options {
 
 void printUsage() {
   std::puts(
-      "usage: playground_app [--scene models|sprites|surfaces|mission] [--mission ID] [--model PATH] [--environment PATH] [--frames N]\n"
+      "usage: playground_app [--scene models|sprites|surfaces|mission|erebus] [--mission ID] [--slot N] [--model PATH] [--environment PATH] [--frames N]\n"
       "                      [--sprites N] [--verbose] [--log-file PATH] [--validation | --no-validation]\n"
       "  --scene models   3D glTF models with an orbit/fly camera (the default)\n"
       "  --scene sprites  the 2D demo: bouncing squares and a player to steer\n"
       "  --scene surfaces Erebus Cradle's procedural surfaces under its fog (F toggles the fog)\n"
-      "  --scene mission  play an Erebus Cradle mission (click to look around, WASD, Space, Shift, Ctrl)\n"
+      "  --scene mission  play an Erebus Cradle mission (click to look around, WASD, Space, Shift, Ctrl;\n"
+      "                   left mouse fires, R reloads, 1 and 2 pick a gun)\n"
+      "  --scene erebus   play Erebus Cradle: save slots, a new record, Mission 1, the hideout, the hub\n"
+      "  --slot N         with --scene erebus: play record N (1..3), no slot screen\n"
+      "  --save-dir PATH  with --scene erebus: where the records are kept (default: saves/ by the program)\n"
       "  --mission ID     which mission --scene mission plays (default tutorial_earth: Mission 1, HOME)\n"
       "  --model PATH     show this glTF 2.0 file (.gltf or .glb) in the 3D scene\n"
       "  --environment PATH  light the 3D scene with this HDR panorama (.hdr) and show it as the sky\n"
@@ -147,8 +154,10 @@ Result<Options> parseOptions(std::span<char*> args) {
         options.scene = SceneChoice::Surfaces;
       } else if (*value == "mission") {
         options.scene = SceneChoice::Mission;
+      } else if (*value == "erebus") {
+        options.scene = SceneChoice::Erebus;
       } else {
-        return fail(Errc::InvalidArgument, "--scene expects models, sprites, surfaces or mission, got \"{}\"",
+        return fail(Errc::InvalidArgument, "--scene expects models, sprites, surfaces, mission or erebus, got \"{}\"",
                     *value);
       }
     } else if (arg == "--mission") {
@@ -156,6 +165,20 @@ Result<Options> parseOptions(std::span<char*> args) {
       if (!value) return tl::unexpected(std::move(value.error()));
       options.mission = std::string(*value);
       options.scene = SceneChoice::Mission;
+    } else if (arg == "--slot") {
+      auto value = nextValue();
+      if (!value) return tl::unexpected(std::move(value.error()));
+      u32 slot = 0;
+      const auto [end, ec] = std::from_chars(value->data(), value->data() + value->size(), slot);
+      if (ec != std::errc{} || end != value->data() + value->size() || slot < 1 || slot > 3) {
+        return fail(Errc::InvalidArgument, "--slot expects 1, 2 or 3, got \"{}\"", *value);
+      }
+      options.slot = slot;
+      options.scene = SceneChoice::Erebus;
+    } else if (arg == "--save-dir") {
+      auto value = nextValue();
+      if (!value) return tl::unexpected(std::move(value.error()));
+      options.saveDir = std::filesystem::path(*value);
     } else if (arg == "--server") {
       options.server = true;
     } else if (arg == "--port") {
@@ -364,6 +387,18 @@ int main(int argc, char** argv) {
       return 1;
     }
     scene = std::move(*surfaceScene);
+  } else if (options->scene == SceneChoice::Erebus) {
+    const std::filesystem::path exeDir = std::filesystem::path(argv[0]).parent_path();
+    auto erebusGame = app::ErebusGame::create(renderer, application.window(), jobs, sound.get(),
+                                              {.contentRoot = exeDir / "assets" / "erebus",
+                                               .saveFolder = options->saveDir.value_or(exeDir / "saves"),
+                                               .slot = options->slot});
+    if (!erebusGame) {
+      log::critical(Category::Game, "Erebus Cradle could not start ({}): {}", describe(erebusGame.error().code),
+                    erebusGame.error().message);
+      return 1;
+    }
+    scene = std::move(*erebusGame);
   } else if (options->scene == SceneChoice::Mission) {
     auto missionScene = app::MissionScene::create(
         renderer, application.window(), jobs, sound.get(),

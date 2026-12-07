@@ -35,6 +35,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,8 @@ struct MissionSceneDesc {
   // Already loaded (the game flow loads it once); null: load from contentRoot.
   std::shared_ptr<const game::erebus::ContentLibrary> content;
   game::erebus::Loadout loadout;         // who you are (a record's, or the defaults)
+  // Instead of missionId: a mission made up here (a station visit, erebus::stationVisit).
+  std::optional<game::erebus::MissionDef> missionDef;
   std::string missionId = "tutorial_earth";
   bool captureMouse = true;              // grab the mouse at start, as the original does
 };
@@ -75,6 +78,10 @@ class MissionScene final : public Scene {
   // Over: complete and its closing scene done, or failed and the news read.
   [[nodiscard]] bool finished() const noexcept;
   [[nodiscard]] const game::erebus::MissionWorld& world() const noexcept { return *world_; }
+  // At a station: the terminal E was pressed at since the last call, if any.
+  [[nodiscard]] std::optional<std::string> takeInteraction();
+  // The weapons player 0 picked up (for the record).
+  [[nodiscard]] std::vector<std::string> weaponsFound() const;
 
  private:
   MissionScene(render::Renderer& renderer, platform::Window& window, audio::AudioEngine* sound) noexcept
@@ -110,6 +117,7 @@ class MissionScene final : public Scene {
   glm::vec2 lastMouse_{0.0f};
   bool haveLastMouse_ = false;
   bool jumpNeedsRelease_ = false;  // Space skipped a cutscene: no jump until it is let go
+  std::optional<std::string> interaction_;  // E at a station terminal, not yet taken
 
   engine::CutscenePlayer cutscene_;
   u64 tick_ = 0;

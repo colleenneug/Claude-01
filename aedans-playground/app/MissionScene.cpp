@@ -89,7 +89,7 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
     }
     content_ = std::make_shared<const erebus::ContentLibrary>(std::move(*loaded));
   }
-  const erebus::MissionDef* mission = content_->mission(desc.missionId);
+  const erebus::MissionDef* mission = desc.missionDef ? &*desc.missionDef : content_->mission(desc.missionId);
   if (mission == nullptr) {
     return fail(Errc::InvalidArgument, "no mission \"{}\" in {}", desc.missionId, desc.contentRoot.string());
   }
@@ -97,9 +97,12 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   if (!world) return tl::unexpected(std::move(world.error()));
   world_ = std::move(*world);
   controls_ = erebus::erebusControls();
+  controls_.bindButton("Use", platform::Key::E);
 
-  // The sky: the mission's two colours, its sun low in the west.
-  sunDirection_ = kSunDirection;
+  // The sky: the mission's two colours, its sun low in the west (or where
+  // the site says: a station has its own).
+  const erebus::Site& site = world_->site();
+  sunDirection_ = glm::length(site.sunDirection) > 0.5f ? site.sunDirection : kSunDirection;
   if (Status s = renderer_.setEnvironment(render::ProceduralSky{.zenith = mission->skyZenith,
                                                                 .horizon = mission->skyHorizon,
                                                                 .ground = mission->floorColour,
@@ -275,6 +278,16 @@ erebus::PlayerCommand MissionScene::readCommand(const platform::InputState& inpu
           .select = select};
 }
 
+std::optional<std::string> MissionScene::takeInteraction() { return std::exchange(interaction_, std::nullopt); }
+
+std::vector<std::string> MissionScene::weaponsFound() const {
+  std::vector<std::string> found;
+  for (const erebus::MissionWorld::Pickup& p : world_->pickups()) {
+    if (p.takenBy(0)) found.push_back(p.weaponId);
+  }
+  return found;
+}
+
 bool MissionScene::finished() const noexcept {
   return (world_->complete() && !world_->cutscenePlaying() && !cutscene_.active()) ||
          (world_->failed() && endedFor_ > 4.0f);
@@ -287,6 +300,9 @@ void MissionScene::update(const FrameTime& /*time*/, const platform::InputState&
     haveLastMouse_ = false;
   } else if (window_.cursorCaptured() && !cutscene_.active() && input.pressed(platform::Key::Escape)) {
     window_.setCursorCaptured(false);
+  }
+  if (world_->site().station && controls_.pressed(input, "Use")) {
+    if (const erebus::SiteTerminal* t = world_->terminalInReach()) interaction_ = t->id;
   }
   const glm::vec2 mouse{static_cast<f32>(input.mouseX()), static_cast<f32>(input.mouseY())};
   if (window_.cursorCaptured() && haveLastMouse_ && !cutscene_.active()) {
@@ -396,6 +412,14 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 /*alpha*/) const 
     box(op.feet + glm::vec3(0.0f, 1.62f * standing, 0.0f), {0.5f, 0.12f, 0.46f}, -op.yaw, emissive(kHudAccent, 2.0f),
         false);
   }
+  // The station's crew: a figure behind each counter, their colour at the collar.
+  for (const erebus::SiteTerminal& t : world_->site().terminals) {
+    if (!t.crew) continue;
+    render::Material suit{.baseColourFactor = glm::vec4(0.26f, 0.28f, 0.31f, 1.0f)};
+    const f32 yaw = glm::radians(t.facingDegrees);
+    box(t.position + glm::vec3(0.0f, 0.88f, 0.0f), {0.6f, 1.76f, 0.38f}, yaw, suit, true);
+    box(t.position + glm::vec3(0.0f, 1.5f, 0.0f), {0.64f, 0.08f, 0.42f}, yaw, emissive(t.colour, 1.6f), false);
+  }
   for (const erebus::MissionWorld::Supply& s : world_->supplies()) {
     const glm::vec3 tint = s.health ? glm::vec3(0.35f, 1.0f, 0.55f) : glm::vec3(1.0f, 0.78f, 0.32f);
     box(s.pos + glm::vec3(0.0f, std::sin(s.bob) * 0.1f, 0.0f), glm::vec3(0.32f), s.bob, emissive(tint, 2.0f), false);
@@ -455,8 +479,24 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
   }
   const glm::vec2 centre = screen * 0.5f;
   hud::crosshair(overlay, centre, glm::vec4(kHudAccent, 0.9f), world_->operative(0).hitMarker > 0.0f);
-  hud::textCentred(overlay, world_->mission().name, centre.x, 14.0f, 2.0f, glm::vec4(kHudAccent, 0.9f));
+  const std::string& heading = world_->site().station ? world_->site().title : world_->mission().name;
+  hud::textCentred(overlay, heading, centre.x, 14.0f, 2.0f, glm::vec4(kHudAccent, 0.9f));
 
+  if (world_->site().station) {
+    const erebus::Site& site = world_->site();
+    hud::textCentred(overlay, site.subtitle, centre.x, 40.0f, 2.0f, {0.72f, 0.78f, 0.86f, 0.8f});
+    if (const erebus::SiteTerminal* t = world_->terminalInReach()) {
+      const std::string prompt = std::format("E  {}", t->name);
+      hud::textCentred(overlay, prompt, centre.x, centre.y + 50.0f, 3.0f, glm::vec4(t->colour, 0.95f));
+      std::string line = t->line;
+      std::transform(line.begin(), line.end(), line.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+      hud::textCentred(overlay, line, centre.x, centre.y + 84.0f, 2.0f, {0.72f, 0.78f, 0.86f, 0.85f});
+    }
+    if (!window_.cursorCaptured()) {
+      hud::textCentred(overlay, "CLICK TO LOOK AROUND", centre.x, screen.y - 40.0f, 2.0f, {0.72f, 0.78f, 0.86f, 0.8f});
+    }
+    return;
+  }
   if (const erebus::SiteObjective* objective = world_->objective()) {
     hud::text(overlay, "OBJECTIVE", {28.0f, 106.0f}, 2.0f, {0.58f, 0.64f, 0.72f, 0.8f});
     hud::textShadowed(overlay, objective->text, {28.0f, 126.0f}, 3.0f, glm::vec4(kHudAccent, 0.96f));

@@ -11,6 +11,7 @@ add_library(playground_game STATIC
   src/Protocol.cpp
   src/Simulation.cpp
   src/erebus/Combat.cpp
+  src/erebus/Campaign.cpp
   src/erebus/Content.cpp
   src/erebus/Cutscenes.cpp
   src/erebus/MissionWorld.cpp src/erebus/Profile.cpp
