@@ -55,7 +55,7 @@ set_tests_properties(game_tests PROPERTIES LABELS net)
 # --- Erebus Cradle: its content files, its house, its player, Mission 1 ----
 # Read straight from the original game's content folder (../cpp/content).
 get_filename_component(EREBUS_CONTENT_DIR "${PROJECT_SOURCE_DIR}/../cpp/content" ABSOLUTE)
-foreach(name erebus_content_tests erebus_mission_tests)
+foreach(name erebus_content_tests erebus_mission_tests erebus_game_tests)
   add_executable(playground_${name} ${name}.cpp)
   target_link_libraries(playground_${name} PRIVATE playground::game doctest::doctest)
   target_compile_definitions(playground_${name} PRIVATE EREBUS_CONTENT_DIR="${EREBUS_CONTENT_DIR}")

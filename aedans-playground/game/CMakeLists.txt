@@ -12,7 +12,7 @@ add_library(playground_game STATIC
   src/Simulation.cpp
   src/erebus/Content.cpp
   src/erebus/Cutscenes.cpp
-  src/erebus/MissionWorld.cpp
+  src/erebus/MissionWorld.cpp src/erebus/Profile.cpp
   src/erebus/PlayerMotor.cpp
   src/erebus/Site.cpp
   src/erebus/SiteRender.cpp)

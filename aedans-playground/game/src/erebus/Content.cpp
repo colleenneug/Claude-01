@@ -331,6 +331,165 @@ void parseWeaponKey(std::string_view k, std::string_view v, Reporter& report, We
   }
 }
 
+// The original's list values ("track:earth, maul_12"): commas or spaces.
+std::vector<std::string> splitList(std::string_view value) {
+  std::string spaced(value);
+  std::replace(spaced.begin(), spaced.end(), ',', ' ');
+  std::vector<std::string> out;
+  for (const std::string_view item : splitWs(spaced)) out.emplace_back(item);
+  return out;
+}
+
+void parseEnemyKey(std::string_view k, std::string_view v, Reporter& report, EnemyType& e) {
+  if (k == "name") e.name = std::string(v);
+  else if (k == "hp") report.set(e.hp, k, v);
+  else if (k == "speed") report.set(e.speed, k, v);
+  else if (k == "damage") report.set(e.damage, k, v);
+  else if (k == "attack_range") report.set(e.attackRange, k, v);
+  else if (k == "attack_rate") report.set(e.attackRate, k, v);
+  else if (k == "radius") report.set(e.radius, k, v);
+  else if (k == "height") report.set(e.height, k, v);
+  else if (k == "colour" || k == "color") e.colour = report.vec3(k, v, e.colour);
+  else if (k == "glow") e.glow = report.vec3(k, v, e.glow);
+  else if (k == "ranged") e.ranged = report.flag(k, v);
+  else if (k == "flying") e.flying = report.flag(k, v);
+  else if (k == "structure") e.structure = report.flag(k, v);
+  else if (k == "elite") e.elite = report.flag(k, v);
+  else if (k == "xp") report.set(e.xp, k, v);
+  else report.warn("unknown key '{}', ignored", k);
+}
+
+void parseClassKey(std::string_view k, std::string_view v, Reporter& report, ClassDef& c) {
+  if (k == "name") c.name = std::string(v);
+  else if (k == "role") c.role = std::string(v);
+  else if (k == "tagline") c.tagline = std::string(v);
+  else if (k == "accent") c.accent = report.vec3(k, v, c.accent);
+  else if (k == "weapon") c.weaponId = std::string(v);
+  else if (k == "ability") {
+    if (v == "barrier") c.ability = AbilityKind::Barrier;
+    else if (v == "breach") c.ability = AbilityKind::Breach;
+    else if (v == "phase") c.ability = AbilityKind::Phase;
+    else report.warn("unknown ability '{}', read as phase", v);
+  } else if (k == "ability_name") c.abilityName = std::string(v);
+  else if (k == "ability_desc") c.abilityDesc = std::string(v);
+  else if (k == "ability_cooldown") report.set(c.abilityCooldown, k, v);
+  else if (k == "perk_name") c.perkName = std::string(v);
+  else if (k == "perk") c.perk = std::string(v);
+  else if (k == "hp") report.set(c.hp, k, v);
+  else if (k == "damage_reduction") report.set(c.damageReduction, k, v);
+  else report.warn("unknown key '{}', ignored", k);
+}
+
+void parseCrewKey(std::string_view k, std::string_view v, Reporter& report, CrewDef& c) {
+  if (k == "name") c.name = std::string(v);
+  else if (k == "title") c.title = std::string(v);
+  else if (k == "line") c.line = std::string(v);
+  else if (k == "colour" || k == "color") c.colour = report.vec3(k, v, c.colour);
+  else if (k == "position") c.position = report.vec3(k, v, c.position);
+  else if (k == "facing") report.set(c.facingDegrees, k, v);
+  else if (k == "station") c.station = std::string(v);
+  else if (k == "desk") c.desk = report.flag(k, v);
+  else if (k == "board") c.board = report.flag(k, v);
+  else if (k == "stock") c.stock = splitList(v);
+  else if (k == "service") c.serviceName = std::string(v);
+  else if (k == "shop") {
+    if (v == "gear") c.shop = CrewShop::Gear;
+    else if (v == "route") c.shop = CrewShop::Route;
+    else if (v == "contracts") c.shop = CrewShop::Contracts;
+    else if (v == "upgrades") c.shop = CrewShop::Upgrades;
+    else if (v == "appraisal") c.shop = CrewShop::Appraisal;
+    else if (v == "shipyard") c.shop = CrewShop::Shipyard;
+    else if (v == "none") c.shop = CrewShop::None;
+    else report.warn("unknown shop '{}', read as none", v);
+  } else {
+    report.warn("unknown key '{}', ignored", k);
+  }
+}
+
+void parseRankKey(std::string_view k, std::string_view v, Reporter& report, RankDef& r) {
+  if (k == "name") r.name = std::string(v);
+  else if (k == "xp") report.set(r.xp, k, v);
+  else if (k == "stipend") report.set(r.stipend, k, v);
+  else if (k == "blurb") r.blurb = std::string(v);
+  else if (k == "unlock") r.unlock = std::string(v);
+  else if (k == "gate") r.gate = std::string(v);
+  else if (k == "grant_weapon") r.grantWeapon = std::string(v);
+  else report.warn("unknown key '{}', ignored", k);
+}
+
+void parseArmorKey(std::string_view k, std::string_view v, Reporter& report, ArmorDef& a) {
+  if (k == "name") a.name = std::string(v);
+  else if (k == "hp_bonus") report.set(a.hpBonus, k, v);
+  else if (k == "damage_reduction") report.set(a.damageReduction, k, v);
+  else if (k == "cost") report.set(a.cost, k, v);
+  else if (k == "rank_required") a.rankRequired = std::string(v);
+  else report.warn("unknown key '{}', ignored", k);
+}
+
+void parseShipKey(std::string_view k, std::string_view v, Reporter& report, ShipDef& d) {
+  if (k == "name") d.name = std::string(v);
+  else if (k == "blurb") d.blurb = std::string(v);
+  else if (k == "cost") report.set(d.cost, k, v);
+  else if (k == "rank_required") d.rankRequired = std::string(v);
+  else if (k == "starter") d.starter = report.flag(k, v);
+  else if (k == "speed") report.set(d.speed, k, v);
+  else if (k == "boost") report.set(d.boost, k, v);
+  else if (k == "handling") report.set(d.handling, k, v);
+  else if (k == "reach") report.set(d.reach, k, v);
+  else if (k == "colour" || k == "color") d.colour = report.vec3(k, v, d.colour);
+  else report.warn("unknown key '{}', ignored", k);
+}
+
+void parsePlanetKey(std::string_view k, std::string_view v, Reporter& report, PlanetDef& p) {
+  if (k == "name") p.name = std::string(v);
+  else if (k == "position") p.position = report.vec3(k, v, p.position);
+  else if (k == "radius") report.set(p.radius, k, v);
+  else if (k == "colour" || k == "color") p.colour = report.vec3(k, v, p.colour);
+  else if (k == "colour2" || k == "color2") p.colour2 = report.vec3(k, v, p.colour2);
+  else if (k == "cap") report.set(p.capExtent, k, v);
+  else if (k == "mission") p.missionId = std::string(v);
+  else if (k == "station") p.station = report.flag(k, v);
+  else if (k == "hub") p.hub = std::string(v);
+  else report.warn("unknown key '{}', ignored", k);
+}
+
+// A file of `key = value` lines into a T (id and name preset to the id),
+// each key handed to `onKey`. `onOther` sees any other line first and
+// returns true if it used it (crew's `say |` lines).
+template <class T, class OnKey, class OnOther>
+T parseSettings(std::string_view id, std::string_view text, std::string_view file,
+                std::vector<ContentWarning>& warnings, OnKey&& onKey, OnOther&& onOther) {
+  T item;
+  item.id = std::string(id);
+  item.name = item.id;
+  Reporter report{.file = file, .warnings = warnings};
+  forEachLine(text, report, [&](std::string_view line) {
+    if (onOther(line, report, item)) return;
+    std::string_view key, value;
+    if (!keyValue(line, key, value)) {
+      report.warn("'{}' is not a setting (key = value), ignored", line);
+      return;
+    }
+    onKey(key, value, report, item);
+  });
+  return item;
+}
+
+template <class T, class OnKey>
+T parseSettings(std::string_view id, std::string_view text, std::string_view file,
+                std::vector<ContentWarning>& warnings, OnKey&& onKey) {
+  return parseSettings<T>(id, text, file, warnings, std::forward<OnKey>(onKey),
+                          [](std::string_view, Reporter&, T&) { return false; });
+}
+
+// Lookup by id in a vector sorted by id.
+template <class T>
+const T* findById(const std::vector<T>& items, std::string_view id) noexcept {
+  const auto it = std::lower_bound(items.begin(), items.end(), id,
+                                   [](const T& item, std::string_view key) { return item.id < key; });
+  return it != items.end() && it->id == id ? &*it : nullptr;
+}
+
 Result<std::string> readFile(const fs::path& path) {
   std::ifstream in(path, std::ios::binary);
   if (!in) return fail(Errc::IoFailure, "cannot open {}", path.string());
@@ -413,58 +572,172 @@ MissionDef parseMission(std::string_view id, std::string_view text, std::string_
 
 WeaponDef parseWeapon(std::string_view id, std::string_view text, std::string_view file,
                       std::vector<ContentWarning>& warnings) {
-  WeaponDef w;
-  w.id = std::string(id);
-  w.name = w.id;
-  Reporter report{.file = file, .warnings = warnings};
-  forEachLine(text, report, [&](std::string_view line) {
-    std::string_view key, value;
-    if (!keyValue(line, key, value)) {
-      report.warn("'{}' is not a setting (key = value), ignored", line);
-      return;
-    }
-    parseWeaponKey(key, value, report, w);
-  });
-  return w;
+  return parseSettings<WeaponDef>(id, text, file, warnings, parseWeaponKey);
 }
+EnemyType parseEnemy(std::string_view id, std::string_view text, std::string_view file,
+                     std::vector<ContentWarning>& warnings) {
+  return parseSettings<EnemyType>(id, text, file, warnings, parseEnemyKey);
+}
+ClassDef parseClass(std::string_view id, std::string_view text, std::string_view file,
+                    std::vector<ContentWarning>& warnings) {
+  return parseSettings<ClassDef>(id, text, file, warnings, parseClassKey);
+}
+CrewDef parseCrew(std::string_view id, std::string_view text, std::string_view file,
+                  std::vector<ContentWarning>& warnings) {
+  // `say | <one line>`: the pipe keeps the line free to hold anything else.
+  const auto say = [](std::string_view line, Reporter& report, CrewDef& c) {
+    if (!line.starts_with("say")) return false;
+    const usize bar = line.find('|');
+    if (bar == std::string_view::npos) {
+      report.warn("malformed say line '{}', skipped", line);
+      return true;
+    }
+    const std::string_view spoken = trim(line.substr(bar + 1));
+    if (!spoken.empty()) c.say.emplace_back(spoken);
+    return true;
+  };
+  return parseSettings<CrewDef>(id, text, file, warnings, parseCrewKey, say);
+}
+RankDef parseRank(std::string_view id, std::string_view text, std::string_view file,
+                  std::vector<ContentWarning>& warnings) {
+  return parseSettings<RankDef>(id, text, file, warnings, parseRankKey);
+}
+ArmorDef parseArmor(std::string_view id, std::string_view text, std::string_view file,
+                    std::vector<ContentWarning>& warnings) {
+  return parseSettings<ArmorDef>(id, text, file, warnings, parseArmorKey);
+}
+ShipDef parseShip(std::string_view id, std::string_view text, std::string_view file,
+                  std::vector<ContentWarning>& warnings) {
+  return parseSettings<ShipDef>(id, text, file, warnings, parseShipKey);
+}
+PlanetDef parsePlanet(std::string_view id, std::string_view text, std::string_view file,
+                      std::vector<ContentWarning>& warnings) {
+  return parseSettings<PlanetDef>(id, text, file, warnings, parsePlanetKey);
+}
+
+namespace {
+// Every <id>.cfg in root/folder through `parse`, sorted by id. A missing
+// folder is an error only if `required`.
+template <class T, class Parse>
+Status loadFolder(const fs::path& root, const char* folder, bool required, Parse&& parse, std::vector<T>& out,
+                  std::vector<ContentWarning>& warnings) {
+  std::error_code ec;
+  if (!fs::is_directory(root / folder, ec)) {
+    if (required) return fail(Errc::IoFailure, "content folder not found: {}", (root / folder).string());
+    return {};
+  }
+  auto files = cfgFiles(root / folder);
+  if (!files) return tl::unexpected(std::move(files.error()));
+  for (const fs::path& path : *files) {
+    auto text = readFile(path);
+    if (!text) return tl::unexpected(std::move(text.error()));
+    out.push_back(parse(path.stem().string(), *text, path.string(), warnings));
+  }
+  // By id (file-name order can differ: "a-b" < "a").
+  std::sort(out.begin(), out.end(), [](const T& a, const T& b) { return a.id < b.id; });
+  return {};
+}
+}  // namespace
 
 Result<ContentLibrary> ContentLibrary::load(const fs::path& root) {
   std::error_code ec;
   if (!fs::is_directory(root, ec)) return fail(Errc::IoFailure, "content directory not found: {}", root.string());
-  ContentLibrary library;
-  for (const auto& [folder, isMission] : {std::pair{"missions", true}, std::pair{"weapons", false}}) {
-    auto files = cfgFiles(root / folder);
-    if (!files) return tl::unexpected(std::move(files.error()));
-    for (const fs::path& path : *files) {
-      auto text = readFile(path);
-      if (!text) return tl::unexpected(std::move(text.error()));
-      const std::string id = path.stem().string();
-      const std::string name = path.string();
-      if (isMission) library.missions_.push_back(parseMission(id, *text, name, library.warnings_));
-      else library.weapons_.push_back(parseWeapon(id, *text, name, library.warnings_));
+  ContentLibrary c;
+  std::vector<ContentWarning>& w = c.warnings_;
+  for (Status s : {loadFolder(root, "missions", true, parseMission, c.missions_, w),
+                   loadFolder(root, "weapons", true, parseWeapon, c.weapons_, w),
+                   loadFolder(root, "enemies", false, parseEnemy, c.enemies_, w),
+                   loadFolder(root, "classes", false, parseClass, c.classes_, w),
+                   loadFolder(root, "crew", false, parseCrew, c.crew_, w),
+                   loadFolder(root, "ranks", false, parseRank, c.ranks_, w),
+                   loadFolder(root, "armor", false, parseArmor, c.armor_, w),
+                   loadFolder(root, "ships", false, parseShip, c.ships_, w),
+                   loadFolder(root, "planets", false, parsePlanet, c.planets_, w)}) {
+    if (!s) return tl::unexpected(std::move(s.error()));
+  }
+  // The ladder is in experience order, lowest first (ties by id).
+  std::stable_sort(c.ranks_.begin(), c.ranks_.end(), [](const RankDef& a, const RankDef& b) { return a.xp < b.xp; });
+  for (const ContentWarning& warning : w) {
+    log::warn(log::Category::Game, "content: {}:{}: {}", warning.file, warning.line, warning.message);
+  }
+  log::info(log::Category::Game,
+            "content: {} missions, {} weapons, {} enemies, {} doctrines, {} crew, {} ranks, {} armour, {} ships, "
+            "{} planets from {} ({} warnings)",
+            c.missions_.size(), c.weapons_.size(), c.enemies_.size(), c.classes_.size(), c.crew_.size(),
+            c.ranks_.size(), c.armor_.size(), c.ships_.size(), c.planets_.size(), root.string(), w.size());
+  return c;
+}
+
+const MissionDef* ContentLibrary::mission(std::string_view id) const noexcept { return findById(missions_, id); }
+const WeaponDef* ContentLibrary::weapon(std::string_view id) const noexcept { return findById(weapons_, id); }
+const EnemyType* ContentLibrary::enemy(std::string_view id) const noexcept { return findById(enemies_, id); }
+const ClassDef* ContentLibrary::playerClass(std::string_view id) const noexcept { return findById(classes_, id); }
+const CrewDef* ContentLibrary::crew(std::string_view id) const noexcept { return findById(crew_, id); }
+const ArmorDef* ContentLibrary::armor(std::string_view id) const noexcept { return findById(armor_, id); }
+const ShipDef* ContentLibrary::ship(std::string_view id) const noexcept { return findById(ships_, id); }
+const PlanetDef* ContentLibrary::planet(std::string_view id) const noexcept { return findById(planets_, id); }
+const RankDef* ContentLibrary::rank(std::string_view id) const noexcept {
+  for (const RankDef& r : ranks_) {
+    if (r.id == id) return &r;
+  }
+  return nullptr;
+}
+
+i32 ContentLibrary::rankIndexForXp(i32 xp) const noexcept {
+  if (ranks_.empty()) return -1;
+  i32 best = 0;
+  for (usize i = 0; i < ranks_.size(); ++i) {
+    if (xp >= ranks_[i].xp) best = static_cast<i32>(i);
+  }
+  return best;
+}
+
+bool ContentLibrary::rankReached(std::string_view rankId, i32 xp) const noexcept {
+  if (rankId.empty()) return true;
+  const RankDef* r = rank(rankId);
+  return r == nullptr || xp >= r->xp;  // a rank that no longer exists stays reachable
+}
+
+std::vector<const CrewDef*> ContentLibrary::crewAt(std::string_view station) const {
+  std::vector<const CrewDef*> out;
+  for (const CrewDef& c : crew_) {
+    if (c.station == station) out.push_back(&c);
+  }
+  return out;
+}
+
+std::vector<std::string> ContentLibrary::campaignTracks() const {
+  std::vector<std::string> order{"earth", "cradle"};
+  for (const MissionDef& m : missions_) {
+    if (m.campaignIndex > 0 && std::find(order.begin(), order.end(), m.campaign) == order.end()) {
+      order.push_back(m.campaign);
     }
   }
-  // By id, for mission() and weapon() (file-name order can differ: "a-b" < "a").
-  std::sort(library.missions_.begin(), library.missions_.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
-  std::sort(library.weapons_.begin(), library.weapons_.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
-  for (const ContentWarning& w : library.warnings_) {
-    log::warn(log::Category::Game, "content: {}:{}: {}", w.file, w.line, w.message);
+  std::vector<std::string> live;
+  for (const std::string& track : order) {
+    const bool used = std::any_of(missions_.begin(), missions_.end(), [&](const MissionDef& m) {
+      return m.campaignIndex > 0 && m.campaign == track;
+    });
+    if (used) live.push_back(track);
   }
-  log::info(log::Category::Game, "content: {} missions and {} weapons from {} ({} warnings)",
-            library.missions_.size(), library.weapons_.size(), root.string(), library.warnings_.size());
-  return library;
+  return live;
 }
 
-const MissionDef* ContentLibrary::mission(std::string_view id) const noexcept {
-  const auto it = std::lower_bound(missions_.begin(), missions_.end(), id,
-                                   [](const MissionDef& m, std::string_view key) { return m.id < key; });
-  return it != missions_.end() && it->id == id ? &*it : nullptr;
-}
-
-const WeaponDef* ContentLibrary::weapon(std::string_view id) const noexcept {
-  const auto it = std::lower_bound(weapons_.begin(), weapons_.end(), id,
-                                   [](const WeaponDef& w, std::string_view key) { return w.id < key; });
-  return it != weapons_.end() && it->id == id ? &*it : nullptr;
+std::vector<std::string> ContentLibrary::campaignIds(std::string_view track) const {
+  std::vector<const MissionDef*> route;
+  for (const MissionDef& m : missions_) {
+    if (m.campaignIndex > 0 && (track.empty() || m.campaign == track)) route.push_back(&m);
+  }
+  // Earth first, then by track name, then story order within a track.
+  std::sort(route.begin(), route.end(), [](const MissionDef* a, const MissionDef* b) {
+    const int ra = a->campaign == "earth" ? 0 : 1, rb = b->campaign == "earth" ? 0 : 1;
+    if (ra != rb) return ra < rb;
+    if (a->campaign != b->campaign) return a->campaign < b->campaign;
+    return a->campaignIndex < b->campaignIndex;
+  });
+  std::vector<std::string> out;
+  for (const MissionDef* m : route) out.push_back(m->id);
+  return out;
 }
 
 }  // namespace playground::game::erebus

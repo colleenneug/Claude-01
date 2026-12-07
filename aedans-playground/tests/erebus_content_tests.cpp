@@ -48,6 +48,58 @@ const MissionDef& mission1() {
 
 // ---------------------------------------------------------------- content
 
+TEST_CASE("the rest of the content: enemies, doctrines, crew, ranks, armour, ships, planets") {
+  const ContentLibrary& lib = library();
+  // Checked line-for-line against the original's own parser (a dump of
+  // every field from both: identical); these are spot checks of that.
+  CHECK(lib.enemies().size() == 11);
+  CHECK(lib.classes().size() == 3);
+  CHECK(lib.crew().size() == 11);
+  CHECK(lib.ranks().size() == 11);
+  CHECK(lib.armor().size() == 5);
+  CHECK(lib.ships().size() == 4);
+  CHECK(lib.planets().size() == 6);
+
+  const EnemyType* thrall = lib.enemy("thrall");
+  REQUIRE(thrall != nullptr);
+  CHECK(thrall->name == "Cyber Thrall");
+  CHECK(thrall->hp == doctest::Approx(85.0f));
+  CHECK(thrall->attackRate == doctest::Approx(1.4f));
+  CHECK_FALSE(thrall->ranged);
+  CHECK(near(thrall->glow, {1.0f, 0.48f, 0.69f}));
+
+  const ClassDef* bulwark = lib.playerClass("bulwark");
+  REQUIRE(bulwark != nullptr);
+  CHECK(bulwark->weaponId == "maul_12");
+  CHECK(bulwark->ability == AbilityKind::Barrier);
+  CHECK(bulwark->hp == doctest::Approx(124.0f));
+  CHECK(bulwark->damageReduction == doctest::Approx(0.22f));
+
+  const CrewDef* hale = lib.crew("hale");
+  REQUIRE(hale != nullptr);
+  CHECK(hale->station == "kourou");
+  CHECK(hale->shop == CrewShop::Route);
+  CHECK(hale->stock == std::vector<std::string>{"track:earth"});
+  CHECK(hale->say.size() == 3);
+  CHECK(lib.crewAt("kourou").size() == 5);
+
+  // The ladder climbs, and experience finds the right rung.
+  for (usize i = 1; i < lib.ranks().size(); ++i) CHECK(lib.ranks()[i - 1].xp <= lib.ranks()[i].xp);
+  CHECK(lib.rankIndexForXp(0) == 0);
+  CHECK(lib.rankIndexForXp(1'000'000) == static_cast<i32>(lib.ranks().size()) - 1);
+  CHECK(lib.rankReached("", 0));
+  CHECK(lib.rankReached("no_such_rank", 0));
+
+  // The campaign: Earth first, HOME first on it.
+  CHECK(lib.campaignTracks() == std::vector<std::string>{"earth", "cradle"});
+  const std::vector<std::string> earth = lib.campaignIds("earth");
+  REQUIRE(earth.size() == 8);
+  CHECK(earth.front() == "tutorial_earth");
+  CHECK(earth[1] == "earth_range");
+  CHECK(lib.campaignIds().front() == "tutorial_earth");
+}
+
+
 TEST_CASE("every mission and weapon file Erebus Cradle ships parses, with no warnings") {
   const ContentLibrary& lib = library();
   CHECK(lib.missions().size() == 36);
