@@ -21,9 +21,9 @@
 //              the materials point at them.
 //
 //      assets.registerType<engine::Model>(engine::gltfLoader(renderer));
-//      auto helmet = assets.load<engine::Model>("models/helmet.glb");
+//      auto crate = assets.load<engine::Model>("models/crate.gltf");
 //      ... each frame, once Ready:
-//      if (const Model* model = assets.get(helmet)) model->extract(transform, frame);
+//      if (const Model* model = assets.get(crate)) model->extract(transform, frame);
 //
 //  WHAT IS READ
 //    Triangles (indexed or not; 8-, 16- or 32-bit indices), POSITION,

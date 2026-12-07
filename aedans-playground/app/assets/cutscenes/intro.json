@@ -18,7 +18,7 @@
   ],
   "subtitles": [
     { "start": 0.5, "end": 3.5,  "speaker": "Narrator", "text": "Somewhere past the edge of the map, a playground was waiting." },
-    { "start": 4.0, "end": 7.0,  "speaker": "Narrator", "text": "Crates. Spheres. A helmet nobody remembers leaving here." },
+    { "start": 4.0, "end": 7.0,  "speaker": "Narrator", "text": "Crates. Spheres. A golden orb nobody remembers leaving here." },
     { "start": 7.5, "end": 10.5, "speaker": "Narrator", "text": "Hold Space to skip, or stay and watch it all fall into place." }
   ]
 }

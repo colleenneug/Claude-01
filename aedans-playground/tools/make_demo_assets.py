@@ -18,6 +18,8 @@ Only the Python standard library is used (zlib for PNG, struct for binary).
                 (sampler REPEAT, mipmaps and anisotropic filtering show here).
   lamp.glb      A dark post with a glowing bulb: emissiveFactor x
                 KHR_materials_emissive_strength (12x), bright enough to bloom.
+  trophy.glb    The pedestal's centrepiece: a polished gold orb inside a
+                tilted, glowing teal ring (a torus; emissive strength 6x).
 """
 
 import json
@@ -331,6 +333,54 @@ def lamp():
     g.write_glb(OUT / "lamp.glb")
 
 
+# --- The trophy ---------------------------------------------------------------------------
+
+
+def torus_geometry(major=0.42, minor=0.028, rings=64, sides=16, tilt_degrees=20.0, centre=(0.0, 0.0, 0.0)):
+    """A ring around the y axis, tilted about x: counter-clockwise from outside."""
+    positions, normals, uvs, indices = [], [], [], []
+    c, s = math.cos(math.radians(tilt_degrees)), math.sin(math.radians(tilt_degrees))
+
+    def tilt(v):  # about the x axis
+        return (v[0], c * v[1] - s * v[2], s * v[1] + c * v[2])
+    for i in range(rings + 1):
+        u = 2 * math.pi * i / rings
+        for j in range(sides + 1):
+            v = 2 * math.pi * j / sides
+            n = (math.cos(v) * math.sin(u), math.sin(v), math.cos(v) * math.cos(u))
+            p = ((major + minor * math.cos(v)) * math.sin(u), minor * math.sin(v),
+                 (major + minor * math.cos(v)) * math.cos(u))
+            tp = tilt(p)
+            positions.append(tuple(tp[k] + centre[k] for k in range(3)))
+            normals.append(tilt(n))
+            uvs.append((i / rings, j / sides))
+    for i in range(rings):
+        for j in range(sides):
+            a = i * (sides + 1) + j
+            b = a + sides + 1
+            indices.extend((a, b, a + 1, a + 1, b, b + 1))
+    check_winding(positions, normals, indices)
+    return positions, normals, uvs, indices
+
+
+def trophy():
+    g = Gltf()
+    g.doc["extensionsUsed"] = ["KHR_materials_emissive_strength"]
+    g.doc["materials"] = [
+        {"name": "gold", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 0.77, 0.34, 1.0],
+                                                  "metallicFactor": 1.0, "roughnessFactor": 0.18}},
+        {"name": "ring", "emissiveFactor": [0.35, 1.0, 0.85],
+         "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 6.0}},
+         "pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.6, 0.55, 1.0], "metallicFactor": 0.0,
+                                  "roughnessFactor": 0.4}},
+    ]
+    orb = g.mesh("orb", *sphere_geometry(radius=0.3, rings=32, segments=64), 0)
+    ring = g.mesh("ring", *torus_geometry(), 1)
+    g.node("orb", orb)
+    g.node("ring", ring)
+    g.write_glb(OUT / "trophy.glb")
+
+
 # --- The floor ------------------------------------------------------------------------
 
 
@@ -366,6 +416,7 @@ if __name__ == "__main__":
     crate()
     spheres()
     lamp()
+    trophy()
     floor()
     for path in sorted(OUT.rglob("*")):
         if path.is_file():

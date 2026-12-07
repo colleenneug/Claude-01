@@ -5,8 +5,9 @@
 //
 //    the default scene  a tiled floor, crates (one turning, pushing what it
 //                       touches), a row of spheres from rough plastic to
-//                       polished gold, the helmet on a pedestal, lamps, a
-//                       ramp, a flight of stairs and a stack of small crates
+//                       polished gold, a gold orb in a glowing ring on a
+//                       pedestal, lamps, a ramp, a flight of stairs and a
+//                       stack of small crates
 //                       that falls and settles (app/assets/models, made by
 //                       tools/make_demo_assets.py)
 //    --model PATH       any glTF 2.0 file (.gltf or .glb) instead, with the

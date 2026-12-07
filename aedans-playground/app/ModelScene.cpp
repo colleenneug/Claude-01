@@ -148,11 +148,9 @@ void ModelScene::build(render::Renderer& renderer, std::optional<std::filesystem
     const ecs::Entity pedestal = add("pedestal", "models/crate.gltf", {0.1f, 0.3f, 1.4f}, yawDegrees(10.0f),
                                      glm::vec3(0.6f));
     solid(pedestal, MotionType::Static, ShapeDesc::box(glm::vec3(0.3f)));
-    // The Khronos sample helmet (app/assets/third_party/DamagedHelmet/LICENSE.md:
-    // credited, non-commercial use only).
-    const ecs::Entity helmet = add("helmet", "third_party/DamagedHelmet/DamagedHelmet.glb", {0.1f, 0.98f, 1.4f},
-                                   yawDegrees(15.0f), glm::vec3(0.38f));
-    solid(helmet, MotionType::Static, ShapeDesc::sphere(0.34f));
+    // On the pedestal: a gold orb in a glowing ring (tools/make_demo_assets.py).
+    const ecs::Entity trophy = add("trophy", "models/trophy.glb", {0.1f, 0.92f, 1.4f}, yawDegrees(15.0f));
+    solid(trophy, MotionType::Static, ShapeDesc::sphere(0.32f));
     for (const auto& [name, x, z] : {std::tuple{"lamp", -2.7f, -0.4f}, std::tuple{"lamp 2", 2.8f, -0.2f}}) {
       const ecs::Entity lamp = add(name, "models/lamp.glb", {x, 0.0f, z});  // the same file: loaded once
       if (humClip_.valid()) {  // each lamp hums, placed in 3D: walk round them and it moves between your ears
