@@ -237,6 +237,18 @@ void MissionWorld::updatePickups(f32 dt, bool cutscenePlaying) {
   }
 }
 
+f32 MissionWorld::pickupNoteAlpha() const noexcept {
+  return pickupNote_.empty() ? 0.0f : std::clamp(pickupNoteTime_ * 1.4f, 0.0f, 1.0f);
+}
+
+f32 MissionWorld::commsAlpha() const noexcept {
+  constexpr f32 kFadeIn = 0.35f;
+  if (commsLine_.empty()) return 0.0f;
+  if (commsShown_ < kFadeIn) return commsShown_ / kFadeIn;
+  if (commsShown_ < commsHold_) return 1.0f;
+  return std::max(0.0f, 1.0f - (commsShown_ - commsHold_) / kCommsGap);
+}
+
 void MissionWorld::fireComms(CommsTrigger trigger) {
   const auto index = static_cast<usize>(trigger);
   if (commsFired_[index]) return;

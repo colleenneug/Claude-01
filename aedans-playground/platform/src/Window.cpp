@@ -18,6 +18,7 @@ struct Window::State {
   GLFWwindow* handle = nullptr;
   bool framebufferResized = false;
   bool focused = true;
+  bool cursorCaptured = false;
   InputCollector input;
 
   State() = default;
@@ -112,6 +113,10 @@ void Window::registerInputCallbacks(GLFWwindow* handle) noexcept {
     self->focused = (focused == GLFW_TRUE);
     if (!self->focused) {
       self->input.focusLost();
+      if (self->cursorCaptured) {  // never trap the pointer in a window that is not in front
+        glfwSetInputMode(w, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        self->cursorCaptured = false;
+      }
       log::debug(Category::Platform, "window lost focus: released all held keys and buttons");
     }
   });
@@ -160,6 +165,19 @@ InputCollector& Window::input() noexcept {
 }
 
 bool Window::isFocused() const noexcept { return state_ != nullptr && state_->focused; }
+
+void Window::setCursorCaptured(bool captured) noexcept {
+  if (state_ == nullptr || state_->handle == nullptr || state_->cursorCaptured == captured) return;
+  glfwSetInputMode(state_->handle, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+  // Raw motion (no pointer acceleration) where the system has it: aim that
+  // depends on how fast the mouse moved is not aim.
+  if (glfwRawMouseMotionSupported() == GLFW_TRUE) {
+    glfwSetInputMode(state_->handle, GLFW_RAW_MOUSE_MOTION, captured ? GLFW_TRUE : GLFW_FALSE);
+  }
+  state_->cursorCaptured = captured;
+}
+
+bool Window::cursorCaptured() const noexcept { return state_ != nullptr && state_->cursorCaptured; }
 
 Window::Window(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {}
 Window::Window(Window&&) noexcept = default;

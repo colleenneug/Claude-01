@@ -14,7 +14,10 @@ long-term plan is in `ROADMAP.md`; how to build, run and troubleshoot is in
   (2026-11-15) to this one. No pull request is open.
 
 **Verified at this snapshot** (a clean rebuild of `7ea77ea`; `8d462fc`
-changed only this file). **Since then:** Visual Parity steps 1 and 2
+changed only this file). **Latest:** the Erebus Cradle port, Part 1
+(`2ec2da3` and the commit after it): debug, release and ASan+UBSan
+**40/40** each, 28 doctest suites with **362 test cases**, 0 warnings,
+0 Vulkan validation errors or warnings. **Before that:** Visual Parity steps 1 and 2
 (procedural surfaces, fog; `d106dd4`) added 3 tests, and steps 3 and 4
 (pixel-font HUD, point lights, 3 shadow cascades, depth of field,
 particles; this commit) 2 more: debug **37/37** (26 doctest suites, 333
@@ -441,6 +444,40 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   toggles depth of field, G fires at the wall).
 - [ ] Exit test: one mission rendered by both builds, compared.
 
+### Erebus Cradle port, Part 1: content and Mission 1 (`2ec2da3` and the next commit)
+- [x] **`.cfg` content** (`game/erebus/Content.h`): missions and weapons,
+  every key the original reads, with its defaults and quirks; problems
+  become warnings with file and line. All 36 missions and 125 weapons
+  load with 0 warnings. A scratch build of the original's own parser gave
+  an identical 1,046-line dump.
+- [x] **The HOME site** (`Site.h`, from `Sites.cpp`): 176 parts, 5
+  triggers, 6 objectives, 2 weapon drops, 12 hostile places; identical to
+  the original's. Only `home` is ported (the other sites are Part 2+).
+- [x] **Drawing** (`SiteRender.h`): parts → `MeshInstance` on one unit box
+  in their `MaterialType`; a lamp by each lit panel of 0.25 m² or more,
+  placed on its open side (42 in HOME).
+- [x] **Movement** (`PlayerMotor.h`): `Player::update` with every number
+  (walk, sprint, crouch, jump, slide, wall run, wall kick). Jolt moves the
+  capsule: `CharacterController` gained `verticalVelocity` (the game owns
+  gravity) and `stickDownDistance`.
+- [x] **Mission rules** (`MissionWorld.h`): static Jolt boxes, triggers,
+  objectives, pickups, the radio queue, as `Game.cpp`. `ActionMap`
+  controls (`erebusControls()`).
+- [x] **Cutscenes** (`Cutscenes.h`): `scene` lines → `CutsceneSequence`
+  and JSON. The cutscene player now treats two keys at the same time as a
+  cut.
+- [x] **`--scene mission [--mission ID]`** (`app/MissionScene.h`): sky,
+  sun, ambient, fog, 3 cascades, lamps, bloom, dust; mouse look (0.09°/px,
+  click captures, Escape releases: `Window::setCursorCaptured`); the HUD
+  (objective, hint, radio box, pickup note, letterbox); synthesised radio,
+  pickup and chime sounds. `docs/mission.png`, `docs/mission-cutscene.png`.
+- Tests: erebus_content (13), erebus_mission (15: movement numbers, slides,
+  wall runs, Jolt stepping and walls, the whole mission walked start to
+  finish headless), a cutscene cut case, `mission_smoke` (240 frames, 0
+  validation errors).
+- Not yet: hostiles, weapons firing, health, menus, saves, hub, co-op
+  (Part 2).
+
 ### Docs, tooling and handoffs
 - [x] `README.md`, `ROADMAP.md`, this file.
 - [x] 13 screenshots in `docs/` (`cutscene.png` retaken with the pixel
@@ -453,7 +490,7 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
 - [x] `7ea77ea` also made `physics_e2e` and `cutscene_e2e` wait on the
   game's log, so they pass on a heavily loaded machine.
 
-**Build matrix:** debug 37/37 (after Visual Parity steps 1–4); 35/35 at `d106dd4`; 32/32 at `8d462fc`. Release, Clang and ASan+UBSan were
+**Build matrix:** debug, release and ASan+UBSan 40/40 (Erebus port Part 1); debug 37/37 (after Visual Parity steps 1–4); 35/35 at `d106dd4`; 32/32 at `8d462fc`. Release, Clang and ASan+UBSan were
 32/32 at `752eed5`; since then only two e2e scripts changed, both
 re-verified in debug. TSan: the threaded suites (jobs, assets, physics,
 audio) with 0 races. All builds at `-Werror`.
@@ -495,7 +532,7 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 | Cascaded shadows | ✅ | 3 cascades as in `CascadedShadowMap` (split lambda 0.7, 1/8 m quantised spheres), cross-faded. Pixel-tested near, middle, far. |
 | Point lights | ✅ | 256 a frame, looped per pixel. Clustered lights are a later optimisation (ROADMAP M6). |
 | Dust motes | ✅ | `particles::dustMotes`, with `motes.vert`'s sway. |
-| HUD / on-screen text | 🟡 | The 5×7 font and the HUD's building blocks are ported and pixel-tested. Erebus Cradle's 1,700-line `Hud.cpp` (health, ammo, radar, mission text) is game code still to port onto them. |
+| HUD / on-screen text | 🟡 | The 5×7 font and the HUD's building blocks are ported and pixel-tested. The mission text (objective, hint, radio, pickup note) is ported; health, ammo and radar are not. |
 | Particle effects | ✅ | CPU-simulated, one instanced draw; sparks streak, puffs cover. |
 | Culling, pipeline cache, debug names | ❌ | Not needed to start the port; needed for performance later. |
 
@@ -515,9 +552,9 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 | Game state machine | ❌ | Erebus Cradle has `AppState { SlotSelect, CreateRecord, Space, Station, Hub, Mission }` and `MissionState`. The engine has one `Scene` per run and no scene switching. |
 | Menus / pause | ❌ | Only the developer UI. Erebus Cradle's own menus need porting (slot select, hub, loadout). |
 | Save games / profiles | 🟡 | `SceneSerializer` saves the ECS. Erebus Cradle's `Profile` (key = value text) is not ported. |
-| Content (`.cfg`) loading | ❌ | 36 missions, 125 weapons, 11 enemies and more in `../cpp/content`. |
+| Content (`.cfg`) loading | 🟡 | Missions and weapons (all 36 and 125) are read, 0 warnings. Enemies, armour, classes, ranks and the rest are not yet. |
 | AI | ❌ | Erebus Cradle's `Hostile.cpp` moves across as game code. No navmesh is needed yet. |
-| Collision | ✅ / 🟡 | Jolt is ready. Erebus Cradle's AABB `Collider{min,max}` become static boxes. Physics doesn't yet run on the networked server. |
+| Collision | ✅ / 🟡 | The HOME site's boxes are static Jolt bodies; the player is a Jolt character with Erebus Cradle's movement. Physics doesn't yet run on the networked server. |
 | Audio content | 🟡 | The engine plays procedural or PCM sounds. File loading isn't wired up yet. Erebus Cradle already uses miniaudio. |
 | Co-op | 🟡 | Our netcode moves 2D players and balls. Erebus Cradle's own UDP layer (`Net*`, `NetProtocol.h`) must move onto `net/` and `game/`, with physics, weapons and lag compensation on the server. |
 | Localisation | ❌ | Not needed now. |
@@ -539,19 +576,20 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 2. **The game layer.**
    1. A **state machine** with scene switching (`Application` holding a
       stack or a current `Scene`).
-   2. A `.cfg` content loader in the asset manager.
+   2. ~~A `.cfg` content loader~~ (missions and weapons done).
    3. Profile saves.
    4. Menus.
 3. **Port Erebus Cradle (ROADMAP M5)**, seam by seam, keeping `../cpp`
    building:
-   1. draw lists (`DrawItem` → `MeshInstance`);
-   2. input → `ActionMap`;
-   3. `Level::colliders()` → static Jolt boxes; the player →
-      `CharacterController`;
-   4. content;
-   5. sounds → `AudioEngine`;
-   6. `Cutscene.cpp` → `CutsceneSequence` JSON;
-   7. co-op → `net/` and `game/`, with physics and weapons on the server.
+   1. ~~draw lists (`DrawItem` → `MeshInstance`)~~ (done);
+   2. ~~input → `ActionMap`~~ (done);
+   3. ~~`Level::colliders()` → static Jolt boxes; the player →
+      `CharacterController`~~ (done, for site levels);
+   4. content (missions and weapons done);
+   5. sounds → `AudioEngine` (the mission's three UI sounds done);
+   6. ~~`Cutscene.cpp` → `CutsceneSequence` JSON~~ (done);
+   7. weapons, hostiles, health;
+   8. co-op → `net/` and `game/`, with physics and weapons on the server.
 
    Exit test: Mission 1 "HOME" (`tutorial_earth.cfg`) playable start to
    finish, then the hub, then a two-client co-op session.
@@ -567,6 +605,6 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 **To resume, tell the next session:** "Read `aedans-playground/HANDOFF.md` on
 branch `claude/relaxed-cray-5kc2fl`, confirm `xvfb-run -a ctest --preset
 debug` passes (if configure cannot find a package, install the list in
-`README.md`; `xdotool` is needed for the e2e tests), then start the Erebus
-Cradle port, Part 1 (§5 steps 2.2 and 3: `.cfg` content, level colliders,
-the player controller, Mission 1), or the user's next request."
+`README.md`; `xdotool` is needed for the e2e tests), then continue the Erebus
+Cradle port, Part 2 (state machine and saves, weapons and hostiles, Mission
+1 to the hub, two-player co-op), or the user's next request."

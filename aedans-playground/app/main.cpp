@@ -6,7 +6,7 @@
 //  first and goes last so that every other step, including a failed
 //  start-up, is recorded.
 //
-//  Usage: playground_app [--scene models|sprites|surfaces] [--model PATH] [--environment PATH] [--frames N]
+//  Usage: playground_app [--scene models|sprites|surfaces|mission] [--mission ID] [--model PATH] [--environment PATH] [--frames N]
 //                        [--sprites N] [--verbose] [--log-file PATH]
 //                        [--server [--port N]] [--connect HOST[:PORT] [--headless]]
 //                        [--net-latency MS] [--net-loss PERCENT]
@@ -15,7 +15,9 @@
 //  Demo scenes (app/Scene.h): the 3D one (glTF models, orbit and fly
 //  camera; ModelScene.h) by default, the 2D one (SpriteScene.h) with
 //  --scene sprites, Erebus Cradle's procedural surfaces and fog
-//  (SurfaceScene.h) with --scene surfaces, and the network client
+//  (SurfaceScene.h) with --scene surfaces, an Erebus Cradle mission
+//  (MissionScene.h; Mission 1, "HOME", unless --mission says) with
+//  --scene mission, and the network client
 //  (NetScene.h) with --connect.
 //  --server, and --connect with --headless, open no window (Server.h).
 //
@@ -23,6 +25,7 @@
 //  Vulkan validation error), 2 bad arguments.
 // =============================================================================
 
+#include "MissionScene.h"
 #include "ModelScene.h"
 #include "NetScene.h"
 #include "Scene.h"
@@ -55,7 +58,7 @@ namespace {
 using namespace playground;
 using log::Category;
 
-enum class SceneChoice : u8 { Models, Sprites, Surfaces };
+enum class SceneChoice : u8 { Models, Sprites, Surfaces, Mission };
 
 struct Options {
   u64 frames = 0;  // 0 = until the window is closed
@@ -70,6 +73,7 @@ struct Options {
   bool headless = false;                    // --headless: with --connect, the scripted bot, no window
   u16 port = game::protocol::kDefaultPort;  // --port N
   net::NetworkConditions network;           // --net-latency, --net-loss
+  std::string mission = "tutorial_earth";   // --mission: the Erebus Cradle mission --scene mission plays
   u32 sprites = 25'000;  // how many bouncing squares the sprite scene spawns
   bool editor = false;                        // --editor: start with the developer UI shown
   bool cutscene = false;                      // --cutscene: play the 3D scene's cutscene at start
@@ -80,11 +84,13 @@ struct Options {
 
 void printUsage() {
   std::puts(
-      "usage: playground_app [--scene models|sprites|surfaces] [--model PATH] [--environment PATH] [--frames N]\n"
+      "usage: playground_app [--scene models|sprites|surfaces|mission] [--mission ID] [--model PATH] [--environment PATH] [--frames N]\n"
       "                      [--sprites N] [--verbose] [--log-file PATH] [--validation | --no-validation]\n"
       "  --scene models   3D glTF models with an orbit/fly camera (the default)\n"
       "  --scene sprites  the 2D demo: bouncing squares and a player to steer\n"
       "  --scene surfaces Erebus Cradle's procedural surfaces under its fog (F toggles the fog)\n"
+      "  --scene mission  play an Erebus Cradle mission (click to look around, WASD, Space, Shift, Ctrl)\n"
+      "  --mission ID     which mission --scene mission plays (default tutorial_earth: Mission 1, HOME)\n"
       "  --model PATH     show this glTF 2.0 file (.gltf or .glb) in the 3D scene\n"
       "  --environment PATH  light the 3D scene with this HDR panorama (.hdr) and show it as the sky\n"
       "  --server         run a dedicated server: no window, no GPU, 120 Hz simulation (Ctrl+C stops it)\n"
@@ -139,9 +145,17 @@ Result<Options> parseOptions(std::span<char*> args) {
         options.scene = SceneChoice::Sprites;
       } else if (*value == "surfaces") {
         options.scene = SceneChoice::Surfaces;
+      } else if (*value == "mission") {
+        options.scene = SceneChoice::Mission;
       } else {
-        return fail(Errc::InvalidArgument, "--scene expects models, sprites or surfaces, got \"{}\"", *value);
+        return fail(Errc::InvalidArgument, "--scene expects models, sprites, surfaces or mission, got \"{}\"",
+                    *value);
       }
+    } else if (arg == "--mission") {
+      auto value = nextValue();
+      if (!value) return tl::unexpected(std::move(value.error()));
+      options.mission = std::string(*value);
+      options.scene = SceneChoice::Mission;
     } else if (arg == "--server") {
       options.server = true;
     } else if (arg == "--port") {
@@ -350,6 +364,17 @@ int main(int argc, char** argv) {
       return 1;
     }
     scene = std::move(*surfaceScene);
+  } else if (options->scene == SceneChoice::Mission) {
+    auto missionScene = app::MissionScene::create(
+        renderer, application.window(), jobs, sound.get(),
+        {.contentRoot = std::filesystem::path(argv[0]).parent_path() / "assets" / "erebus",
+         .missionId = options->mission});
+    if (!missionScene) {
+      log::critical(Category::Game, "mission could not start ({}): {}", describe(missionScene.error().code),
+                    missionScene.error().message);
+      return 1;
+    }
+    scene = std::move(*missionScene);
   } else {
     auto modelScene = app::ModelScene::create(assets, renderer, jobs, options->model, options->environment,
                                               options->sceneFile, sound.get(),

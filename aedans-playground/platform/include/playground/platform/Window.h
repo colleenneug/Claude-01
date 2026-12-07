@@ -102,6 +102,13 @@ class Window {
   // keys and buttons (InputCollector::focusLost).
   [[nodiscard]] bool isFocused() const noexcept;
 
+  // Mouse look: a captured cursor is hidden and held in the window, and the
+  // reported position moves without limit (the difference between two
+  // frames is how far the mouse moved). Released, it is the usual pointer.
+  // Losing focus releases it.
+  void setCursorCaptured(bool captured) noexcept;
+  [[nodiscard]] bool cursorCaptured() const noexcept;
+
   // For the gpu layer's surface creation (glfwCreateWindowSurface). Nothing
   // outside the platform and gpu layers should need it.
   [[nodiscard]] GLFWwindow* nativeHandle() const noexcept;

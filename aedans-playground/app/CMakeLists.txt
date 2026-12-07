@@ -1,4 +1,4 @@
-add_executable(playground_app main.cpp ModelScene.cpp NetScene.cpp Server.cpp SpriteScene.cpp SurfaceScene.cpp)
+add_executable(playground_app main.cpp MissionScene.cpp ModelScene.cpp NetScene.cpp Server.cpp SpriteScene.cpp SurfaceScene.cpp)
 target_link_libraries(playground_app PRIVATE playground::engine playground::game playground::physics playground::audio)
 playground_configure_target(playground_app)
 
@@ -8,3 +8,10 @@ playground_configure_target(playground_app)
 add_custom_command(TARGET playground_app POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:playground_app>/assets
   COMMENT "Copying game assets next to playground_app")
+
+# Erebus Cradle's content files (missions and weapons, ../cpp/content), read
+# as they are by --scene mission: copied to assets/erebus next to the executable.
+get_filename_component(EREBUS_CONTENT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../cpp/content" ABSOLUTE)
+add_custom_command(TARGET playground_app POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${EREBUS_CONTENT_DIR} $<TARGET_FILE_DIR:playground_app>/assets/erebus
+  COMMENT "Copying Erebus Cradle's content next to playground_app")

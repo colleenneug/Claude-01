@@ -214,6 +214,13 @@ set_tests_properties(surfaces_smoke PROPERTIES
   LABELS display
   SKIP_REGULAR_EXPRESSION "DISPLAY environment variable is missing;Failed to open display;Failed to detect any supported platform")
 
+# Erebus Cradle's Mission 1 (HOME), played with no input for 240 frames: its
+# content read, its site built and lit, the wake-up cutscene rolling.
+add_test(NAME mission_smoke COMMAND playground_app --scene mission --frames 240 --verbose --log-file mission_smoke.log)
+set_tests_properties(mission_smoke PROPERTIES
+  LABELS "display;erebus"
+  SKIP_REGULAR_EXPRESSION "DISPLAY environment variable is missing;Failed to open display;Failed to detect any supported platform")
+
 # Real keystrokes through X11 and GLFW's callbacks (needs xdotool; skipped
 # without it or without a display). See tests/e2e/keyboard.sh.
 if(UNIX AND NOT APPLE)
@@ -261,7 +268,7 @@ endif()
 # The game opens the sound card when there is one. Tests should never make a
 # developer's speakers go off: they use miniaudio's null device (same mixing,
 # not heard). ENVIRONMENT_MODIFICATION adds to, not replaces, any preload set below.
-foreach(appTest app_smoke surfaces_smoke keyboard_e2e camera_e2e physics_e2e cutscene_e2e ui_e2e netclient_e2e)
+foreach(appTest app_smoke surfaces_smoke mission_smoke keyboard_e2e camera_e2e physics_e2e cutscene_e2e ui_e2e netclient_e2e)
   if(TEST ${appTest})
     set_property(TEST ${appTest} APPEND PROPERTY ENVIRONMENT_MODIFICATION "PLAYGROUND_AUDIO=set:null")
   endif()
@@ -283,7 +290,7 @@ if(PLAYGROUND_SANITIZERS AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND UNIX AND N
             PATHS /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE} /usr/lib64 /usr/lib NO_DEFAULT_PATH)
   if(EXISTS "${playgroundAsanRuntime}" AND PLAYGROUND_MESA_LAVAPIPE)
     set_tests_properties(gpu_tests render_tests mesh_tests environment_tests postfx_tests material_render_tests
-                         effects_render_tests app_smoke surfaces_smoke PROPERTIES
+                         effects_render_tests app_smoke surfaces_smoke mission_smoke PROPERTIES
       ENVIRONMENT "LD_PRELOAD=${playgroundAsanRuntime}:${PLAYGROUND_MESA_LAVAPIPE}")
     # The keyboard test is a shell script driving xdotool: only the game itself
     # may get the preload, so it is passed through a variable the script reads.

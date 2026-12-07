@@ -125,10 +125,16 @@ class MissionWorld {
   [[nodiscard]] const std::string& heldWeapon() const noexcept { return heldWeapon_; }
   // The pickup note while it shows ("" otherwise).
   [[nodiscard]] const std::string& pickupNote() const noexcept { return pickupNote_; }
+  // 0..1: how visible the pickup note is (Game::pickupNoteAlpha: it fades
+  // over its last 0.7 s).
+  [[nodiscard]] f32 pickupNoteAlpha() const noexcept;
 
   [[nodiscard]] const std::string& commsSpeaker() const noexcept { return commsSpeaker_; }
   [[nodiscard]] const std::string& commsLine() const noexcept { return commsLine_; }
   [[nodiscard]] usize commsQueued() const noexcept { return commsQueue_.size(); }
+  // 0..1: how visible the radio line is (Game::commsAlpha: 0.35 s in, held,
+  // then 0.6 s out).
+  [[nodiscard]] f32 commsAlpha() const noexcept;
 
   [[nodiscard]] f64 missionSeconds() const noexcept { return missionTime_; }
   [[nodiscard]] usize staticBodyCount() const noexcept;

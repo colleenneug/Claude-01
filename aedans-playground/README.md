@@ -38,7 +38,9 @@ square among 25,000 bouncing ones, all drawn in one instanced draw call.
 `--scene surfaces` shows Erebus Cradle's look: its five procedural
 surfaces (no textures at all) under its dusk fog, lit by lamps, with
 3-cascade shadows, depth of field, drifting dust and sparks, and its HUD
-in the 5x7 pixel font (`docs/effects.png`).
+in the 5x7 pixel font (`docs/effects.png`). `--scene mission` plays
+**Erebus Cradle's Mission 1, "HOME"**, read from the game's own content
+files (see "Erebus Cradle: Mission 1" below).
 
 ![The 3D scene: sun shadows, glowing lamps with bloom, reflections, the Damaged Helmet](docs/shadows-bloom.png)
 
@@ -98,7 +100,7 @@ the ramp, the stairs, and the stack of crates fallen and settled).*
 | `engine/` | `playground_engine` | `Application` (main loop), `Camera`, `CameraController` (orbit, fly, walk), `AssetManager`, glTF (`decodeGltf`, `Model`, `gltfLoader`), HDR panoramas (`decodeHdr`, `environmentLoader`), components (`Name`, `Transform`, `Transform3D`, `Velocity`, `Sprite`, `MeshRenderer`, `Material`, `Light`, `RigidBody`, `Collider`, `CharacterController`), systems, `PhysicsSystem`, `pickSprite`, `SceneSerializer` (JSON), `DebugUi` and `Editor` (the developer UI), `ParticleSystem` (dust, sparks, impacts) |
 | `game/` | `playground_game` | the networked game: `Protocol` (v3, with delta snapshots), `Simulation` (the movement rule both sides run), `InputQueue` (the server's rate limit), `Prediction`, `Interpolation`, `GameServer`, `GameClient`. No window, no GPU |
 | `app/` | `playground_app` | `main.cpp`, the scenes (`ModelScene`, `SpriteScene`, `SurfaceScene`, `NetScene`), the dedicated server and headless bot (`Server`), `assets/` (copied next to the executable; `assets/third_party/` holds the one model we did not make, with its licence) |
-| `tests/` | | doctest suites for core, jobs, assets, glTF, image-based-lighting maths, shadow maths, ECS, input, camera, application, GPU, renderer, meshes, environment lighting, shadows with post-processing, procedural surfaces and fog, the HUD font, lamps, cascades, depth of field and particles, networking, the game's pieces, a server with two clients over a bad simulated network, physics, and scene files; end-to-end keyboard, camera, walking-and-shooting, developer-UI, dedicated-server and windowed-client tests |
+| `tests/` | | doctest suites for core, jobs, assets, glTF, image-based-lighting maths, shadow maths, ECS, input, camera, application, GPU, renderer, meshes, environment lighting, shadows with post-processing, procedural surfaces and fog, the HUD font, lamps, cascades, depth of field and particles, Erebus Cradle's content, site and movement, Mission 1 played start to finish, networking, the game's pieces, a server with two clients over a bad simulated network, physics, and scene files; end-to-end keyboard, camera, walking-and-shooting, developer-UI, dedicated-server and windowed-client tests |
 | `tools/` | | `make_demo_assets.py`: writes the demo's glTF models |
 | `third_party/` | | vendored `tl::expected`, Vulkan Memory Allocator, and Jolt Physics v5.3.0 (`JoltPhysics/`: its `Jolt/` sources and MIT licence, built by `cmake/jolt`; vcpkg's `joltphysics` is used instead where it exists), Dear ImGui v1.91.9b (`imgui/`: the core, the GLFW and Vulkan backends, MIT; vcpkg's `imgui` where it exists), and miniaudio 0.11.21 (`miniaudio/`: one header, public domain or MIT-0, the same file Erebus Cradle uses; vcpkg's `miniaudio` where it exists). tinygltf, nlohmann/json and stb_image come from system packages (Linux) or vcpkg (Windows) |
 
@@ -539,6 +541,41 @@ frame: not tone mapped, not blurred, not fogged. Scenes draw theirs in
 the pillars, 3-cascade sun shadows, the far wall and sky softened by depth
 of field, dust motes in the air, and the HUD in the pixel font. V toggles
 the depth of field, G fires a shot at the wall (sparks and a dust puff).*
+
+## Erebus Cradle: Mission 1
+
+`--scene mission` plays an Erebus Cradle mission on this engine: Mission 1,
+"HOME" (`tutorial_earth.cfg`), unless `--mission ID` names another (only
+missions on the `home` site run so far). Click to take the mouse, Escape
+to let it go; WASD or the arrows move, Shift sprints, Ctrl or C crouches
+(and slides when you are running), Space jumps (and kicks off walls).
+
+![Mission 1, HOME: the bunk room, the objective, the sidearm on the bunk](docs/mission.png)
+
+*`--scene mission`: Erebus Cradle's HOME site in its procedural surfaces,
+lit by a lamp at each glowing panel; the objective and its hint in the
+pixel font. The glowing slab on the bunk is the sidearm.*
+
+How it is put together (all in `game/` except the scene, so tests can
+play it without a window):
+
+| Piece | File | What it does |
+|---|---|---|
+| Content | `game/erebus/Content.h` | Reads Erebus Cradle's `.cfg` files as they are: all 36 missions and 125 weapons. Anything it cannot read becomes a warning with the file and line (there are none in the real files). Checked line-for-line against the original's own parser. |
+| Site | `game/erebus/Site.h` | The HOME site: 176 boxes, its triggers, objectives, weapon drops and the hostiles' places. Checked part-for-part against the original. |
+| Drawing | `game/erebus/SiteRender.h` | Each part as a `MeshInstance` on one unit box in its procedural surface, and a lamp (point light) by each lit panel. |
+| Player | `game/erebus/PlayerMotor.h` | Erebus Cradle's movement with its exact numbers: walk 4.6, sprint 9.4, jump 7.2, gravity 18, slides, wall runs and wall kicks. Jolt's `CharacterController` moves the body (`verticalVelocity` lets the game own gravity). |
+| Mission | `game/erebus/MissionWorld.h` | Static Jolt boxes for the site, the triggers, objectives, pickups and the radio, as `Game.cpp` runs them. |
+| Cutscenes | `game/erebus/Cutscenes.h` | A mission's `scene` lines become a `CutsceneSequence` (also as JSON): each shot drifts halfway to the next, then cuts. |
+| Scene | `app/MissionScene.h` | Sky, sun, fog, shadows, lamps, dust; first-person camera; cutscenes; the HUD (objective, radio box, pickup note); the radio blip, pickup and objective chime, synthesised. |
+
+![The wake-up cutscene: letterbox, caption, skip prompt](docs/mission-cutscene.png)
+
+*The wake-up cutscene that opens the mission.*
+
+Not ported yet (Part 2): enemies, shooting, health, the menus and saves,
+the hub and co-op. The mission's enemies are in the site but are not
+spawned, so "clear the street" is met at once.
 
 ## Networking and the dedicated server
 
@@ -985,6 +1022,8 @@ Every failure is one `critical` line naming the step and the reason.
 | Option | Effect |
 |---|---|
 | `--scene models` / `--scene sprites` / `--scene surfaces` | the 3D scene (default), the 2D one, or Erebus Cradle's look: procedural surfaces, fog, lamps, cascaded shadows, depth of field, particles, the pixel-font HUD (F toggles the fog, V the depth of field, G fires at the wall, Tab flies) |
+| `--scene mission` | play an Erebus Cradle mission: Mission 1, HOME, by default |
+| `--mission ID` | which mission `--scene mission` plays (a file name in `cpp/content/missions`, without `.cfg`) |
 | `--model PATH` | show this glTF 2.0 file (`.gltf` or `.glb`) in the 3D scene |
 | `--environment PATH` | light the 3D scene with this HDR panorama (`.hdr`) and show it as the sky |
 | `--frames N` | exit after N frames |
