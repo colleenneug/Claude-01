@@ -545,7 +545,7 @@ std::optional<OnlineKind> peekOnline(std::span<const std::byte> packet) {
   auto in = open(packet, Kind::Online);
   if (!in) return std::nullopt;
   const u8 k = in->readU8();
-  if (!in->ok() || k < 1 || k > static_cast<u8>(OnlineKind::Notice)) return std::nullopt;
+  if (!in->ok() || k < 1 || k > static_cast<u8>(OnlineKind::Redirect)) return std::nullopt;
   return static_cast<OnlineKind>(k);
 }
 
@@ -715,6 +715,21 @@ std::optional<Notice> decodeNotice(std::span<const std::byte> packet) {
   if (!in) return std::nullopt;
   Notice m{.text = in->readString(kMaxText * 2)};
   if (!in->ok()) return std::nullopt;
+  return m;
+}
+
+std::vector<std::byte> encode(const Redirect& message) {
+  net::BitWriter out = beginOnline(OnlineKind::Redirect);
+  out.writeString(message.host, kMaxText);
+  out.writeU16(message.port);
+  return out.take();
+}
+
+std::optional<Redirect> decodeRedirect(std::span<const std::byte> packet) {
+  auto in = openOnline(packet, OnlineKind::Redirect);
+  if (!in) return std::nullopt;
+  Redirect m{.host = in->readString(kMaxText), .port = in->readU16()};
+  if (!in->ok() || m.host.empty() || m.port == 0) return std::nullopt;
   return m;
 }
 

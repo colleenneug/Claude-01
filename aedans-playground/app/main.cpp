@@ -89,7 +89,10 @@ struct Options {
   bool skipCutscenes = false;                 // --skip-cutscenes: the headless bot votes to skip
   std::filesystem::path sceneFile = "scene.json";  // --scene-file: what Ctrl+S / Ctrl+O save and load
   std::string autopilot;                      // --autopilot BODY: --scene space flies at it (headless tests)
-  bool autoEngage = false;                    // --auto-engage: --scene space presses E when in range
+  bool autoEngage = false;
+  bool online = false;                        // --online: the game finds a LAN game or hosts one
+  std::vector<std::string> peers;             // --peer HOST:PORT (repeatable): a server's overflow servers
+  bool findPeers = false;                     // --find-peers: a server looks for others on the LAN                    // --auto-engage: --scene space presses E when in range
 };
 
 void printUsage() {
@@ -177,6 +180,14 @@ Result<Options> parseOptions(std::span<char*> args) {
       auto value = nextValue();
       if (!value) return tl::unexpected(std::move(value.error()));
       options.autopilot = std::string(*value);
+    } else if (arg == "--online") {
+      options.online = true;
+    } else if (arg == "--find-peers") {
+      options.findPeers = true;
+    } else if (arg == "--peer") {
+      auto value = nextValue();
+      if (!value) return tl::unexpected(std::move(value.error()));
+      options.peers.emplace_back(*value);
     } else if (arg == "--quality") {
       auto value = nextValue();
       if (!value) return tl::unexpected(std::move(value.error()));
@@ -330,6 +341,8 @@ int main(int argc, char** argv) {
   if (options->server && erebus) {
     return app::runErebusServer({.port = options->port,
                                  .startMission = options->missionGiven ? options->mission : std::string(),
+                                 .peers = options->peers,
+                                 .findPeers = options->findPeers,
                                  .maxTicks = options->frames,
                                  .network = options->network,
                                  .contentRoot = exeDir / "assets" / "erebus"});
@@ -431,7 +444,8 @@ int main(int argc, char** argv) {
                                               {.contentRoot = exeDir / "assets" / "erebus",
                                                .saveFolder = options->saveDir.value_or(exeDir / "saves"),
                                                .slot = options->slot,
-                                               .coop = options->connect ? std::optional(client) : std::nullopt});
+                                               .coop = options->connect ? std::optional(client) : std::nullopt,
+                                               .online = options->online});
     if (!erebusGame) {
       log::critical(Category::Game, "Erebus Cradle could not start ({}): {}", describe(erebusGame.error().code),
                     erebusGame.error().message);

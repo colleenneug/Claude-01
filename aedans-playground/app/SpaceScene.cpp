@@ -160,6 +160,8 @@ void SpaceScene::fixedUpdate(const FixedStep& step, const platform::InputState& 
   }
   boostWas_ = in.boost;
   refusalT_ = std::max(0.0f, refusalT_ - dt);
+  for (BeamShown& b : beams_) b.life -= dt;
+  std::erase_if(beams_, [](const BeamShown& b) { return b.life <= 0.0f; });
 
   const bool engage = engagePressed_ || input.pressed(platform::Key::E) ||
                       (autoEngage_ && flight_.engageTarget() != nullptr);
@@ -219,6 +221,7 @@ void SpaceScene::extract(render::FrameData& frame, f64 alpha) {
                               .nearPlane = 0.5f,
                               .farPlane = kStarDistance * 1.5f};
   frame.viewProjection = camera.viewProjection(frame.viewportSize);
+  lastViewProjection_ = frame.viewProjection.value_or(glm::mat4(1.0f));
   frame.cameraPosition = eye;
   frame.sun = {.direction = kSunDirection, .colour = kSunColour, .intensity = kSunIntensity};
   frame.ambient = kAmbient;
@@ -261,6 +264,39 @@ void SpaceScene::extract(render::FrameData& frame, f64 alpha) {
                               .castsShadow = false});
     }
   }
+  // The others' ships: a hull in their ship's colour, lit at the back.
+  for (const OtherShip& o : others_) {
+    const erebus::ShipDef* def = content_->ship(o.shipId);
+    const glm::vec3 colour = def != nullptr ? def->colour : glm::vec3(0.6f, 0.65f, 0.7f);
+    const glm::mat4 at = glm::rotate(glm::translate(glm::mat4(1.0f), o.pos), -o.yaw, glm::vec3(0, 1, 0));
+    render::Material hull{.type = MaterialType::Armour, .baseColourFactor = glm::vec4(colour, 1.0f),
+                          .metallicFactor = 0.8f, .roughnessFactor = 0.35f};
+    frame.meshes.push_back({.mesh = box_, .material = hull, .transform = glm::scale(at, glm::vec3(9.0f, 2.4f, 4.0f)),
+                            .castsShadow = false});
+    frame.meshes.push_back({.mesh = box_, .material = hull,
+                            .transform = glm::scale(glm::translate(at, {-1.0f, 0.0f, 0.0f}), glm::vec3(3.0f, 0.6f, 12.0f)),
+                            .castsShadow = false});
+    render::Material engine{.type = MaterialType::Emissive, .baseColourFactor = glm::vec4(0.5f, 0.8f, 1.0f, 1.0f)};
+    engine.emissiveFactor = glm::vec3(0.5f, 0.8f, 1.0f) * 6.0f;
+    frame.meshes.push_back({.mesh = box_, .material = engine,
+                            .transform = glm::scale(glm::translate(at, {-4.8f, 0.0f, 0.0f}), glm::vec3(0.6f, 1.6f, 3.0f)),
+                            .castsShadow = false});
+  }
+  // A drop to a planet: a column of light out of it, fading.
+  for (const BeamShown& b : beams_) {
+    const f32 k = std::clamp(b.life / 6.0f, 0.0f, 1.0f);
+    render::Material light{.type = MaterialType::Emissive, .baseColourFactor = glm::vec4(1.0f, 0.85f, 0.45f, 1.0f)};
+    light.emissiveFactor = glm::vec3(1.0f, 0.85f, 0.45f) * (8.0f * k);
+    const glm::vec3 mid = b.from + b.dir * (b.length * 0.5f);
+    const glm::vec3 up = std::abs(b.dir.y) < 0.95f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+    const glm::vec3 x = glm::normalize(glm::cross(up, b.dir)), z = glm::cross(x, b.dir);
+    glm::mat4 m(1.0f);
+    m[0] = glm::vec4(x * 6.0f * k, 0.0f);
+    m[1] = glm::vec4(b.dir * b.length, 0.0f);
+    m[2] = glm::vec4(z * 6.0f * k, 0.0f);
+    m[3] = glm::vec4(mid, 1.0f);
+    frame.meshes.push_back({.mesh = box_, .material = light, .transform = m, .castsShadow = false});
+  }
   // The stars stay on the sky as you fly: always the same distance out.
   for (usize i = 0; i < stars_.size(); ++i) {
     const f32 size = kStarDistance * kStarAngularSize * starLook_[i].x;
@@ -270,8 +306,35 @@ void SpaceScene::extract(render::FrameData& frame, f64 alpha) {
   }
 }
 
+void SpaceScene::addBeam(const std::string& bodyId, const std::string& tag) {
+  for (const erebus::SpaceFlight::Body& b : flight_.bodies()) {
+    if (b.id != bodyId) continue;
+    const glm::vec3 out = glm::normalize(flight_.position() - b.pos + glm::vec3(0.0f, 1e-3f, 0.0f));
+    beams_.push_back({.from = b.pos + out * b.radius * 0.98f, .dir = out, .length = b.radius * 1.6f, .life = 6.0f, .tag = tag});
+    if (audio_ != nullptr) audio_->play(erebus::Sfx::Warp, 0.6f);
+  }
+}
+
+f32 SpaceScene::yawRadians() const noexcept { return glm::radians(yawDegrees_); }
+
 void SpaceScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
   const f32 scale = std::max(1.0f, std::round(screen.y / 360.0f));
+  // The others' tags over their ships.
+  for (const OtherShip& o : others_) {
+    const glm::vec4 clip = lastViewProjection_ * glm::vec4(o.pos + glm::vec3(0.0f, 5.0f, 0.0f), 1.0f);
+    if (clip.w <= 0.0f) continue;
+    const glm::vec2 ndc{clip.x / clip.w, clip.y / clip.w};
+    if (std::abs(ndc.x) > 1.0f || std::abs(ndc.y) > 1.0f) continue;
+    const glm::vec2 at{(ndc.x * 0.5f + 0.5f) * screen.x, (1.0f - (ndc.y * 0.5f + 0.5f)) * screen.y};
+    const f32 d = glm::length(o.pos - flight_.position());
+    hud::textCentred(overlay, std::format("{}  {:.0f}", o.tag, d), at.x, at.y, scale, {0.55f, 0.95f, 0.65f, 0.95f});
+  }
+  for (const BeamShown& b : beams_) {
+    if (b.life > 4.0f) {
+      hud::textCentred(overlay, std::format("{} DROPPED", b.tag), screen.x * 0.5f, screen.y * 0.22f, scale * 1.2f,
+                       {1.0f, 0.85f, 0.45f, 0.95f});
+    }
+  }
   const glm::vec4 bright{0.92f, 0.96f, 1.0f, 0.98f};
   const glm::vec4 dim{0.72f, 0.78f, 0.86f, 0.9f};
   const glm::vec4 go{0.55f, 0.95f, 0.65f, 0.98f};

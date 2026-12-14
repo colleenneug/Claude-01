@@ -46,6 +46,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 #include <string_view>
 
 namespace playground::app {
@@ -80,8 +81,10 @@ struct ClientOptions {
 
 struct ErebusServerOptions {
   u16 port = game::protocol::kDefaultPort;
-  u32 maxPlayers = 2;
+  u32 maxPlayers = 16;
   std::string startMission;  // "": the hideout
+  std::vector<std::string> peers;  // other servers to send players to when full ("host:port")
+  bool findPeers = false;          // look for other servers on the LAN at start
   u64 maxTicks = 0;          // 0: until Ctrl+C
   net::NetworkConditions network;
   std::filesystem::path contentRoot;  // Erebus Cradle's content folder

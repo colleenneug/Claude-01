@@ -50,6 +50,7 @@ namespace playground::game::erebus::coop {
 
 inline constexpr u16 kVersion = 1004;  // not the 2D playfield's (protocol::kVersion)
 inline constexpr u16 kDefaultPort = protocol::kDefaultPort;
+inline constexpr u16 kDiscoveryPort = protocol::kDefaultPort + 1;  // LAN discovery (net/Discovery.h), every server
 inline constexpr u32 kTickRate = protocol::kTickRate;  // 120
 inline constexpr u32 kSnapshotEveryTicks = 3;           // 40 snapshots a second
 inline constexpr u32 kMaxCommandsPerPacket = 8;         // 67 ms of redundancy
@@ -98,7 +99,13 @@ struct Place {
   friend bool operator==(const Place&, const Place&) = default;
 };
 
-enum class OnlineKind : u8 { Friends = 1, Squad = 2, Ship = 3, Roster = 4, Ships = 5, Beam = 6, Notice = 7 };
+enum class OnlineKind : u8 { Friends = 1, Squad = 2, Ship = 3, Roster = 4, Ships = 5, Beam = 6, Notice = 7, Redirect = 8 };
+
+// server: this one is full; play on that one instead (multiple servers).
+struct Redirect {
+  std::string host;
+  u16 port = 0;
+};
 
 // client: the tags on your friends list (the account's).
 struct Friends {
@@ -180,6 +187,8 @@ struct Launch {
 [[nodiscard]] std::optional<Ships> decodeShips(std::span<const std::byte> packet);
 [[nodiscard]] std::optional<Beam> decodeBeam(std::span<const std::byte> packet);
 [[nodiscard]] std::optional<Notice> decodeNotice(std::span<const std::byte> packet);
+[[nodiscard]] std::vector<std::byte> encode(const Redirect& message);
+[[nodiscard]] std::optional<Redirect> decodeRedirect(std::span<const std::byte> packet);
 
 [[nodiscard]] std::vector<std::byte> encode(const Hello& message);
 [[nodiscard]] std::vector<std::byte> encode(const Welcome& message);

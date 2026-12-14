@@ -71,6 +71,17 @@ class SpaceScene final : public Scene {
   // E in range of somewhere the ship can go, since the last call.
   [[nodiscard]] std::optional<Departure> takeDeparture();
   [[nodiscard]] const game::erebus::SpaceFlight& flight() const noexcept { return flight_; }
+  // Online: the other players' ships (drawn with their tags), and a drop
+  // to a planet (a beam from it, for a few seconds).
+  struct OtherShip {
+    std::string tag, shipId;
+    glm::vec3 pos{0.0f};
+    f32 yaw = 0.0f;
+  };
+  void setOtherShips(std::vector<OtherShip> ships) { others_ = std::move(ships); }
+  void addBeam(const std::string& bodyId, const std::string& tag);
+  // Where the ship is and which way it faces (to send to the server).
+  [[nodiscard]] f32 yawRadians() const noexcept;
 
  private:
   SpaceScene(render::Renderer& renderer, platform::Window& window,
@@ -102,6 +113,14 @@ class SpaceScene final : public Scene {
   bool autoEngage_ = false;
   class ErebusAudio* audio_ = nullptr;
   bool boostWas_ = false;
+  std::vector<OtherShip> others_;
+  struct BeamShown {
+    glm::vec3 from{0.0f}, dir{0.0f, 1.0f, 0.0f};
+    f32 length = 0.0f, life = 0.0f;
+    std::string tag;
+  };
+  std::vector<BeamShown> beams_;
+  glm::mat4 lastViewProjection_{1.0f};
   u64 frames_ = 0;
   f32 topSpeedSeen_ = 0.0f;
 };

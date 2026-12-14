@@ -66,6 +66,9 @@ Result<std::unique_ptr<ErebusGame>> ErebusGame::create(render::Renderer& rendere
   log::info(Category::Game, "Erebus Cradle: {} missions, {} doctrines, saves in {}", game->content_->missions().size(),
             game->content_->classes().size(), desc.saveFolder.string());
   game->coopAddress_ = desc.coop;
+  game->saveFolder_ = desc.saveFolder;
+  game->onlineMode_ = desc.online;
+  if (auto account = erebus::loadAccount(desc.saveFolder)) game->account_ = std::move(*account);
   if (desc.slot) {
     if (*desc.slot < 1 || *desc.slot > erebus::ProfileStore::kSlots) {
       return fail(Errc::InvalidArgument, "--slot expects 1..{}, got {}", erebus::ProfileStore::kSlots, *desc.slot);
@@ -79,6 +82,8 @@ ErebusGame::~ErebusGame() {
   space_.reset();
   place_.reset();  // it draws the co-op client's world: gone before the client is
   if (coop_) coop_->disconnect(300);
+  coop_.reset();
+  if (hosted_) hosted_->shutdown(300);
 }
 
 // ------------------------------------------------------------------ places
@@ -111,18 +116,30 @@ void ErebusGame::pickSlot(u32 slot) {
 }
 
 void ErebusGame::enterGame() {
-  if (coopAddress_) joinServer();
+  if (coopAddress_ || onlineMode_) joinServer();
   else go(erebus::afterSlot(profile_, *content_));
 }
 
 // ------------------------------------------------------------------ co-op
 
 void ErebusGame::joinServer() {
+  ensureAccount();
+  if (!coopAddress_ && !findOrHost()) return;
+  // Where the record is, as the server's words.
+  const erebus::Destination d = erebus::afterSlot(profile_, *content_);
+  using Where = erebus::coop::Go::Where;
+  const erebus::coop::Go start{.where = d.place == erebus::Destination::Place::Mission ? Where::Mission
+                                        : d.place == erebus::Destination::Place::Space  ? Where::Space
+                                                                                         : Where::Station,
+                               .id = d.where};
   auto client = erebus::CoopClient::connect(*content_, &jobs_,
                                             {.host = coopAddress_->host,
                                              .port = coopAddress_->port,
                                              .loadout = erebus::loadoutFor(profile_, *content_),
-                                             .network = coopAddress_->network});
+                                             .network = coopAddress_->network,
+                                             .tag = account_.tag,
+                                             .start = start,
+                                             .friends = account_.friends});
   if (!client) {
     notice("CO-OP - COULD NOT CONNECT", client.error().message);
     return;
@@ -156,6 +173,17 @@ void ErebusGame::followServer() {
   place_.reset();  // before the world it draws goes
   coop_->adoptPlace();
   const erebus::coop::Place& at = coop_->place();
+  if (at.space) {  // out in the ship, over the planet we dropped to (or off the Cradle)
+    inMission_ = false;
+    if (!startSpace(lastBody_)) {
+      leaveServer("could not show space");
+      return;
+    }
+    window_.setCursorCaptured(!debrief);
+    screen_ = debrief ? Screen::Debrief : Screen::Playing;
+    return;
+  }
+  space_.reset();
   auto scene = MissionScene::create(renderer_, window_, jobs_, sound_, {.content = content_, .coop = coop_.get()});
   if (!scene) {
     leaveServer(std::format("could not show \"{}\": {}", at.id, scene.error().message));
@@ -203,6 +231,10 @@ bool ErebusGame::startSpace(const std::string& nearBody) {
 // E in range of somewhere, in the ship (main.cpp's engage).
 void ErebusGame::depart(const Departure& d) {
   save();
+  if (coop_) {
+    departOnline(d);
+    return;
+  }
   switch (d.kind) {
     case Departure::Kind::Dock:  // inside the Cradle on foot
       if (!startStation(d.where.empty() ? "cradle" : d.where)) startSpace(d.bodyId);
@@ -283,6 +315,11 @@ void ErebusGame::openTerminal(const std::string& id) {
   if (id == "airlock") {
     if (canUndockHere()) {
       save();
+      if (coop_) {
+        lastBody_ = station_ == "kourou" ? "earth" : "";
+        coop_->requestGo({.where = erebus::coop::Go::Where::Space});
+        return;
+      }
       startSpace(station_ == "kourou" ? "earth" : "");
     } else {
       notice("AIRLOCK - SEALED", "No ship issued. Finish the campaign - THE CONDUCTOR - and one will be.");
@@ -332,11 +369,16 @@ void ErebusGame::notice(std::string heading, std::string body) {
 // ------------------------------------------------------------------ frames
 
 void ErebusGame::fixedUpdate(const FixedStep& step, const platform::InputState& input) {
+  if (hosted_) {  // the game this one hosts, a tick at a time
+    hosted_->pumpNetwork(0);
+    hosted_->step();
+  }
   if (coop_) {
     // The server's world goes on whatever screen is up: the place steps
     // every tick (with no input behind a menu), and so does the client.
     static const platform::InputState kNoInput;
     if (place_) place_->fixedUpdate(step, screen_ == Screen::Playing ? input : kNoInput);
+    else if (space_) stepOnlineSpace(step, screen_ == Screen::Playing ? input : kNoInput);
     else coop_->step({}, false);
     if (coop_->state() == erebus::CoopState::Rejected || coop_->state() == erebus::CoopState::Disconnected) {
       leaveServer(coop_->failure());
@@ -356,6 +398,22 @@ void ErebusGame::fixedUpdate(const FixedStep& step, const platform::InputState& 
 }
 
 void ErebusGame::update(const FrameTime& time, const platform::InputState& input) {
+  for (Toast& t : toasts_) t.life -= static_cast<f32>(time.deltaSeconds);
+  std::erase_if(toasts_, [](const Toast& t) { return t.life <= 0.0f; });
+  if (coop_) {
+    for (std::string& n : coop_->takeNotices()) toast(std::move(n));
+    if (input.pressed(platform::Key::F2) && (screen_ == Screen::Playing || screen_ == Screen::Social)) {
+      if (screen_ == Screen::Social) {
+        screen_ = Screen::Playing;
+        window_.setCursorCaptured(true);
+      } else {
+        screen_ = Screen::Social;
+        socialCursor_ = 0;
+        window_.setCursorCaptured(false);
+      }
+      return;
+    }
+  }
   switch (screen_) {
     case Screen::SlotSelect:
     case Screen::ConfirmDelete: updateSlotSelect(input); break;
@@ -403,6 +461,7 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
       break;
     case Screen::Hub: updateHub(input); break;
     case Screen::Talk: updateTalk(input); break;
+    case Screen::Social: updateSocial(input); break;
     case Screen::Notice:
       if (pressedAny(input, {platform::Key::Enter, platform::Key::Space, platform::Key::Escape})) {
         screen_ = place_ || space_ ? Screen::Playing : Screen::SlotSelect;
@@ -434,6 +493,7 @@ void ErebusGame::updateSlotSelect(const platform::InputState& input) {
   if (input.pressed(Key::Up)) cursor_ = (cursor_ + erebus::ProfileStore::kSlots - 1) % erebus::ProfileStore::kSlots;
   if (input.pressed(Key::Down)) cursor_ = (cursor_ + 1) % erebus::ProfileStore::kSlots;
   if (input.pressed(Key::D) && slots_[cursor_]) screen_ = Screen::ConfirmDelete;
+  if (input.pressed(Key::O) && !coopAddress_) onlineMode_ = !onlineMode_;
   if (pressedAny(input, {Key::Enter, Key::Space})) pickSlot(cursor_);
 }
 
@@ -491,6 +551,7 @@ void ErebusGame::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     case Screen::Debrief: drawDebrief(overlay, screen); break;
     case Screen::Hub: drawHub(overlay, screen); break;
     case Screen::Talk: drawTalk(overlay, screen); break;
+    case Screen::Social: drawSocial(overlay, screen); break;
     case Screen::Notice: drawNotice(overlay, screen); break;
     case Screen::Connecting: drawConnecting(overlay, screen); break;
     case Screen::Playing:
@@ -500,6 +561,7 @@ void ErebusGame::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
       }
       break;
   }
+  drawToasts(overlay, screen);
 }
 
 void ErebusGame::drawSlotSelect(render::OverlayList& overlay, glm::vec2 screen) const {
@@ -531,6 +593,11 @@ void ErebusGame::drawSlotSelect(render::OverlayList& overlay, glm::vec2 screen) 
     hud::textCentred(overlay, std::format("DELETE RECORD {}?  Y / N", cursor_ + 1), cx, bottom, 3.0f, kBad);
   } else {
     hud::textCentred(overlay, "1 2 3 OR UP DOWN AND ENTER  -  D DELETES  -  ESCAPE QUITS", cx, bottom, 2.0f, kDim);
+    const std::string online = coopAddress_ ? std::format("ONLINE: {}:{}", coopAddress_->host, coopAddress_->port)
+                               : onlineMode_ ? std::string("O  ONLINE - ON  (FINDS A GAME ON YOUR NETWORK, OR HOSTS ONE)")
+                                             : std::string("O  ONLINE - OFF  (PLAY ALONE)");
+    hud::textCentred(overlay, online, cx, bottom + 30.0f, 2.0f, onlineMode_ || coopAddress_ ? kGood : kDim);
+    if (!account_.tag.empty()) hud::textCentred(overlay, "GAMER TAG  " + account_.tag, cx, bottom + 56.0f, 2.0f, kDim);
   }
 }
 
@@ -621,6 +688,11 @@ void ErebusGame::drawConnecting(render::OverlayList& overlay, glm::vec2 screen) 
 }
 
 void ErebusGame::logSummary() {
+  if (hosted_) {
+    log::info(Category::Game, "hosted online game: {} joined, {} left, {} copies of places opened, {} snapshots",
+              hosted_->stats().joined, hosted_->stats().left, hosted_->stats().instancesOpened,
+              hosted_->stats().snapshotsSent);
+  }
   if (space_) space_->logSummary();
   if (place_) place_->logSummary();
   if (coop_) {

@@ -221,7 +221,8 @@ int runErebusServer(const ErebusServerOptions& options) {
   }
   auto started = game::erebus::CoopServer::start(*content, nullptr,
                                                  {.port = options.port, .maxPlayers = options.maxPlayers,
-                                                  .startMission = options.startMission, .network = options.network});
+                                                  .startMission = options.startMission, .network = options.network,
+                                                  .peers = options.peers, .findPeers = options.findPeers});
   if (!started) {
     log::critical(Category::Net, "co-op server could not start: {}", started.error().message);
     return 1;
@@ -238,14 +239,16 @@ int runErebusServer(const ErebusServerOptions& options) {
     for (u32 i = 0; i < plan.steps; ++i) server.step();
     if (Clock::now() - lastStatus >= std::chrono::seconds(5)) {
       lastStatus = Clock::now();
-      const game::erebus::MissionWorld& world = server.world();
-      log::info(Category::Game, "co-op server: tick {}, {} player(s), {} \"{}\", {} Cyber(s) standing, objective {}/{}",
-                server.tick(), server.playerCount(), server.place().station ? "station" : "mission",
-                server.place().id, world.hostilesLeft(), world.objectiveIndex(), world.site().objectives.size());
-      for (const game::erebus::Operative& op : world.operatives()) {
-        if (op.out) continue;
-        log::info(Category::Game, "  {} at ({:.1f}, {:.1f}, {:.1f}), {:.0f} hp, {} kill(s)", op.name, op.feet.x,
-                  op.feet.y, op.feet.z, op.hp, op.kills);
+      log::info(Category::Game, "online server: tick {}, {} player(s) in {} cop{} of places", server.tick(),
+                server.playerCount(), server.instanceCount(), server.instanceCount() == 1 ? "y" : "ies");
+      for (const auto& in : server.instances()) {
+        log::info(Category::Game, "  {} \"{}\" copy {}: {} player(s), {} Cyber(s) standing", in.place.station ? "station" : "mission",
+                  in.place.id, in.place.instance, in.players, in.world->hostilesLeft());
+        for (const game::erebus::Operative& op : in.world->operatives()) {
+          if (op.out || op.name.empty()) continue;
+          log::info(Category::Game, "    {} at ({:.1f}, {:.1f}, {:.1f}), {:.0f} hp, {} kill(s)", op.name, op.feet.x,
+                    op.feet.y, op.feet.z, op.hp, op.kills);
+        }
       }
     }
   }

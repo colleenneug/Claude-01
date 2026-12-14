@@ -43,6 +43,7 @@
 #include "playground/game/Prediction.h"
 #include "playground/game/erebus/CoopProtocol.h"
 #include "playground/game/erebus/MissionWorld.h"
+#include "playground/net/Discovery.h"
 #include "playground/net/Host.h"
 
 #include <array>
@@ -79,6 +80,11 @@ struct CoopServerDesc {
   std::string startMission;       // where a player with no say starts ("" the Kourou hideout)
   net::NetworkConditions network;
   std::string name = "EREBUS SERVER";  // what LAN discovery shows
+  bool lanBeacon = true;               // answer LAN discovery (on coop::kDiscoveryPort)
+  // Other servers to send players to when this one is full ("host:port"),
+  // and whether to look for more on the LAN at start (multiple servers).
+  std::vector<std::string> peers;
+  bool findPeers = false;
 };
 
 struct CoopServerStats {
@@ -185,6 +191,12 @@ class CoopServer {
   u32 tick_ = 0, nextInstance_ = 1, nextSerial_ = 1, nextClient_ = 1, nextSquad_ = 1;
   std::array<i32, 2> tuningScore_{};
   CoopServerStats stats_;
+  std::unique_ptr<net::LanBeacon> beacon_;
+  struct Peer {
+    std::string host;
+    u16 port = 0;
+  };
+  std::vector<Peer> peers_;
 };
 
 // --------------------------------------------------------------- client
@@ -242,6 +254,9 @@ class CoopClient {
   [[nodiscard]] std::vector<std::string> takeNotices() { return std::exchange(notices_, {}); }
   [[nodiscard]] bool inSpace() const noexcept { return place_.space; }
   [[nodiscard]] const std::string& tag() const noexcept { return roster_.you.empty() ? desc_.tag : roster_.you; }
+  // Where the client is connected (a full server can send it elsewhere).
+  [[nodiscard]] const std::string& serverHost() const noexcept { return desc_.host; }
+  [[nodiscard]] u16 serverPort() const noexcept { return desc_.port; }
   void disconnect(u32 waitMs);
 
   [[nodiscard]] CoopState state() const noexcept { return state_; }
@@ -286,6 +301,7 @@ class CoopClient {
 
   std::unique_ptr<MissionWorld> world_, pending_;
   bool pendingReady_ = false;
+  bool redirected_ = false;
   coop::Roster roster_;
   std::vector<coop::ShipSeen> ships_;
   std::vector<coop::Beam> beams_;

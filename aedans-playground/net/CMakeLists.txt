@@ -3,6 +3,7 @@
 # PRIVATE, so no ENet or socket header reaches anything that uses this.
 add_library(playground_net STATIC
   src/BitStream.cpp
+  src/Discovery.cpp
   src/Host.cpp
   src/Quantize.cpp)
 add_library(playground::net ALIAS playground_net)

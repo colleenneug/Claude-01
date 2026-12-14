@@ -46,6 +46,7 @@
 
 #include "playground/audio/AudioEngine.h"
 #include "playground/core/Result.h"
+#include "playground/game/erebus/Account.h"
 #include "playground/game/erebus/Campaign.h"
 #include "playground/game/erebus/Content.h"
 #include "playground/game/erebus/Coop.h"
@@ -72,6 +73,7 @@ struct ErebusGameDesc {
   std::filesystem::path saveFolder;   // where save1.dat .. save3.dat live
   std::optional<u32> slot;            // 1..3: skip the slot screen and play that record
   std::optional<ClientOptions> coop;  // play on this co-op server (--connect HOST --scene erebus)
+  bool online = false;                // --online: find a game on the LAN, or host one (O on the slot screen)
 };
 
 class ErebusGame final : public Scene {
@@ -91,7 +93,7 @@ class ErebusGame final : public Scene {
   [[nodiscard]] bool consumesEscape() const override;
 
  private:
-  enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Connecting, Playing, Debrief, Hub, Notice, Talk };
+  enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Connecting, Playing, Debrief, Hub, Notice, Talk, Social };
   enum class HubTab : u8 { Route, Gear, Contracts, Upgrades, Appraisal, Shipyard };
   // One line of a post's list (ErebusPosts.cpp).
   struct HubLine {
@@ -122,6 +124,16 @@ class ErebusGame final : public Scene {
   // Banks what the mission did into the record's bounties (the tally).
   void bankBounties(const game::erebus::MissionWorld& world, usize player);
   void ui(game::erebus::Sfx s);  // a menu's click (nothing without sound)
+  // Online (ErebusOnline.cpp): the account, finding or hosting a game, the
+  // social screen (F2), the server's notices, space with the others.
+  void ensureAccount();
+  [[nodiscard]] bool findOrHost();
+  void updateSocial(const platform::InputState& input);
+  void drawSocial(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawToasts(render::OverlayList& overlay, glm::vec2 screen) const;
+  void stepOnlineSpace(const FixedStep& step, const platform::InputState& input);
+  void departOnline(const Departure& d);
+  void toast(std::string text);
 
   // Places.
   void pickSlot(u32 slot);
@@ -179,6 +191,16 @@ class ErebusGame final : public Scene {
 
   std::optional<ClientOptions> coopAddress_;
   std::unique_ptr<game::erebus::CoopClient> coop_;  // place_ draws its world: ~ErebusGame drops place_ first
+  std::unique_ptr<game::erebus::CoopServer> hosted_;  // a game this one hosts (online, nobody found)
+  game::erebus::Account account_;
+  std::filesystem::path saveFolder_;
+  bool onlineMode_ = false;
+  u32 socialCursor_ = 0;
+  struct Toast {
+    std::string text;
+    f32 life = 0.0f;
+  };
+  std::vector<Toast> toasts_;
 
   u32 missionsPlayed_ = 0, missionsCompleted_ = 0, saves_ = 0;
 };

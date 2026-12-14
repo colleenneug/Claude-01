@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <format>
 
 #include <glm/geometric.hpp>
@@ -65,6 +66,25 @@ Result<std::unique_ptr<CoopServer>> CoopServer::start(const ContentLibrary& cont
   const coop::Go first = desc.startMission.empty() ? coop::Go{.where = coop::Go::Where::Station, .id = kHub}
                                                    : coop::Go{.where = coop::Go::Where::Mission, .id = desc.startMission};
   if (auto in = server->openInstance(first, 0, 0); !in) return tl::unexpected(in.error());
+  if (desc.lanBeacon) {
+    if (auto beacon = net::LanBeacon::open(coop::kDiscoveryPort)) server->beacon_ = std::move(*beacon);
+    else log::warn(Category::Net, "online: not answering LAN discovery: {}", beacon.error().message);
+  }
+  for (const std::string& p : desc.peers) {
+    const usize colon = p.rfind(':');
+    const u16 port = colon == std::string::npos ? coop::kDefaultPort : static_cast<u16>(std::atoi(p.c_str() + colon + 1));
+    server->peers_.push_back({.host = p.substr(0, colon), .port = port});
+  }
+  if (desc.findPeers) {
+    if (auto found = net::findLanServers(coop::kDiscoveryPort, 400)) {
+      for (const net::LanServer& s : *found) {
+        if (s.info.gamePort == server->port() && (s.host == "127.0.0.1" || s.info.name == desc.name)) continue;
+        server->peers_.push_back({.host = s.host, .port = s.info.gamePort});
+        log::info(Category::Net, "online: another server on the LAN: \"{}\" at {}:{}", s.info.name, s.host,
+                  s.info.gamePort);
+      }
+    }
+  }
   log::info(Category::Net, "online server \"{}\": protocol {}, UDP port {}, up to {} players, {} to a copy of a place",
             desc.name, coop::kVersion, server->port(), desc.maxPlayers, coop::kMaxPlayers);
   return server;
@@ -321,6 +341,10 @@ void CoopServer::sendNotice(const Client& client, std::string text) {
 }
 
 void CoopServer::pumpNetwork(u32 timeoutMs) {
+  if (beacon_) {
+    beacon_->poll({.name = desc_.name, .gamePort = port(), .players = static_cast<u32>(playerCount()),
+                   .capacity = desc_.maxPlayers});
+  }
   for (const net::Event& e : host_.service(timeoutMs)) {
     switch (e.type) {
       case net::EventType::Connected:
@@ -471,7 +495,8 @@ void CoopServer::onOnline(Client& client, const net::Packet& packet) {
     case coop::OnlineKind::Roster:
     case coop::OnlineKind::Ships:
     case coop::OnlineKind::Beam:
-    case coop::OnlineKind::Notice: ++stats_.malformed; return;
+    case coop::OnlineKind::Notice:
+    case coop::OnlineKind::Redirect: ++stats_.malformed; return;
   }
 }
 
@@ -482,6 +507,14 @@ void CoopServer::onHello(Client& client, const coop::Hello& hello) {
               coop::kVersion);
     (void)host_.send(client.peer, reliable(protocol::encode(protocol::Reject{
                                       .reason = protocol::RejectReason::VersionMismatch, .serverVersion = coop::kVersion})));
+    host_.disconnectAfterSending(client.peer);
+    return;
+  }
+  if (playerCount() >= desc_.maxPlayers && !peers_.empty()) {
+    // Full here: on to another server (the next one along, in turn).
+    const Peer& to = peers_[stats_.rejected++ % peers_.size()];
+    log::info(Category::Net, "online: full - sending \"{}\" to {}:{}", hello.loadout.name, to.host, to.port);
+    (void)host_.send(client.peer, reliable(coop::encode(coop::Redirect{.host = to.host, .port = to.port})));
     host_.disconnectAfterSending(client.peer);
     return;
   }
@@ -669,7 +702,7 @@ CoopClient::~CoopClient() = default;
 
 Result<std::unique_ptr<CoopClient>> CoopClient::connect(const ContentLibrary& content, JobSystem* jobs,
                                                         const CoopClientDesc& desc) {
-  auto host = net::Host::client();
+  auto host = net::Host::client(2);  // two: a full server can send us on to another
   if (!host) return tl::unexpected(std::move(host.error()));
   host->simulate(desc.network);
   std::unique_ptr<CoopClient> client(new CoopClient(content, jobs, std::move(*host), desc));
@@ -701,6 +734,7 @@ void CoopClient::pumpNetwork() {
         if (!desc_.friends.empty()) setFriends(desc_.friends);
         break;
       case net::EventType::Disconnected:
+        if (redirected_ && e.peer != server_) break;  // the full server's goodbye: the next one is coming
         if (state_ != CoopState::Rejected) {
           state_ = CoopState::Disconnected;
           if (failure_.empty()) failure_ = "the server went away (or could not be reached)";
@@ -793,6 +827,23 @@ void CoopClient::onOnline(const net::Packet& packet) {
       if (auto m = coop::decodeNotice(packet.bytes())) {
         log::info(Category::Net, "online: {}", m->text);
         notices_.push_back(std::move(m->text));
+      }
+      return;
+    case coop::OnlineKind::Redirect:
+      if (auto m = coop::decodeRedirect(packet.bytes())) {
+        // This server is full: on to the one it names, as the same player.
+        log::info(Category::Net, "online: {}:{} is full, going to {}:{}", desc_.host, desc_.port, m->host, m->port);
+        desc_.host = m->host;
+        desc_.port = m->port;
+        auto peer = host_.connect(m->host, m->port);
+        if (!peer) {
+          state_ = CoopState::Disconnected;
+          failure_ = std::format("the server was full and {}:{} could not be reached", m->host, m->port);
+          return;
+        }
+        server_ = *peer;
+        state_ = CoopState::Connecting;
+        redirected_ = true;
       }
       return;
     case coop::OnlineKind::Friends:
