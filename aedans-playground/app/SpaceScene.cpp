@@ -1,0 +1,309 @@
+// =============================================================================
+//  SpaceScene.cpp — open space (SpaceScene.h).
+// =============================================================================
+
+#include "SpaceScene.h"
+
+#include "playground/core/Log.h"
+#include "playground/engine/Camera.h"
+#include "playground/render/Overlay.h"
+#include "playground/render/Primitives.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <numbers>
+
+#include <glm/ext/matrix_transform.hpp>
+#include <glm/trigonometric.hpp>
+
+namespace playground::app {
+namespace {
+
+using log::Category;
+using render::MaterialType;
+namespace erebus = game::erebus;
+namespace hud = render::overlay;
+
+// Space::sunDirection_ and its light (../cpp/src/Space.h).
+const glm::vec3 kSunDirection = glm::normalize(glm::vec3(-0.45f, -0.25f, -0.86f));
+constexpr glm::vec3 kSunColour{1.0f, 0.95f, 0.88f};
+constexpr f32 kSunIntensity = 3.4f;
+constexpr glm::vec3 kAmbient{0.012f, 0.014f, 0.022f};
+constexpr f32 kLookDegreesPerPixel = 0.09f;
+constexpr f32 kPitchLimit = 89.0f;
+constexpr f32 kFovDegrees = 70.0f;
+// The stars: Space::starCount_ of them, on a sphere far beyond anything that
+// can be flown to, each a constant few pixels whatever the distance.
+constexpr u32 kStarCount = 3000;
+constexpr f32 kStarDistance = 60000.0f;
+constexpr f32 kStarAngularSize = 0.00055f;  // radians across: about a pixel at 70 degrees
+
+render::Material planetSurface(const erebus::SpaceFlight::Body& b) {
+  render::Material m{.type = MaterialType::Planet, .baseColourFactor = glm::vec4(b.tint, 1.0f),
+                     .metallicFactor = 0.0f, .roughnessFactor = 0.95f};
+  m.secondaryColour = b.tint2;
+  m.capExtent = b.capExtent;
+  return m;
+}
+
+}  // namespace
+
+Result<std::unique_ptr<SpaceScene>> SpaceScene::create(render::Renderer& renderer, platform::Window& window,
+                                                       const SpaceSceneDesc& desc) {
+  if (!desc.content) return fail(Errc::InvalidArgument, "space: no content");
+  std::unique_ptr<SpaceScene> scene(new SpaceScene(renderer, window, desc.content));
+  if (Status s = scene->build(desc); !s) return tl::unexpected(std::move(s.error()));
+  return scene;
+}
+
+SpaceScene::~SpaceScene() {
+  if (sphere_.valid()) renderer_.destroyMesh(sphere_);
+  if (box_.valid()) renderer_.destroyMesh(box_);
+}
+
+Status SpaceScene::build(const SpaceSceneDesc& desc) {
+  if (flight_.empty()) return fail(Errc::InvalidArgument, "space: no planets in content/planets - nowhere to fly");
+  // Out here the environment is all but black: the only light is the sun.
+  if (Status s = renderer_.setEnvironment(render::ProceduralSky{.zenith = {0.0016f, 0.0018f, 0.0035f},
+                                                                .horizon = {0.0016f, 0.0018f, 0.0035f},
+                                                                .ground = {0.0016f, 0.0018f, 0.0035f},
+                                                                .sunDirection = kSunDirection,
+                                                                .glowColour = kSunColour,
+                                                                .glowStrength = 0.4f},
+                                          {});
+      !s) {
+    return s;
+  }
+  auto sphere = renderer_.createMesh(render::sphere(1.0f, 32, 48), "space planet");
+  if (!sphere) return tl::unexpected(sphere.error());
+  sphere_ = *sphere;
+  auto box = renderer_.createMesh(render::box(1.0f, 1.0f, 1.0f), "space station part");
+  if (!box) return tl::unexpected(box.error());
+  box_ = *box;
+
+  flight_.setShip(desc.shipId.empty() ? nullptr : content_->ship(desc.shipId));
+  flight_.placeNear(desc.nearBody);
+  previousPosition_ = flight_.position();
+
+  // Stars scattered over the whole sky (Space::buildStars' seed, so it is the
+  // same sky every time), each with its own size and brightness.
+  u32 seed = 1771u;
+  auto next = [&seed]() {
+    seed = seed * 1664525u + 1013904223u;
+    return static_cast<f32>(seed >> 8) / 16777216.0f;
+  };
+  stars_.reserve(kStarCount);
+  starLook_.reserve(kStarCount);
+  while (stars_.size() < kStarCount) {
+    const glm::vec3 d{next() * 2.0f - 1.0f, next() * 2.0f - 1.0f, next() * 2.0f - 1.0f};
+    const f32 len = glm::length(d);
+    if (len < 0.05f || len > 1.0f) continue;
+    stars_.push_back(d / len);
+    starLook_.push_back({0.6f + std::pow(next(), 3.0f) * 2.6f, next()});
+  }
+
+  autopilot_ = desc.autopilot;
+  autoEngage_ = desc.autoEngage;
+  if (desc.captureMouse) window_.setCursorCaptured(true);
+  log::info(Category::Game, "space: {} destination(s), ship {}", flight_.bodies().size(),
+            flight_.ship() ? flight_.ship()->name : std::string("(defaults)"));
+  return {};
+}
+
+glm::vec3 SpaceScene::lookDirection() const noexcept {
+  const f32 yaw = glm::radians(yawDegrees_), pitch = glm::radians(pitchDegrees_);
+  return glm::normalize(glm::vec3(std::cos(yaw) * std::cos(pitch), std::sin(pitch), std::sin(yaw) * std::cos(pitch)));
+}
+
+std::optional<Departure> SpaceScene::departureFor(const erebus::SpaceFlight::Body& body) const {
+  if (body.isStation) return Departure{.kind = Departure::Kind::Dock, .bodyId = body.id, .where = "cradle"};
+  if (!body.hub.empty()) return Departure{.kind = Departure::Kind::Hub, .bodyId = body.id, .where = body.hub};
+  if (!body.missionId.empty()) return Departure{.kind = Departure::Kind::Land, .bodyId = body.id, .where = body.missionId};
+  return std::nullopt;
+}
+
+void SpaceScene::fixedUpdate(const FixedStep& step, const platform::InputState& input) {
+  const auto dt = static_cast<f32>(step.deltaSeconds);
+  time_ += step.deltaSeconds;
+  previousPosition_ = flight_.position();
+  erebus::FlightInput in{.forward = lookDirection(),
+                         .thrust = input.down(platform::Key::W),
+                         .brake = input.down(platform::Key::S),
+                         .left = input.down(platform::Key::A),
+                         .right = input.down(platform::Key::D),
+                         .rise = input.down(platform::Key::Space),
+                         .sink = input.down(platform::Key::LeftControl),
+                         .boost = input.down(platform::Key::LeftShift)};
+  // Headless: steer at the named body, full ahead (EREBUS_SPACE_AUTOPILOT).
+  if (!autopilot_.empty()) {
+    for (const erebus::SpaceFlight::Body& b : flight_.bodies()) {
+      if (b.id != autopilot_) continue;
+      const glm::vec3 to = glm::normalize(b.pos - flight_.position());
+      yawDegrees_ = glm::degrees(std::atan2(to.z, to.x));
+      pitchDegrees_ = glm::degrees(std::asin(std::clamp(to.y, -1.0f, 1.0f)));
+      in.forward = to;
+      in.thrust = true;
+    }
+  }
+  flight_.step(dt, in);
+  topSpeedSeen_ = std::max(topSpeedSeen_, flight_.speed());
+  refusalT_ = std::max(0.0f, refusalT_ - dt);
+
+  const bool engage = engagePressed_ || input.pressed(platform::Key::E) ||
+                      (autoEngage_ && flight_.engageTarget() != nullptr);
+  engagePressed_ = false;
+  if (!engage || departure_) return;
+  const erebus::SpaceFlight::Body* target = flight_.engageTarget();
+  if (target == nullptr) return;
+  if (!flight_.withinReach(*target)) {
+    refusal_ = std::format("{} IS BEYOND THIS SHIP'S REACH", target->name);
+    refusalT_ = 3.0f;
+    return;
+  }
+  departure_ = departureFor(*target);
+  if (!departure_) {
+    refusal_ = "NOWHERE TO PUT DOWN THERE";
+    refusalT_ = 3.0f;
+  }
+}
+
+void SpaceScene::update(const FrameTime& /*time*/, const platform::InputState& input) {
+  if (!window_.cursorCaptured() && input.pressed(platform::MouseButton::Left)) {
+    window_.setCursorCaptured(true);
+    haveLastMouse_ = false;
+  } else if (window_.cursorCaptured() && input.pressed(platform::Key::Escape)) {
+    window_.setCursorCaptured(false);
+  }
+  if (input.pressed(platform::Key::E)) engagePressed_ = true;
+  const glm::vec2 mouse{static_cast<f32>(input.mouseX()), static_cast<f32>(input.mouseY())};
+  if (window_.cursorCaptured() && haveLastMouse_) {
+    const glm::vec2 moved = mouse - lastMouse_;
+    yawDegrees_ += moved.x * kLookDegreesPerPixel;
+    pitchDegrees_ = std::clamp(pitchDegrees_ - moved.y * kLookDegreesPerPixel, -kPitchLimit, kPitchLimit);
+  }
+  lastMouse_ = mouse;
+  haveLastMouse_ = window_.cursorCaptured();
+}
+
+bool SpaceScene::consumesEscape() const { return window_.cursorCaptured(); }
+
+std::optional<Departure> SpaceScene::takeDeparture() {
+  std::optional<Departure> out;
+  out.swap(departure_);
+  return out;
+}
+
+void SpaceScene::extract(render::FrameData& frame, f64 alpha) {
+  ++frames_;
+  const glm::vec3 eye = glm::mix(previousPosition_, flight_.position(), static_cast<f32>(alpha));
+  const engine::Camera camera{.projection = engine::Projection::Perspective,
+                              .position = eye,
+                              .target = eye + lookDirection(),
+                              .up = {0.0f, 1.0f, 0.0f},
+                              .fovY = glm::radians(kFovDegrees),
+                              .nearPlane = 0.5f,
+                              .farPlane = kStarDistance * 1.5f};
+  frame.viewProjection = camera.viewProjection(frame.viewportSize);
+  frame.cameraPosition = eye;
+  frame.sun = {.direction = kSunDirection, .colour = kSunColour, .intensity = kSunIntensity};
+  frame.ambient = kAmbient;
+  frame.environmentIntensity = 0.0f;  // the probe is a lit room; out here only the sun lights things
+  frame.drawSky = true;               // near-black, with the sun's disk
+  frame.fog.enabled = false;
+  frame.shadows.enabled = false;
+  frame.toneMap = render::ToneMap::Aces;
+  frame.exposure = 1.2f;
+  frame.bloom = {.enabled = true, .threshold = 1.2f, .knee = 0.6f, .strength = 0.15f};
+
+  const f32 t = static_cast<f32>(time_);
+  for (const erebus::SpaceFlight::Body& b : flight_.bodies()) {
+    if (!b.isStation) {
+      const glm::mat4 m = glm::scale(glm::translate(glm::mat4(1.0f), b.pos), glm::vec3(b.radius));
+      frame.meshes.push_back({.mesh = sphere_, .material = planetSurface(b), .transform = m, .castsShadow = false});
+      continue;
+    }
+    // The Cradle: a lit ring of blocks round a long core (Space::collect).
+    render::Material hull{.type = MaterialType::Armour, .baseColourFactor = glm::vec4(b.tint, 1.0f),
+                          .metallicFactor = 0.9f, .roughnessFactor = 0.34f};
+    hull.wear = 0.5f;
+    frame.meshes.push_back({.mesh = box_, .material = hull,
+                            .transform = glm::scale(glm::translate(glm::mat4(1.0f), b.pos),
+                                                    glm::vec3(b.radius * 1.5f, b.radius * 0.45f, b.radius * 0.45f)),
+                            .castsShadow = false});
+    render::Material arm = hull;
+    arm.baseColourFactor = glm::vec4(b.tint * 0.85f, 1.0f);
+    render::Material lamp{.type = MaterialType::Emissive, .baseColourFactor = glm::vec4(0.55f, 0.85f, 1.0f, 1.0f)};
+    lamp.emissiveFactor = glm::vec3(0.55f, 0.85f, 1.0f) * 4.0f;
+    for (int i = 0; i < 6; ++i) {
+      const f32 a = static_cast<f32>(i) / 6.0f * 2.0f * std::numbers::pi_v<f32> + t * 0.05f;
+      const glm::vec3 spoke = b.pos + glm::vec3(std::cos(a), 0.0f, std::sin(a)) * b.radius * 1.1f;
+      glm::mat4 m = glm::rotate(glm::translate(glm::mat4(1.0f), spoke), a, glm::vec3(0, 1, 0));
+      frame.meshes.push_back({.mesh = box_, .material = arm,
+                              .transform = glm::scale(m, glm::vec3(b.radius * 0.5f, b.radius * 0.22f, b.radius * 0.22f)),
+                              .castsShadow = false});
+      frame.meshes.push_back({.mesh = box_, .material = lamp,
+                              .transform = glm::scale(glm::translate(glm::mat4(1.0f), spoke), glm::vec3(b.radius * 0.1f)),
+                              .castsShadow = false});
+    }
+  }
+  // The stars stay on the sky as you fly: always the same distance out.
+  for (usize i = 0; i < stars_.size(); ++i) {
+    const f32 size = kStarDistance * kStarAngularSize * starLook_[i].x;
+    const f32 glow = 0.55f + 0.9f * starLook_[i].y;
+    frame.particles.push_back({.position = eye + stars_[i] * kStarDistance, .size = size,
+                               .colour = {0.86f * glow, 0.90f * glow, 1.0f * glow, 0.0f}});
+  }
+}
+
+void SpaceScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
+  const f32 scale = std::max(1.0f, std::round(screen.y / 360.0f));
+  const glm::vec4 bright{0.92f, 0.96f, 1.0f, 0.98f};
+  const glm::vec4 dim{0.72f, 0.78f, 0.86f, 0.9f};
+  const glm::vec4 go{0.55f, 0.95f, 0.65f, 0.98f};
+  const glm::vec4 amber{1.0f, 0.7f, 0.3f, 0.95f};
+  const f32 cx = screen.x * 0.5f;
+  if (flight_.nearestBody() >= 0) {
+    const erebus::SpaceFlight::Body& b = flight_.bodies()[static_cast<usize>(flight_.nearestBody())];
+    hud::textCentred(overlay, b.name, cx, 18.0f * scale, scale * 1.6f, bright);
+    hud::textCentred(overlay, std::format("{} UNITS", static_cast<int>(flight_.nearestDistance())), cx, 32.0f * scale,
+                     scale, dim);
+    if (const erebus::SpaceFlight::Body* target = flight_.engageTarget()) {
+      std::string line;
+      glm::vec4 col = go;
+      if (!flight_.withinReach(*target)) {
+        line = "BEYOND THIS SHIP'S REACH";
+        col = amber;
+      } else if (target->isStation) {
+        line = "PRESS E TO DOCK AT " + target->name;
+      } else if (!target->hub.empty()) {
+        line = "PRESS E TO LAND - " + target->name;
+      } else if (!target->missionId.empty()) {
+        line = "PRESS E TO LAND ON " + target->name;
+      }
+      if (!line.empty()) hud::textCentred(overlay, line, cx, screen.y * 0.62f, scale * 1.4f, col);
+    }
+  }
+  if (refusalT_ > 0.0f) hud::textCentred(overlay, refusal_, cx, screen.y * 0.68f, scale, amber);
+  // Throttle along the bottom: speed against the ship's top.
+  const f32 frac = std::clamp(flight_.speed() / std::max(1.0f, flight_.maxSpeed()), 0.0f, 1.0f);
+  const glm::vec2 bar{12.0f * scale, screen.y - 22.0f * scale};
+  hud::text(overlay, "THRUST", {bar.x, bar.y - 10.0f * scale}, scale, dim);
+  hud::rect(overlay, bar, {74.0f * scale, 3.0f * scale}, {0.1f, 0.12f, 0.14f, 0.85f});
+  hud::rect(overlay, bar, {74.0f * scale * frac, 3.0f * scale}, {0.45f, 0.8f, 1.0f, 0.95f});
+  hud::text(overlay, std::format("{} U/S", static_cast<int>(flight_.speed())), {bar.x + 80.0f * scale, bar.y - 2.0f * scale},
+            scale, bright);
+  hud::textCentred(overlay, "W S THRUST   A D STRAFE   SPACE / CTRL UP DOWN   SHIFT BOOST   MOUSE STEER", cx,
+                   screen.y - 12.0f * scale, scale * 0.8f, {dim.r, dim.g, dim.b, 0.7f});
+  hud::crosshair(overlay, screen * 0.5f, {0.92f, 0.94f, 0.96f, 0.6f});
+}
+
+void SpaceScene::logSummary() {
+  const erebus::SpaceFlight::Body* near =
+      flight_.nearestBody() >= 0 ? &flight_.bodies()[static_cast<usize>(flight_.nearestBody())] : nullptr;
+  log::info(Category::Game, "space: {} frames, top speed {:.0f}, nearest {} at {:.0f}, in range {}", frames_,
+            topSpeedSeen_, near ? near->name : std::string("-"), flight_.nearestDistance(),
+            flight_.engageTarget() ? "yes" : "no");
+}
+
+}  // namespace playground::app

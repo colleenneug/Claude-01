@@ -281,7 +281,7 @@ TEST_CASE("Mission 1 loads: the site's solid boxes as static bodies, the player 
 
 TEST_CASE("a mission refuses a mode or a layout that is not ported, with a reason") {
   MissionDef open = mission1();
-  open.mode = "world";  // the open worlds are not ported
+  open.mode = "nonsense";  // no such mode
   auto world = MissionWorld::create(open, library());
   REQUIRE_FALSE(world.has_value());
   CHECK(world.error().code == Errc::Unsupported);

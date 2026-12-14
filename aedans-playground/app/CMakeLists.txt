@@ -15,3 +15,8 @@ get_filename_component(EREBUS_CONTENT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../cpp
 add_custom_command(TARGET playground_app POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${EREBUS_CONTENT_DIR} $<TARGET_FILE_DIR:playground_app>/assets/erebus
   COMMENT "Copying Erebus Cradle's content next to playground_app")
+
+# Erebus Cradle outside its missions: open space, the planets' open worlds,
+# the station crew and counters, the online screens. Their own list, so they
+# merge cleanly alongside the mission work.
+target_sources(playground_app PRIVATE SpaceScene.cpp)

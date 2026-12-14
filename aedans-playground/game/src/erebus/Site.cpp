@@ -8,6 +8,7 @@
 // =============================================================================
 
 #include "playground/game/erebus/Site.h"
+#include "playground/game/erebus/Stations.h"
 
 #include "playground/game/erebus/Content.h"
 
@@ -1079,7 +1080,8 @@ glm::vec3 arenaSpawnPoint(const Site& site, i32 index, i32 total, f32 radius) no
 }
 
 std::optional<Site> buildMissionSite(const MissionDef& m) {
-  if (!m.mode.empty()) return std::nullopt;  // open world, the pit, the tuning: not ported
+  if (std::optional<Site> extra = buildExtraSite(m)) return extra;  // Stations.h
+  if (!m.mode.empty()) return std::nullopt;
   if (isExpedition(m)) return buildExpedition(m);
   if (!m.layout.empty()) return buildSite(m.layout);
   return buildArena(m);

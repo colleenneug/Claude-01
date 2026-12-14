@@ -7,6 +7,7 @@
 #include "playground/core/Log.h"
 #include "playground/engine/Components.h"
 #include "playground/game/erebus/Profile.h"
+#include "playground/game/erebus/Stations.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,6 +31,9 @@ constexpr f32 kCommsGap = 0.6f;          // then a beat of silence
 constexpr f64 kChimeAfter = 1.0;         // no chime for the objective met on landing
 constexpr f32 kGroundHalfExtent = 2000.0f;
 constexpr f32 kDownSeconds = 2.6f;      // on the ground before the harness stands you up
+constexpr f32 kWorldRespawnSeconds = 3.0f;  // an open world: down, then back up at a landing zone
+constexpr f32 kWorldForgetDistance = 190.0f;  // an idle Cyber nobody is near goes
+constexpr i32 kWorldMaxAlive = 40;
 constexpr f32 kReviveHealth = 0.6f;     // of the maximum
 constexpr f32 kReviveClear = 4.5f;      // metres: Cybers standing over you are pushed this far off
 constexpr f32 kCutsceneSlack = 0.5f;    // the world waits this long past a scene's last shot
@@ -233,6 +237,15 @@ usize MissionWorld::addHostile(const EnemyType& type, glm::vec3 at, std::string 
 // Every wave at once, on rings round the middle (Game::init); an expedition
 // has already placed its own, area by area. The boss waits.
 void MissionWorld::spawnWaves() {
+  if (site_.openWorld) {
+    // A world is never empty when you arrive: a group already about in
+    // each region, waiting (Game::init). More turn up as you go.
+    objectiveHint_ = mission_.objective;
+    for (usize r = 1; r < site_.regions.size(); ++r) {
+      spawnWorldGroup(site_.regions[r].centre, 0.0f, site_.regions[r].radius * 0.6f);
+    }
+    return;
+  }
   if (site_.consumesWaves || site_.station) return;
   for (const WaveSpawn& w : mission_.waves) {
     const EnemyType* type = content_.enemy(w.enemyId);
@@ -343,6 +356,7 @@ const SiteObjective* MissionWorld::objective() const noexcept {
 }
 
 std::string MissionWorld::objectiveText() const {
+  if (site_.openWorld) return regionAt(local_ < players_.size() ? players_[local_].feet : site_.playerSpawn);
   if (const SiteObjective* o = objective()) return o->text;
   if (site_.arena && !complete_) {  // an arena's objective is the mission's own
     std::string text = mission_.objective;
@@ -449,6 +463,7 @@ const SiteTerminal* MissionWorld::terminalInReach(usize player) const noexcept {
 }
 
 MissionDef stationVisit(std::string_view layout) {
+  if (layout == "cradle") return cradleVisit();
   MissionDef def;
   def.id = "station_" + std::string(layout.empty() ? "kourou" : layout);
   def.layout = "kourou";
@@ -527,6 +542,7 @@ void MissionWorld::step(f32 dt, std::span<const PlayerCommand> commands) {
     updateProjectiles(dt);
   }
   updateHostiles(dt);
+  if (site_.openWorld) updateOpenWorld(dt);
   updateHealth(dt);
   updateTriggers();
   updateObjectives(dt);
@@ -909,11 +925,25 @@ void MissionWorld::updateHealth(f32 dt) {
       if ((op.downT -= dt) <= 0.0f) {
         op.downT = 0.0f;
         revive(op);
+        if (site_.openWorld) {
+          op.hp = op.maxHp;
+          op.overshield = 0.0f;
+          op.note = "BACK ON YOUR FEET";
+          op.noteTime = 2.5f;
+        }
         emit({.kind = MissionEvent::Kind::PlayerRevived, .player = static_cast<u8>(i)});
       }
       continue;
     }
     if (op.hp > 0.0f) continue;
+    if (site_.openWorld) {
+      // No harness and no failing on a planet: down, then back up at the
+      // landing zone nearest where you fell (Game::worldRespawn).
+      op.downT = kWorldRespawnSeconds;
+      op.fellAt = nearestLandingZone(op.feet);
+      emit({.kind = MissionEvent::Kind::PlayerDowned, .player = static_cast<u8>(i)});
+      continue;
+    }
     if (op.harnessLeft > 0) {
       --op.harnessLeft;
       op.downT = kDownSeconds;
@@ -1218,7 +1248,7 @@ void MissionWorld::spawnBossIfReady() {
 // last one included), an arena when its waves are; either way the boss
 // must have come and fallen.
 void MissionWorld::checkComplete() {
-  if (complete_ || failed_ || site_.station || replica_) return;
+  if (complete_ || failed_ || site_.station || site_.openWorld || replica_) return;
   const bool wavesClear = std::none_of(hostiles_.begin(), hostiles_.begin() + static_cast<std::ptrdiff_t>(waveTotal_),
                                        [](const Hostile& h) { return h.alive(); });
   if (wavesClear) fireComms(CommsTrigger::WavesCleared);
@@ -1586,6 +1616,9 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
       emit({.kind = MissionEvent::Kind::HostileHurt, .player = static_cast<u8>(local), .at = h.bodyCentre(),
             .amount = h.hp - f.hp});
     }
+    if (h.state == HostileState::Gone && f.state != HostileState::Gone) {
+      h.pos = f.pos;  // a slot used again (an open world): appears there, no glide
+    }
     if (f.state == HostileState::Dying && h.state != HostileState::Dying && h.state != HostileState::Gone) {
       emit({.kind = MissionEvent::Kind::HostileKilled, .text = h.type->id, .at = f.pos});
     }
@@ -1618,6 +1651,107 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     }
   }
   commsShown_ = snap.commsShown;
+}
+
+}  // namespace playground::game::erebus
+
+namespace playground::game::erebus {
+
+// ------------------------------------------------------------ open worlds
+
+std::string MissionWorld::regionAt(glm::vec3 feet) const {
+  std::string here;
+  f32 best = 1e9f;
+  for (const SiteRegion& g : site_.regions) {
+    const f32 d = glm::length(glm::vec2(feet.x - g.centre.x, feet.z - g.centre.z));
+    if (d < g.radius * 1.05f && d < best) {
+      best = d;
+      here = g.name;
+    }
+  }
+  return here.empty() ? mission_.name : here;
+}
+
+glm::vec3 MissionWorld::nearestLandingZone(glm::vec3 feet) const {
+  glm::vec3 best = site_.landingZones.empty() ? site_.playerSpawn : site_.landingZones.front();
+  for (const glm::vec3& lz : site_.landingZones) {
+    if (glm::length(lz - feet) < glm::length(best - feet)) best = lz;
+  }
+  best.y = site_.floorY;
+  return best;
+}
+
+// A group of the planet's Cybers somewhere between minDist and maxDist from
+// `near`, standing together, asleep until somebody comes close
+// (Game::spawnWorldGroup). A slot of one long gone is used again, so the
+// list (and the co-op snapshot) stays the size of what is about.
+void MissionWorld::spawnWorldGroup(glm::vec3 near, f32 minDist, f32 maxDist) {
+  if (mission_.waves.empty()) return;
+  const WaveSpawn& w = mission_.waves[(lcg(lootRng_) >> 8) % mission_.waves.size()];
+  const EnemyType* t = content_.enemy(w.enemyId);
+  if (t == nullptr) return;
+  glm::vec3 at = near;
+  for (i32 tries = 0; tries < 8; ++tries) {
+    const f32 a = nextRandom() * 6.2832f;
+    const f32 d = minDist + (maxDist - minDist) * nextRandom();
+    at = near + glm::vec3(std::cos(a) * d, 0.0f, std::sin(a) * d);
+    const f32 lim = site_.arenaHalf - 8.0f;
+    at.x = std::clamp(at.x, -lim, lim);
+    at.z = std::clamp(at.z, -lim, lim);
+    bool tooClose = false;
+    for (const Operative& op : players_) tooClose |= glm::length(at - op.feet) < 28.0f;
+    if (!tooClose || minDist <= 0.0f) break;
+  }
+  const i32 count = 1 + static_cast<i32>((lcg(lootRng_) >> 8) % static_cast<u32>(std::max(1, w.count)));
+  for (i32 i = 0; i < count; ++i) {
+    const glm::vec3 p = at + glm::vec3(std::cos(static_cast<f32>(i) * 2.1f) * 2.5f, 0.0f,
+                                       std::sin(static_cast<f32>(i) * 2.1f) * 2.5f);
+    usize slot = hostiles_.size();
+    for (usize k = 0; k < hostiles_.size(); ++k) {
+      if (!hostiles_[k].alive() && static_cast<i32>(k) != bossIndex_) {
+        slot = k;
+        break;
+      }
+    }
+    if (slot == hostiles_.size()) {
+      addHostile(*t, p, "");
+    } else {
+      Hostile h;
+      h.spawn(*t, p);
+      h.pos.y = site_.floorY;
+      resolveBody(colliders_, site_.floorY, h.pos, t->radius, t->height);
+      hostiles_[slot] = std::move(h);
+    }
+  }
+}
+
+// Game::updateWorld: the region you are in is named as you walk into it;
+// Cybers nobody is near any more go, and new ones turn up near somebody,
+// out of arm's reach, every five to ten seconds.
+void MissionWorld::updateOpenWorld(f32 dt) {
+  for (Operative& op : players_) {
+    const std::string here = regionAt(op.feet);
+    if (here == op.region) continue;
+    op.region = here;  // (on landing too: where you came down)
+    op.note = here;
+    op.noteTime = 3.0f;
+  }
+  if (replica_) return;  // the host decides what is about
+  for (Hostile& h : hostiles_) {
+    if (!h.blocksShots() || h.state != HostileState::Idle) continue;
+    f32 nearest = 1e9f;
+    for (const Operative& op : players_) nearest = std::min(nearest, glm::length(h.pos - op.feet));
+    if (nearest > kWorldForgetDistance) h.state = HostileState::Gone;
+  }
+  worldSpawnT_ -= dt;
+  if (worldSpawnT_ > 0.0f) return;
+  worldSpawnT_ = 5.0f + static_cast<f32>((lcg(lootRng_) >> 8) % 6u);
+  i32 up = 0;
+  for (const Hostile& h : hostiles_) up += h.blocksShots() ? 1 : 0;
+  if (up >= std::min(mission_.worldAlive, kWorldMaxAlive) || players_.empty()) return;
+  const usize who = (lcg(lootRng_) >> 8) % players_.size();
+  if (players_[who].out) return;
+  spawnWorldGroup(players_[who].feet, 40.0f, 75.0f);
 }
 
 }  // namespace playground::game::erebus

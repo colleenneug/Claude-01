@@ -136,6 +136,14 @@ struct SiteTerminal {
   f32 facingDegrees = 0.0f;
 };
 
+// A named part of a planet's open world (World.h WorldRegion): shown when
+// you walk into it.
+struct SiteRegion {
+  std::string name, style;
+  glm::vec3 centre{0.0f};
+  f32 radius = 40.0f;
+};
+
 struct Site {
   std::vector<Part> parts;
   glm::vec3 playerSpawn{0.0f};  // feet
@@ -165,6 +173,13 @@ struct Site {
   bool hasBossSpawn = false;
   glm::vec3 bossSpawn{0.0f};
   std::string bossWaitsOn;
+
+  // ---- a planet's open world (mode = world; OpenWorld.h): no end, no
+  // objectives, Cybers turning up near whoever is about. arenaHalf is where
+  // the cliffs stand.
+  bool openWorld = false;
+  std::vector<SiteRegion> regions;       // [0] the landing ground in the middle
+  std::vector<glm::vec3> landingZones;   // where you come down, and get back up
 };
 
 struct CrewDef;  // Content.h
@@ -186,8 +201,8 @@ struct MissionDef;  // Content.h
 // with cover scattered by `coverDensity`, kept clear of the middle.
 [[nodiscard]] Site buildArena(const MissionDef& mission);
 // Whichever the mission is (Game::init): its layout, an expedition, or an
-// arena. Empty for a layout this port lacks, and for the special modes
-// (open world, the pit, the tuning), which are not ported.
+// arena; or one of Stations.h's (the Cradle, a planet's open world). Empty
+// for a layout this port lacks.
 [[nodiscard]] std::optional<Site> buildMissionSite(const MissionDef& mission);
 // Whether buildMissionSite makes an expedition of this mission.
 [[nodiscard]] bool isExpedition(const MissionDef& mission) noexcept;

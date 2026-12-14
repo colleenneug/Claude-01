@@ -35,6 +35,7 @@
 #include "Server.h"
 #include "SpriteScene.h"
 #include "SurfaceScene.h"
+#include "SpaceScene.h"
 
 #include "playground/audio/AudioEngine.h"
 #include "playground/core/JobSystem.h"
@@ -61,7 +62,7 @@ namespace {
 using namespace playground;
 using log::Category;
 
-enum class SceneChoice : u8 { Models, Sprites, Surfaces, Mission, Erebus };
+enum class SceneChoice : u8 { Models, Sprites, Surfaces, Mission, Erebus, Space };
 
 struct Options {
   u64 frames = 0;  // 0 = until the window is closed
@@ -86,6 +87,8 @@ struct Options {
   std::optional<f64> cutsceneAfter;           // --cutscene-after S: the server's co-op cutscene
   bool skipCutscenes = false;                 // --skip-cutscenes: the headless bot votes to skip
   std::filesystem::path sceneFile = "scene.json";  // --scene-file: what Ctrl+S / Ctrl+O save and load
+  std::string autopilot;                      // --autopilot BODY: --scene space flies at it (headless tests)
+  bool autoEngage = false;                    // --auto-engage: --scene space presses E when in range
 };
 
 void printUsage() {
@@ -163,10 +166,18 @@ Result<Options> parseOptions(std::span<char*> args) {
         options.scene = SceneChoice::Mission;
       } else if (*value == "erebus") {
         options.scene = SceneChoice::Erebus;
+      } else if (*value == "space") {
+        options.scene = SceneChoice::Space;
       } else {
-        return fail(Errc::InvalidArgument, "--scene expects models, sprites, surfaces, mission or erebus, got \"{}\"",
-                    *value);
+        return fail(Errc::InvalidArgument,
+                    "--scene expects models, sprites, surfaces, mission, erebus or space, got \"{}\"", *value);
       }
+    } else if (arg == "--autopilot") {
+      auto value = nextValue();
+      if (!value) return tl::unexpected(std::move(value.error()));
+      options.autopilot = std::string(*value);
+    } else if (arg == "--auto-engage") {
+      options.autoEngage = true;
     } else if (arg == "--mission") {
       auto value = nextValue();
       if (!value) return tl::unexpected(std::move(value.error()));
@@ -420,6 +431,23 @@ int main(int argc, char** argv) {
       return 1;
     }
     scene = std::move(*erebusGame);
+  } else if (options->scene == SceneChoice::Space) {
+    auto content = game::erebus::ContentLibrary::load(exeDir / "assets" / "erebus");
+    if (!content) {
+      log::critical(Category::Game, "space could not start: {}", content.error().message);
+      return 1;
+    }
+    auto spaceScene = app::SpaceScene::create(
+        renderer, application.window(),
+        {.content = std::make_shared<const game::erebus::ContentLibrary>(std::move(*content)),
+         .autopilot = options->autopilot,
+         .autoEngage = options->autoEngage});
+    if (!spaceScene) {
+      log::critical(Category::Game, "space could not start ({}): {}", describe(spaceScene.error().code),
+                    spaceScene.error().message);
+      return 1;
+    }
+    scene = std::move(*spaceScene);
   } else if (options->scene == SceneChoice::Mission) {
     auto missionScene = app::MissionScene::create(
         renderer, application.window(), jobs, sound.get(),

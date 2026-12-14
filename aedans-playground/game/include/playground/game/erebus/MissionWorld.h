@@ -220,6 +220,7 @@ struct Operative {
   f32 hitMarker = 0.0f;               // 1 when your round lands, fading
   bool reloadWas = false;             // reload is a press, not a hold
   bool fireWas = false;
+  std::string region;                 // an open world's: the region last named for them
 
   [[nodiscard]] bool downed() const noexcept { return downT > 0.0f; }
   [[nodiscard]] bool up() const noexcept { return !out && !downed() && hp > 0.0f; }
@@ -367,6 +368,8 @@ class MissionWorld {
   // What the HUD says: the objective (an arena's is the mission's own) and
   // the live line under it ("HOLD THE RING - 12 SECONDS", "CORES 1 OF 3").
   [[nodiscard]] std::string objectiveText() const;
+  // An open world's: the region `feet` stand in (the mission's name between them).
+  [[nodiscard]] std::string regionAt(glm::vec3 feet) const;
   [[nodiscard]] const std::string& objectiveHint() const noexcept { return objectiveHint_; }
   [[nodiscard]] f32 objectiveClock() const noexcept { return objectiveClock_; }
   // Whether the marker belongs to the objective running now (it is lit).
@@ -460,6 +463,8 @@ class MissionWorld {
 
   // Testing: puts player 0 somewhere at once (standing, still).
   void teleport(glm::vec3 feet, usize player = 0);
+  // Testing: damage to a player as if a Cyber had landed it.
+  void hurtOperative(usize player, f32 damage) { hurtPlayer(player, damage, players_.at(player).feet); }
   // Testing: a Cyber's health (0 kills it).
   void hurtHostile(usize index, f32 damage, usize byPlayer = 0);
   // Testing: every kill drops loot (the odds are 1).
@@ -485,6 +490,10 @@ class MissionWorld {
   usize addHostile(const EnemyType& type, glm::vec3 at, std::string group, std::string wakeOn = {},
                    bool boss = false, f32 hpMult = 1.0f);
   void spawnWaves();
+  // An open world's (OpenWorld.h).
+  void spawnWorldGroup(glm::vec3 near, f32 minDist, f32 maxDist);
+  void updateOpenWorld(f32 dt);
+  [[nodiscard]] glm::vec3 nearestLandingZone(glm::vec3 feet) const;
   void spawnBossIfReady();
   void spawnReinforcements(const SiteObjective& o);
   [[nodiscard]] bool groupClear(std::string_view group) const noexcept;
@@ -532,6 +541,7 @@ class MissionWorld {
   bool bossPending_ = false;  // the mission has a boss that has not come yet
   i32 bossIndex_ = -1;
   u32 lootRng_ = 0x2545F491u;
+  f32 worldSpawnT_ = 0.0f;
   bool lootAlways_ = false;
   std::vector<std::string> dropped_;  // loot already lying in this mission (one of each)
 

@@ -397,7 +397,7 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
                               .up = {0.0f, 1.0f, 0.0f},
                               .fovY = glm::radians(pose.fovDegrees),
                               .nearPlane = 0.05f,
-                              .farPlane = 600.0f};
+                              .farPlane = world_->site().openWorld ? 900.0f : 600.0f};
   frame.viewProjection = camera.viewProjection(frame.viewportSize);
   frame.cameraPosition = camera.position;
 
@@ -622,7 +622,7 @@ glm::mat4 MissionScene::viewProjection(glm::vec2 screen) const {
                               .up = {0.0f, 1.0f, 0.0f},
                               .fovY = glm::radians(pose.fovDegrees),
                               .nearPlane = 0.05f,
-                              .farPlane = 600.0f};
+                              .farPlane = world_->site().openWorld ? 900.0f : 600.0f};
   return camera.viewProjection(screen);
 }
 

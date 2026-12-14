@@ -26,3 +26,12 @@ target_include_directories(playground_game PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/in
 target_link_libraries(playground_game PUBLIC playground::engine playground::net)
 
 playground_configure_target(playground_game)
+
+# The rest of Erebus Cradle outside its missions: open space, the open-world
+# planets, the station crew and counters, and the online layer (gamer tags,
+# copies of places, squads, friends, PvP, the Tuning). Kept in their own
+# list so they merge cleanly alongside the mission work above.
+target_sources(playground_game PRIVATE
+  src/erebus/SpaceFlight.cpp
+  src/erebus/Stations.cpp
+  src/erebus/OpenWorld.cpp)

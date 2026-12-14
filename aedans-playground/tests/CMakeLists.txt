@@ -330,3 +330,15 @@ if(UNIX AND NOT APPLE)
     ENVIRONMENT_MODIFICATION "DISPLAY=unset:;WAYLAND_DISPLAY=unset:"
     PASS_REGULAR_EXPRESSION "start-up failed \\(platform failure\\): GLFW could not initialise")
 endif()
+
+# --- Erebus Cradle outside its missions: space, the planets' open worlds,
+# the station crew and counters, the online layer. Their own list so they
+# merge cleanly alongside the mission work.
+foreach(name erebus_space_tests)
+  add_executable(playground_${name} ${name}.cpp)
+  target_link_libraries(playground_${name} PRIVATE playground::game doctest::doctest)
+  target_compile_definitions(playground_${name} PRIVATE EREBUS_CONTENT_DIR="${EREBUS_CONTENT_DIR}")
+  playground_configure_target(playground_${name})
+  add_test(NAME ${name} COMMAND playground_${name})
+  set_tests_properties(${name} PROPERTIES LABELS erebus)
+endforeach()
