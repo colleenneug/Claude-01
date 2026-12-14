@@ -6,6 +6,7 @@
 
 #include "playground/core/Log.h"
 #include "playground/engine/Components.h"
+#include "playground/game/erebus/Posts.h"
 #include "playground/game/erebus/Profile.h"
 #include "playground/game/erebus/Stations.h"
 
@@ -109,6 +110,15 @@ Loadout loadoutFor(const Profile& profile, const ContentLibrary& content) {
   }
   out.lootTierCap = 1 + std::max(0, content.rankIndexForXp(profile.xp)) / 2;
   out.ownedWeapons = profile.ownedWeapons;
+  // What the record has bought at the posts: drills, conditioning, harness.
+  const UpgradeTotals up = upgradeTotals(profile, content);
+  out.maxHp += up.hpAdd;
+  out.harness += up.harnessAdd;
+  out.abilityCooldown *= up.abilityMul;
+  out.reloadMul = up.reloadMul;
+  out.reserveMul = up.reserveMul;
+  out.spreadMul = up.spreadMul;
+  out.xpMul = up.xpMul;
   return out;
 }
 
@@ -291,6 +301,10 @@ usize MissionWorld::addPlayer(const Loadout& loadout) {
   op.abilityCooldown = std::max(0.5f, loadout.abilityCooldown);
   op.lootTierCap = loadout.lootTierCap;
   op.ownedWeapons = loadout.ownedWeapons;
+  op.reloadMul = loadout.reloadMul;
+  op.reserveMul = loadout.reserveMul;
+  op.spreadMul = loadout.spreadMul;
+  op.xpMul = loadout.xpMul;
   op.yaw = spawnYawRadians();
   // Side by side, a metre apart, so two bodies do not start in one place.
   const glm::vec3 spawn = site_.playerSpawn + glm::vec3(static_cast<f32>(players_.size()) * 1.0f, 0.0f, 0.0f);
@@ -327,7 +341,11 @@ void MissionWorld::equip(Operative& op, std::string_view weaponId) {
     return;
   }
   const usize slot = def->shape == "pistol" ? 0 : 1;
-  op.guns[slot] = Weapon::from(*def);
+  Weapon gun = Weapon::from(*def);
+  gun.reloadTime *= op.reloadMul;
+  gun.reserveAmmo = static_cast<i32>(std::lround(static_cast<f32>(gun.reserveAmmo) * op.reserveMul));
+  gun.spread *= op.spreadMul;
+  op.guns[slot] = gun;
   op.filled[slot] = true;
   op.active = static_cast<i32>(slot);
 }
@@ -654,6 +672,10 @@ void MissionWorld::rejoin(usize player, const Loadout& loadout) {
   op.abilityCool = 0.0f;
   op.lootTierCap = loadout.lootTierCap;
   op.ownedWeapons = loadout.ownedWeapons;
+  op.reloadMul = loadout.reloadMul;
+  op.reserveMul = loadout.reserveMul;
+  op.spreadMul = loadout.spreadMul;
+  op.xpMul = loadout.xpMul;
   op.downT = 0.0f;
   op.guns = {};
   op.filled = {};
@@ -782,7 +804,10 @@ void MissionWorld::damageHostile(usize index, f32 damage, bool headshot, glm::ve
   if (!killed) return;
   if (by != nullptr) {
     ++by->kills;
-    by->xp += static_cast<i32>(std::lround(h.type->xp));
+    by->xp += static_cast<i32>(std::lround(h.type->xp * by->xpMul));
+    ++by->killsOf[h.type->id];
+    if (headshot) ++by->headshots;
+    if (const Weapon* gun = by->weapon(); gun != nullptr && gun->def != nullptr) ++by->killsWith[gun->def->shape];
   }
   emit({.kind = MissionEvent::Kind::HostileKilled, .text = h.type->id, .player = static_cast<u8>(byPlayer),
         .at = h.pos});
@@ -843,6 +868,7 @@ void MissionWorld::useAbility(usize player) {
   Operative& op = players_[player];
   if (site_.station || complete_ || failed_ || op.abilityCool > 0.0f) return;
   op.abilityCool = op.abilityCooldown;
+  ++op.abilityUses;
   std::string said;
   switch (op.ability) {
     case AbilityKind::Barrier:
@@ -941,16 +967,19 @@ void MissionWorld::updateHealth(f32 dt) {
       // landing zone nearest where you fell (Game::worldRespawn).
       op.downT = kWorldRespawnSeconds;
       op.fellAt = nearestLandingZone(op.feet);
+      ++op.downs;
       emit({.kind = MissionEvent::Kind::PlayerDowned, .player = static_cast<u8>(i)});
       continue;
     }
     if (op.harnessLeft > 0) {
       --op.harnessLeft;
+      ++op.downs;
       op.downT = kDownSeconds;
       op.fellAt = op.feet;
       emit({.kind = MissionEvent::Kind::PlayerDowned, .player = static_cast<u8>(i)});
     } else {
       op.out = true;
+      ++op.downs;
       emit({.kind = MissionEvent::Kind::PlayerOut, .player = static_cast<u8>(i)});
     }
   }

@@ -48,7 +48,7 @@
 
 namespace playground::game::erebus::coop {
 
-inline constexpr u16 kVersion = 1002;  // not the 2D playfield's (protocol::kVersion)
+inline constexpr u16 kVersion = 1003;  // not the 2D playfield's (protocol::kVersion)
 inline constexpr u16 kDefaultPort = protocol::kDefaultPort;
 inline constexpr u32 kTickRate = protocol::kTickRate;  // 120
 inline constexpr u32 kSnapshotEveryTicks = 3;           // 40 snapshots a second

@@ -453,6 +453,63 @@ void parsePlanetKey(std::string_view k, std::string_view v, Reporter& report, Pl
   else report.warn("unknown key '{}', ignored", k);
 }
 
+void parseBountyKey(std::string_view k, std::string_view v, Reporter& report, BountyDef& b) {
+  if (k == "name") b.name = std::string(v);
+  else if (k == "giver") b.giver = std::string(v);
+  else if (k == "blurb") b.blurb = std::string(v);
+  else if (k == "target") b.target = std::string(v);
+  else if (k == "count") {
+    report.set(b.count, k, v);
+    b.count = std::max(1, b.count);
+  } else if (k == "reward_chits") report.set(b.rewardChits, k, v);
+  else if (k == "reward_xp") report.set(b.rewardXp, k, v);
+  else if (k == "reward_item") b.rewardItem = std::string(v);
+  else if (k == "rank_required") b.rankRequired = std::string(v);
+  else if (k == "repeatable") b.repeatable = report.flag(k, v);
+  else if (k == "goal") {
+    if (v == "kills") b.goal = BountyGoal::Kills;
+    else if (v == "kills_of") b.goal = BountyGoal::KillsOf;
+    else if (v == "headshots") b.goal = BountyGoal::Headshots;
+    else if (v == "weapon_kills") b.goal = BountyGoal::WeaponKills;
+    else if (v == "ability") b.goal = BountyGoal::Ability;
+    else if (v == "clear") b.goal = BountyGoal::Clear;
+    else if (v == "flawless") b.goal = BountyGoal::Flawless;
+    else report.warn("unknown goal '{}', read as kills", v);
+  } else {
+    report.warn("unknown key '{}', ignored", k);
+  }
+}
+
+void parseUpgradeKey(std::string_view k, std::string_view v, Reporter& report, UpgradeDef& u) {
+  if (k == "name") u.name = std::string(v);
+  else if (k == "giver") u.giver = std::string(v);
+  else if (k == "blurb") u.blurb = std::string(v);
+  else if (k == "amount") report.set(u.amount, k, v);
+  else if (k == "cost") report.set(u.cost, k, v);
+  else if (k == "rank_required") u.rankRequired = std::string(v);
+  else if (k == "requires") u.prerequisite = std::string(v);
+  else if (k == "stat") {
+    if (v == "reload") u.stat = UpgradeStat::Reload;
+    else if (v == "reserve") u.stat = UpgradeStat::Reserve;
+    else if (v == "spread") u.stat = UpgradeStat::Spread;
+    else if (v == "hp") u.stat = UpgradeStat::Hp;
+    else if (v == "harness") u.stat = UpgradeStat::Harness;
+    else if (v == "xp") u.stat = UpgradeStat::Xp;
+    else if (v == "ability_cooldown") u.stat = UpgradeStat::AbilityCooldown;
+    else report.warn("unknown stat '{}', read as reload", v);
+  } else {
+    report.warn("unknown key '{}', ignored", k);
+  }
+}
+
+void parseCosmeticKey(std::string_view k, std::string_view v, Reporter& report, CosmeticDef& c) {
+  if (k == "name") c.name = std::string(v);
+  else if (k == "accent") c.accent = report.vec3(k, v, c.accent);
+  else if (k == "cost") report.set(c.cost, k, v);
+  else if (k == "rank_required") c.rankRequired = std::string(v);
+  else report.warn("unknown key '{}', ignored", k);
+}
+
 // A file of `key = value` lines into a T (id and name preset to the id),
 // each key handed to `onKey`. `onOther` sees any other line first and
 // returns true if it used it (crew's `say |` lines).
@@ -614,6 +671,18 @@ PlanetDef parsePlanet(std::string_view id, std::string_view text, std::string_vi
                       std::vector<ContentWarning>& warnings) {
   return parseSettings<PlanetDef>(id, text, file, warnings, parsePlanetKey);
 }
+BountyDef parseBounty(std::string_view id, std::string_view text, std::string_view file,
+                      std::vector<ContentWarning>& warnings) {
+  return parseSettings<BountyDef>(id, text, file, warnings, parseBountyKey);
+}
+UpgradeDef parseUpgrade(std::string_view id, std::string_view text, std::string_view file,
+                        std::vector<ContentWarning>& warnings) {
+  return parseSettings<UpgradeDef>(id, text, file, warnings, parseUpgradeKey);
+}
+CosmeticDef parseCosmetic(std::string_view id, std::string_view text, std::string_view file,
+                          std::vector<ContentWarning>& warnings) {
+  return parseSettings<CosmeticDef>(id, text, file, warnings, parseCosmeticKey);
+}
 
 namespace {
 // Every <id>.cfg in root/folder through `parse`, sorted by id. A missing
@@ -652,7 +721,10 @@ Result<ContentLibrary> ContentLibrary::load(const fs::path& root) {
                    loadFolder(root, "ranks", false, parseRank, c.ranks_, w),
                    loadFolder(root, "armor", false, parseArmor, c.armor_, w),
                    loadFolder(root, "ships", false, parseShip, c.ships_, w),
-                   loadFolder(root, "planets", false, parsePlanet, c.planets_, w)}) {
+                   loadFolder(root, "planets", false, parsePlanet, c.planets_, w),
+                   loadFolder(root, "bounties", false, parseBounty, c.bounties_, w),
+                   loadFolder(root, "upgrades", false, parseUpgrade, c.upgrades_, w),
+                   loadFolder(root, "cosmetics", false, parseCosmetic, c.cosmetics_, w)}) {
     if (!s) return tl::unexpected(std::move(s.error()));
   }
   // The ladder is in experience order, lowest first (ties by id).
@@ -662,9 +734,10 @@ Result<ContentLibrary> ContentLibrary::load(const fs::path& root) {
   }
   log::info(log::Category::Game,
             "content: {} missions, {} weapons, {} enemies, {} doctrines, {} crew, {} ranks, {} armour, {} ships, "
-            "{} planets from {} ({} warnings)",
+            "{} planets, {} bounties, {} upgrades, {} shaders from {} ({} warnings)",
             c.missions_.size(), c.weapons_.size(), c.enemies_.size(), c.classes_.size(), c.crew_.size(),
-            c.ranks_.size(), c.armor_.size(), c.ships_.size(), c.planets_.size(), root.string(), w.size());
+            c.ranks_.size(), c.armor_.size(), c.ships_.size(), c.planets_.size(), c.bounties_.size(),
+            c.upgrades_.size(), c.cosmetics_.size(), root.string(), w.size());
   return c;
 }
 
@@ -676,6 +749,34 @@ const CrewDef* ContentLibrary::crew(std::string_view id) const noexcept { return
 const ArmorDef* ContentLibrary::armor(std::string_view id) const noexcept { return findById(armor_, id); }
 const ShipDef* ContentLibrary::ship(std::string_view id) const noexcept { return findById(ships_, id); }
 const PlanetDef* ContentLibrary::planet(std::string_view id) const noexcept { return findById(planets_, id); }
+const BountyDef* ContentLibrary::bounty(std::string_view id) const noexcept { return findById(bounties_, id); }
+const UpgradeDef* ContentLibrary::upgrade(std::string_view id) const noexcept { return findById(upgrades_, id); }
+const CosmeticDef* ContentLibrary::cosmetic(std::string_view id) const noexcept { return findById(cosmetics_, id); }
+
+std::vector<std::string> ContentLibrary::bountyIds(std::string_view giver) const {
+  std::vector<std::string> out;
+  for (const BountyDef& b : bounties_) {
+    if (giver.empty() || b.giver == giver) out.push_back(b.id);
+  }
+  return out;
+}
+
+std::vector<std::string> ContentLibrary::upgradeIds(std::string_view giver) const {
+  std::vector<std::string> out;
+  for (const UpgradeDef& u : upgrades_) {
+    if (giver.empty() || u.giver == giver) out.push_back(u.id);
+  }
+  return out;
+}
+
+std::vector<std::string> ContentLibrary::shipIds() const {
+  std::vector<const ShipDef*> sorted;
+  for (const ShipDef& s : ships_) sorted.push_back(&s);
+  std::stable_sort(sorted.begin(), sorted.end(), [](const ShipDef* a, const ShipDef* b) { return a->cost < b->cost; });
+  std::vector<std::string> out;
+  for (const ShipDef* s : sorted) out.push_back(s->id);
+  return out;
+}
 const RankDef* ContentLibrary::rank(std::string_view id) const noexcept {
   for (const RankDef& r : ranks_) {
     if (r.id == id) return &r;

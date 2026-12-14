@@ -334,7 +334,7 @@ endif()
 # --- Erebus Cradle outside its missions: space, the planets' open worlds,
 # the station crew and counters, the online layer. Their own list so they
 # merge cleanly alongside the mission work.
-foreach(name erebus_space_tests)
+foreach(name erebus_space_tests erebus_posts_tests)
   add_executable(playground_${name} ${name}.cpp)
   target_link_libraries(playground_${name} PRIVATE playground::game doctest::doctest)
   target_compile_definitions(playground_${name} PRIVATE EREBUS_CONTENT_DIR="${EREBUS_CONTENT_DIR}")

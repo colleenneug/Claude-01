@@ -34,4 +34,5 @@ playground_configure_target(playground_game)
 target_sources(playground_game PRIVATE
   src/erebus/SpaceFlight.cpp
   src/erebus/Stations.cpp
-  src/erebus/OpenWorld.cpp)
+  src/erebus/OpenWorld.cpp
+  src/erebus/Posts.cpp)

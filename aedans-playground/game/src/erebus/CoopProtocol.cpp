@@ -7,6 +7,7 @@
 #include "playground/net/BitStream.h"
 
 #include <algorithm>
+#include <cmath>
 #include <bit>
 
 namespace playground::game::erebus::coop {
@@ -241,6 +242,10 @@ std::vector<std::byte> encode(const Hello& message) {
   out.writeF32(l.abilityCooldown);
   out.writeI32(l.lootTierCap);
   writeStrings(out, l.ownedWeapons);
+  out.writeF32(l.reloadMul);
+  out.writeF32(l.reserveMul);
+  out.writeF32(l.spreadMul);
+  out.writeF32(l.xpMul);
   return out.take();
 }
 
@@ -357,6 +362,15 @@ std::optional<Hello> decodeHello(std::span<const std::byte> packet) {
   auto owned = readStrings(*in);
   if (!owned) return std::nullopt;
   m.loadout.ownedWeapons = std::move(*owned);
+  // A record's upgrades, held to what the content could ever give.
+  auto mul = [&](f32 lo, f32 hi) {
+    const f32 v = in->readF32();
+    return std::isfinite(v) ? std::clamp(v, lo, hi) : 1.0f;
+  };
+  m.loadout.reloadMul = mul(0.1f, 1.0f);
+  m.loadout.reserveMul = mul(1.0f, 4.0f);
+  m.loadout.spreadMul = mul(0.1f, 1.0f);
+  m.loadout.xpMul = mul(1.0f, 4.0f);
   if (!in->ok()) return std::nullopt;
   return m;
 }

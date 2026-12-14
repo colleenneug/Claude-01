@@ -59,6 +59,8 @@
 #include <string>
 #include <vector>
 
+#include <glm/vec4.hpp>
+
 namespace playground {
 class JobSystem;
 }
@@ -89,8 +91,13 @@ class ErebusGame final : public Scene {
   [[nodiscard]] bool consumesEscape() const override;
 
  private:
-  enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Connecting, Playing, Debrief, Hub, Notice };
-  enum class HubTab : u8 { Route, Gear };
+  enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Connecting, Playing, Debrief, Hub, Notice, Talk };
+  enum class HubTab : u8 { Route, Gear, Contracts, Upgrades, Appraisal, Shipyard };
+  // One line of a post's list (ErebusPosts.cpp).
+  struct HubLine {
+    std::string left, right, detail;
+    glm::vec4 colour{1.0f};
+  };
 
   ErebusGame(render::Renderer& renderer, platform::Window& window, JobSystem& jobs, audio::AudioEngine* sound)
       : renderer_(renderer), window_(window), jobs_(jobs), sound_(sound) {}
@@ -105,6 +112,15 @@ class ErebusGame final : public Scene {
   void drawHub(render::OverlayList& overlay, glm::vec2 screen) const;
   void drawNotice(render::OverlayList& overlay, glm::vec2 screen) const;
   void drawConnecting(render::OverlayList& overlay, glm::vec2 screen) const;
+  // The crew's posts and conversations (ErebusPosts.cpp).
+  void updateTalk(const platform::InputState& input);
+  void drawTalk(render::OverlayList& overlay, glm::vec2 screen) const;
+  [[nodiscard]] bool hasPost(const game::erebus::CrewDef& crew) const;
+  void openPost(const game::erebus::CrewDef& crew);
+  [[nodiscard]] std::vector<HubLine> hubLines() const;
+  void activateHubLine(usize index);
+  // Banks what the mission did into the record's bounties (the tally).
+  void bankBounties(const game::erebus::MissionWorld& world, usize player);
 
   // Places.
   void pickSlot(u32 slot);
@@ -152,6 +168,12 @@ class ErebusGame final : public Scene {
   std::vector<std::string> hubStock_;
   std::string hubNote_;
   std::string noticeHeading_, noticeBody_;
+  std::string hubCrew_;                  // whose post is open ("" THE PAD)
+  std::vector<HubTab> hubTabs_;          // what Tab cycles through at this post
+  std::string talkCrew_;                 // who is talking
+  usize talkIndex_ = 0;
+  std::vector<std::string> heardOut_;    // everyone listened to all the way through
+  std::vector<std::string> bountiesReady_;  // came good on the last mission
 
   std::optional<ClientOptions> coopAddress_;
   std::unique_ptr<game::erebus::CoopClient> coop_;  // place_ draws its world: ~ErebusGame drops place_ first

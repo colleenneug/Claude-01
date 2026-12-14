@@ -84,6 +84,7 @@
 #include "playground/platform/Input.h"
 
 #include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -145,6 +146,8 @@ struct Loadout {
   // none of these (already owned).
   i32 lootTierCap = 1;
   std::vector<std::string> ownedWeapons;
+  // The record's upgrades (Posts.h upgradeTotals), on every gun it picks up.
+  f32 reloadMul = 1.0f, reserveMul = 1.0f, spreadMul = 1.0f, xpMul = 1.0f;
 };
 // From a record: its doctrine's health and weapon, its armour, what it has
 // equipped. A record with no doctrine gets the defaults above.
@@ -221,6 +224,10 @@ struct Operative {
   bool reloadWas = false;             // reload is a press, not a hold
   bool fireWas = false;
   std::string region;                 // an open world's: the region last named for them
+  f32 reloadMul = 1.0f, reserveMul = 1.0f, spreadMul = 1.0f, xpMul = 1.0f;  // Loadout's
+  // What the bounties count (Posts.h MissionTally), on the world that ran it.
+  i32 headshots = 0, abilityUses = 0, downs = 0;
+  std::map<std::string, i32> killsOf, killsWith;  // by enemy id; by weapon shape
 
   [[nodiscard]] bool downed() const noexcept { return downT > 0.0f; }
   [[nodiscard]] bool up() const noexcept { return !out && !downed() && hp > 0.0f; }

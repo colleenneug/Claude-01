@@ -148,6 +148,7 @@ void ErebusGame::followServer() {
     const erebus::Operative& me = world.operative(place_->localPlayer());
     result_ = erebus::settleMission(profile_, *content_, world.mission(), world.complete(), me.xp, me.kills,
                                     place_->weaponsFound());
+    bankBounties(world, place_->localPlayer());
     if (world.complete()) ++missionsCompleted_;
     save();
     debrief = true;
@@ -263,6 +264,7 @@ void ErebusGame::finishMission() {
   const erebus::Operative& me = world.operative(0);
   const std::vector<std::string> found = place_->weaponsFound();
   result_ = erebus::settleMission(profile_, *content_, world.mission(), world.complete(), me.xp, me.kills, found);
+  bankBounties(world, 0);
   if (world.complete()) ++missionsCompleted_;
   save();
   window_.setCursorCaptured(false);
@@ -285,22 +287,28 @@ void ErebusGame::openTerminal(const std::string& id) {
   if (id == "pad") {
     hubTab_ = HubTab::Route;
     hubHost_ = "THE PAD";
+    hubCrew_.clear();
+    hubTabs_ = {HubTab::Route, HubTab::Gear};
     hubTitle_ = "FLIGHT LINE - SELECT A DEPLOYMENT";
   } else {
     const erebus::CrewDef* crew = content_->crew(id);
     if (crew == nullptr) return;
-    if (const erebus::Refusal r = erebus::counterRefusal(*crew, station_, profile_, *content_); r.refused()) {
-      notice(std::format("{} - {}", crew->name, r.heading), r.why);
+    // Somebody with something to say says it first, the first time (and
+    // whenever they have no counter); after that E goes to their post.
+    const bool heard = erebus::Profile::contains(heardOut_, crew->id);
+    if (!crew->say.empty() && (!heard || !hasPost(*crew))) {
+      talkCrew_ = crew->id;
+      talkIndex_ = 0;
+      window_.setCursorCaptured(false);
+      screen_ = Screen::Talk;
       return;
     }
-    if (crew->shop != erebus::CrewShop::Route && crew->shop != erebus::CrewShop::Gear) {
-      notice(crew->name, crew->say.empty() ? crew->line : crew->say.front());
+    if (!hasPost(*crew)) {
+      notice(crew->name, crew->line);
       return;
     }
-    hubTab_ = crew->shop == erebus::CrewShop::Gear ? HubTab::Gear : HubTab::Route;
-    hubHost_ = crew->name;
-    hubTitle_ = upper(crew->title);
-    hubStock_ = crew->stock;
+    openPost(*crew);
+    return;
   }
   window_.setCursorCaptured(false);
   screen_ = Screen::Hub;
@@ -386,6 +394,7 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
       }
       break;
     case Screen::Hub: updateHub(input); break;
+    case Screen::Talk: updateTalk(input); break;
     case Screen::Notice:
       if (pressedAny(input, {platform::Key::Enter, platform::Key::Space, platform::Key::Escape})) {
         screen_ = place_ || space_ ? Screen::Playing : Screen::SlotSelect;
@@ -444,58 +453,6 @@ void ErebusGame::updateNewRecord(const platform::InputState& input) {
   }
 }
 
-void ErebusGame::updateHub(const platform::InputState& input) {
-  using platform::Key;
-  if (pressedAny(input, {Key::Escape, Key::Q})) {
-    save();
-    screen_ = Screen::Playing;
-    return;
-  }
-  if (input.pressed(Key::Tab) || input.pressed(Key::Left) || input.pressed(Key::Right)) {
-    hubTab_ = hubTab_ == HubTab::Route ? HubTab::Gear : HubTab::Route;
-    cursor_ = 0;
-    hubNote_.clear();
-  }
-  const usize lines = hubTab_ == HubTab::Route ? erebus::routeFor(profile_, *content_, station_).size()
-                                               : erebus::gearFor(profile_, *content_, hubStock_).size();
-  if (lines == 0) return;
-  const auto count = static_cast<u32>(lines);
-  if (input.pressed(Key::Up)) cursor_ = (cursor_ + count - 1) % count;
-  if (input.pressed(Key::Down)) cursor_ = (cursor_ + 1) % count;
-  cursor_ = std::min(cursor_, count - 1);
-  if (!pressedAny(input, {Key::Enter, Key::Space})) return;
-
-  if (hubTab_ == HubTab::Route) {
-    const erebus::RouteEntry entry = erebus::routeFor(profile_, *content_, station_)[cursor_];
-    if (!erebus::canLaunch(entry)) {
-      hubNote_ = entry.status == erebus::RouteEntry::Status::Locked ? "LOCKED - FINISH THE ONE BEFORE IT FIRST"
-                                                                    : "THIS MISSION'S SITE IS NOT PORTED YET";
-      return;
-    }
-    save();
-    if (coop_) {  // the server takes the whole squad, us included
-      coop_->requestLaunch(entry.mission->id);
-      hubNote_ = "LAUNCH REQUESTED - THE SQUAD GOES TOGETHER";
-      return;
-    }
-    launchedFromStation_ = true;  // off the flight deck: the mission ends back on it
-    if (!startMission(entry.mission->id)) hubNote_ = "THE MISSION COULD NOT START - SEE THE LOG";
-    return;
-  }
-  const erebus::GearEntry entry = erebus::gearFor(profile_, *content_, hubStock_)[cursor_];
-  const std::string& id = entry.weapon->id;
-  if (!entry.owned) {
-    if (Status s = erebus::buyWeapon(profile_, *content_, id); !s) {
-      hubNote_ = entry.affordable ? upper(s.error().message) : "NOT ENOUGH CHITS";
-      return;
-    }
-    hubNote_ = std::format("BOUGHT - {}", upper(entry.weapon->name));
-  }
-  if (Status s = erebus::equipWeapon(profile_, *content_, id); s) {
-    hubNote_ = std::format("{} - EQUIPPED", upper(entry.weapon->name));
-  }
-  save();
-}
 
 void ErebusGame::extract(render::FrameData& frame, f64 alpha) {
   if (space_) space_->extract(frame, alpha);
@@ -525,6 +482,7 @@ void ErebusGame::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     case Screen::NewRecord: drawNewRecord(overlay, screen); break;
     case Screen::Debrief: drawDebrief(overlay, screen); break;
     case Screen::Hub: drawHub(overlay, screen); break;
+    case Screen::Talk: drawTalk(overlay, screen); break;
     case Screen::Notice: drawNotice(overlay, screen); break;
     case Screen::Connecting: drawConnecting(overlay, screen); break;
     case Screen::Playing:
@@ -619,55 +577,14 @@ void ErebusGame::drawDebrief(render::OverlayList& overlay, glm::vec2 screen) con
     line(std::format("NEW WEAPON - {}", w ? upper(w->name) : upper(id)), kWarn);
   }
   if (!result_.promotedTo.empty()) line(std::format("PROMOTED - {}", upper(result_.promotedTo)), kGood);
+  for (const std::string& id : bountiesReady_) {
+    const erebus::BountyDef* b = content_->bounty(id);
+    const erebus::CrewDef* who = b != nullptr ? content_->crew(b->giver) : nullptr;
+    line(std::format("BOUNTY READY - {}{}", b ? upper(b->name) : upper(id), who ? " - SEE " + who->name : std::string()), kGood);
+  }
   hud::textCentred(overlay, "ENTER TO CONTINUE", cx, 410.0f, 2.0f, kDim);
 }
 
-void ErebusGame::drawHub(render::OverlayList& overlay, glm::vec2 screen) const {
-  const f32 width = std::min(760.0f, screen.x - 48.0f), left = screen.x * 0.5f - width * 0.5f, top = 60.0f;
-  panel(overlay, {left, top}, {width, screen.y - top * 2.0f});
-  hud::text(overlay, hubHost_, {left + 24.0f, top + 18.0f}, 4.0f, kAccent);
-  hud::text(overlay, hubTitle_, {left + 24.0f, top + 60.0f}, 2.0f, kDim);
-  const std::string chits = std::format("{} CHITS", profile_.chits);
-  hud::text(overlay, chits, {left + width - 24.0f - hud::textWidth(chits, 2.0f), top + 24.0f}, 2.0f, kWarn);
-  const std::string tabs = hubTab_ == HubTab::Route ? "[ ROUTE ]   GEAR" : "  ROUTE   [ GEAR ]";
-  hud::text(overlay, tabs, {left + 24.0f, top + 96.0f}, 2.0f, kAccent);
-
-  f32 y = top + 136.0f;
-  if (hubTab_ == HubTab::Route) {
-    const std::vector<erebus::RouteEntry> route = erebus::routeFor(profile_, *content_, station_);
-    for (usize i = 0; i < route.size(); ++i) {
-      const erebus::RouteEntry& e = route[i];
-      using S = erebus::RouteEntry::Status;
-      const char* status = e.status == S::Done ? "DONE" : e.status == S::Next ? "NEXT" : "LOCKED";
-      const glm::vec4 colour = !erebus::canLaunch(e) ? kDim : e.status == S::Next ? kGood : kAccent;
-      if (i == cursor_) hud::rect(overlay, {left + 12.0f, y - 6.0f}, {width - 24.0f, 30.0f}, {0.85f, 0.95f, 1.0f, 0.1f});
-      hud::text(overlay, std::format("{:>2}  {}", e.mission->campaignIndex, e.mission->name), {left + 24.0f, y}, 2.0f, colour);
-      const std::string right = e.playable ? status : std::format("{} - NOT PORTED", status);
-      hud::text(overlay, right, {left + width - 24.0f - hud::textWidth(right, 2.0f), y}, 2.0f, colour);
-      y += 32.0f;
-    }
-    if (cursor_ < route.size()) {
-      for (const std::string& l : hud::wrap(upper(route[cursor_].mission->brief), 2.0f, width - 48.0f)) {
-        hud::text(overlay, l, {left + 24.0f, y + 10.0f}, 2.0f, kDim);
-        y += 22.0f;
-      }
-    }
-  } else {
-    const std::vector<erebus::GearEntry> gear = erebus::gearFor(profile_, *content_, hubStock_);
-    for (usize i = 0; i < gear.size() && y < screen.y - 160.0f; ++i) {
-      const erebus::GearEntry& e = gear[i];
-      if (i == cursor_) hud::rect(overlay, {left + 12.0f, y - 6.0f}, {width - 24.0f, 30.0f}, {0.85f, 0.95f, 1.0f, 0.1f});
-      const glm::vec4 colour = e.equipped ? kGood : e.owned ? kAccent : e.affordable ? kWarn : kDim;
-      hud::text(overlay, upper(e.weapon->name), {left + 24.0f, y}, 2.0f, colour);
-      const std::string right = e.equipped ? "EQUIPPED" : e.owned ? "OWNED" : std::format("{} CHITS", e.weapon->cost);
-      hud::text(overlay, right, {left + width - 24.0f - hud::textWidth(right, 2.0f), y}, 2.0f, colour);
-      y += 32.0f;
-    }
-  }
-  if (!hubNote_.empty()) hud::text(overlay, hubNote_, {left + 24.0f, screen.y - top - 76.0f}, 2.0f, kWarn);
-  hud::text(overlay, "UP DOWN  -  ENTER  -  TAB SWITCHES  -  Q OR ESCAPE LEAVES", {left + 24.0f, screen.y - top - 40.0f},
-            2.0f, kDim);
-}
 
 void ErebusGame::drawNotice(render::OverlayList& overlay, glm::vec2 screen) const {
   const f32 cx = screen.x * 0.5f, width = std::min(620.0f, screen.x - 48.0f), left = cx - width * 0.5f;

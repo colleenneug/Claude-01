@@ -256,6 +256,51 @@ struct PlanetDef {
 [[nodiscard]] PlanetDef parsePlanet(std::string_view id, std::string_view text, std::string_view file,
                                     std::vector<ContentWarning>& warnings);
 
+// content/bounties/<id>.cfg — a job one particular person gives you,
+// carried across missions and turned in to them (../cpp/src/Content.h).
+//   kills any hostile; kills_of one archetype (target); headshots;
+//   weapon_kills with one silhouette (target); ability uses; clear and
+//   flawless a mission (target) or any.
+enum class BountyGoal : u8 { Kills, KillsOf, Headshots, WeaponKills, Ability, Clear, Flawless };
+struct BountyDef {
+  std::string id, name, giver, blurb;
+  BountyGoal goal = BountyGoal::Kills;
+  std::string target;
+  i32 count = 10;
+  i32 rewardChits = 100;
+  i32 rewardXp = 200;
+  std::string rewardItem;  // "weapon:<id>", "armor:<id>" or "cosmetic:<id>"
+  std::string rankRequired;
+  bool repeatable = false;
+};
+
+// content/upgrades/<id>.cfg — a permanent improvement sold by one person;
+// `amount` is a fraction for the multiplying stats, flat for hp and harness.
+enum class UpgradeStat : u8 { Reload, Reserve, Spread, Hp, Harness, Xp, AbilityCooldown };
+struct UpgradeDef {
+  std::string id, name, giver, blurb;
+  UpgradeStat stat = UpgradeStat::Reload;
+  f32 amount = 0.1f;
+  i32 cost = 200;
+  std::string rankRequired;
+  std::string prerequisite;  // `requires =`
+};
+
+// content/cosmetics/<id>.cfg — a shader: the HUD's accent colour.
+struct CosmeticDef {
+  std::string id, name;
+  glm::vec3 accent{0.85f, 0.95f, 1.0f};
+  i32 cost = 0;
+  std::string rankRequired;
+};
+
+[[nodiscard]] BountyDef parseBounty(std::string_view id, std::string_view text, std::string_view file,
+                                    std::vector<ContentWarning>& warnings);
+[[nodiscard]] UpgradeDef parseUpgrade(std::string_view id, std::string_view text, std::string_view file,
+                                      std::vector<ContentWarning>& warnings);
+[[nodiscard]] CosmeticDef parseCosmetic(std::string_view id, std::string_view text, std::string_view file,
+                                        std::vector<ContentWarning>& warnings);
+
 // Everything under a content directory, each kind sorted by id (ranks by
 // experience: the ladder). Missions and weapons must be there; the other
 // folders may be missing (an older content tree), and are then empty.
@@ -277,6 +322,17 @@ class ContentLibrary {
   [[nodiscard]] const ArmorDef* armor(std::string_view id) const noexcept;
   [[nodiscard]] const ShipDef* ship(std::string_view id) const noexcept;
   [[nodiscard]] const PlanetDef* planet(std::string_view id) const noexcept;
+  [[nodiscard]] const BountyDef* bounty(std::string_view id) const noexcept;
+  [[nodiscard]] const UpgradeDef* upgrade(std::string_view id) const noexcept;
+  [[nodiscard]] const CosmeticDef* cosmetic(std::string_view id) const noexcept;
+  [[nodiscard]] const std::vector<BountyDef>& bounties() const noexcept { return bounties_; }
+  [[nodiscard]] const std::vector<UpgradeDef>& upgrades() const noexcept { return upgrades_; }
+  [[nodiscard]] const std::vector<CosmeticDef>& cosmetics() const noexcept { return cosmetics_; }
+  // One person's bounties or upgrades, by id ("" everyone's).
+  [[nodiscard]] std::vector<std::string> bountyIds(std::string_view giver = {}) const;
+  [[nodiscard]] std::vector<std::string> upgradeIds(std::string_view giver = {}) const;
+  // Every ship, cheapest first (the shipyard's ladder).
+  [[nodiscard]] std::vector<std::string> shipIds() const;
 
   [[nodiscard]] const std::vector<EnemyType>& enemies() const noexcept { return enemies_; }
   [[nodiscard]] const std::vector<ClassDef>& classes() const noexcept { return classes_; }
@@ -308,6 +364,9 @@ class ContentLibrary {
   std::vector<ArmorDef> armor_;
   std::vector<ShipDef> ships_;
   std::vector<PlanetDef> planets_;
+  std::vector<BountyDef> bounties_;
+  std::vector<UpgradeDef> upgrades_;
+  std::vector<CosmeticDef> cosmetics_;
   std::vector<ContentWarning> warnings_;
 };
 
