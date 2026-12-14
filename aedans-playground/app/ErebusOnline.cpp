@@ -165,7 +165,7 @@ void ErebusGame::updateSocial(const platform::InputState& input) {
 
 void ErebusGame::drawSocial(render::OverlayList& overlay, glm::vec2 screen) const {
   const f32 width = std::min(900.0f, screen.x - 48.0f), left = screen.x * 0.5f - width * 0.5f, top = 60.0f;
-  hud::rect(overlay, {left, top}, {width, screen.y - top * 2.0f}, {0.02f, 0.03f, 0.05f, 0.85f});
+  hud::rect(overlay, {left, top}, {width, screen.y - top * 2.0f}, {0.02f, 0.03f, 0.05f, 0.94f});
   hud::rect(overlay, {left, top}, {3.0f, screen.y - top * 2.0f}, kAccent);
   hud::text(overlay, "SOCIAL", {left + 24.0f, top + 18.0f}, 4.0f, kAccent);
   if (!coop_) return;
@@ -199,8 +199,10 @@ void ErebusGame::drawSocial(render::OverlayList& overlay, glm::vec2 screen) cons
     hud::text(overlay, f + "  -  NOT ON THIS SERVER", {left + 24.0f, y}, 2.0f, kDim);
     y += 26.0f;
   }
-  hud::text(overlay, "UP DOWN  -  F FRIEND  -  I INVITE TO SQUAD  -  A ACCEPT  -  J JOIN THEM  -  L LEAVE SQUAD  -  F2 OR ESC CLOSES",
-            {left + 24.0f, screen.y - top - 40.0f}, 1.6f, kDim);
+  hud::text(overlay, "UP DOWN  -  F FRIEND  -  I INVITE TO SQUAD  -  A ACCEPT AN INVITE", {left + 24.0f, screen.y - top - 64.0f},
+            1.7f, kDim);
+  hud::text(overlay, "J JOIN THEM WHERE THEY ARE  -  L LEAVE SQUAD  -  F2 OR ESC CLOSES", {left + 24.0f, screen.y - top - 38.0f},
+            1.7f, kDim);
 }
 
 void ErebusGame::drawToasts(render::OverlayList& overlay, glm::vec2 screen) const {

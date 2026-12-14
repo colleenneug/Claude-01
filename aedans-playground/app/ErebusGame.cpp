@@ -382,7 +382,8 @@ void ErebusGame::fixedUpdate(const FixedStep& step, const platform::InputState& 
     else coop_->step({}, false);
     if (coop_->state() == erebus::CoopState::Rejected || coop_->state() == erebus::CoopState::Disconnected) {
       leaveServer(coop_->failure());
-    } else if (coop_->placePending() || (!place_ && coop_->world() != nullptr)) {
+    } else if (coop_->placePending() || (!place_ && coop_->world() != nullptr) ||
+               (!place_ && !space_ && coop_->inSpace() && coop_->state() == erebus::CoopState::Playing)) {
       followServer();
     }
     return;
