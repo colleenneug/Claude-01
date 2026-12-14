@@ -122,6 +122,23 @@ struct MissionDef {
   [[nodiscard]] std::vector<CutsceneShot> scene(std::string_view sceneId) const;
 };
 
+// How a weapon looks in your hands (Content.h WeaponLook): the maker picks
+// the family of finishes, the id the shade and the fittings; no two weapons
+// in the armoury look the same (assigned at load).
+struct WeaponLook {
+  glm::vec3 body{0.14f, 0.155f, 0.185f};  // the main finish
+  glm::vec3 trim{0.10f, 0.11f, 0.13f};    // grip, stock, magazine
+  glm::vec3 accent{0.45f, 0.90f, 1.00f};  // the lit sights and strips
+  f32 metallic = 0.9f, roughness = 0.42f;
+  i32 muzzle = 0;  // 0 plain, 1 brake, 2 suppressor, 3 flash hider
+  i32 optic = 0;   // 0 iron sights, 1 red dot, 2 holographic, 3 short scope
+  i32 under = 0;   // 0 nothing, 1 fore grip, 2 laser
+  i32 mag = 0;     // 0 straight, 1 curved, 2 drum (or extended, on a pistol)
+  i32 stock = 0;   // 0 solid, 1 skeleton, 2 stub
+  bool band = false;
+  bool slideCuts = false;
+};
+
 struct WeaponDef {
   std::string id, name;
   f32 damage = 22.0f, headshotMultiplier = 2.0f;
@@ -139,6 +156,7 @@ struct WeaponDef {
   std::string soldBy;
   i32 tier = 1;
   std::string maker, blurb;
+  WeaponLook look;  // assigned by ContentLibrary::load
   f32 projectileSpeed = 0.0f;  // 0: hitscan
   f32 gravity = 0.0f;
   f32 splash = 0.0f;
@@ -293,6 +311,11 @@ struct CosmeticDef {
   i32 cost = 0;
   std::string rankRequired;
 };
+
+// Gives every weapon its look, each one different (Content.cpp assignLooks).
+void assignWeaponLooks(std::vector<WeaponDef>& weapons);
+// The look as a key: two weapons with the same key look the same.
+[[nodiscard]] std::string weaponLookKey(const WeaponDef& w);
 
 [[nodiscard]] BountyDef parseBounty(std::string_view id, std::string_view text, std::string_view file,
                                     std::vector<ContentWarning>& warnings);

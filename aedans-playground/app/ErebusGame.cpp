@@ -180,10 +180,15 @@ void ErebusGame::go(const erebus::Destination& to) {
 }
 
 bool ErebusGame::startSpace(const std::string& nearBody) {
+  const bool undocked = place_ != nullptr && !inMission_;  // out of an airlock
   place_.reset();
   space_.reset();
   auto scene = SpaceScene::create(renderer_, window_,
-                                  {.content = content_, .shipId = profile_.equippedShip, .nearBody = nearBody});
+                                  {.content = content_,
+                                   .shipId = profile_.equippedShip,
+                                   .nearBody = nearBody,
+                                   .sound = sound_,
+                                   .undocked = undocked});
   if (!scene) {
     log::error(Category::Game, "space could not start: {}", scene.error().message);
     return false;
@@ -265,6 +270,8 @@ void ErebusGame::finishMission() {
   const std::vector<std::string> found = place_->weaponsFound();
   result_ = erebus::settleMission(profile_, *content_, world.mission(), world.complete(), me.xp, me.kills, found);
   bankBounties(world, 0);
+  if (!result_.promotedTo.empty()) ui(erebus::Sfx::Promotion);
+  else if (!bountiesReady_.empty()) ui(erebus::Sfx::BountyDone);
   if (world.complete()) ++missionsCompleted_;
   save();
   window_.setCursorCaptured(false);

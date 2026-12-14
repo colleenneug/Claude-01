@@ -727,6 +727,7 @@ Result<ContentLibrary> ContentLibrary::load(const fs::path& root) {
                    loadFolder(root, "cosmetics", false, parseCosmetic, c.cosmetics_, w)}) {
     if (!s) return tl::unexpected(std::move(s.error()));
   }
+  assignWeaponLooks(c.weapons_);
   // The ladder is in experience order, lowest first (ties by id).
   std::stable_sort(c.ranks_.begin(), c.ranks_.end(), [](const RankDef& a, const RankDef& b) { return a.xp < b.xp; });
   for (const ContentWarning& warning : w) {

@@ -121,6 +121,7 @@ class ErebusGame final : public Scene {
   void activateHubLine(usize index);
   // Banks what the mission did into the record's bounties (the tally).
   void bankBounties(const game::erebus::MissionWorld& world, usize player);
+  void ui(game::erebus::Sfx s);  // a menu's click (nothing without sound)
 
   // Places.
   void pickSlot(u32 slot);

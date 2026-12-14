@@ -95,6 +95,44 @@ MeshData sphere(f32 radius, u32 rings, u32 segments) {
   return mesh;
 }
 
+MeshData cylinder(f32 radiusTop, f32 radiusBottom, f32 height, u32 segments) {
+  segments = std::max(segments, 3u);
+  MeshData mesh;
+  const f32 half = height * 0.5f;
+  const f32 slope = height > 0.0f ? (radiusBottom - radiusTop) / height : 0.0f;  // the side's lean
+  const f32 tau = 2.0f * std::numbers::pi_v<f32>;
+  for (u32 i = 0; i <= segments; ++i) {
+    const f32 u = static_cast<f32>(i) / static_cast<f32>(segments);
+    const f32 c = std::cos(u * tau), sn = std::sin(u * tau);
+    const glm::vec3 n = glm::normalize(glm::vec3(c, slope, sn));
+    const glm::vec4 t{-sn, 0.0f, c, 1.0f};
+    mesh.vertices.push_back({.position = {c * radiusTop, half, sn * radiusTop}, .normal = n, .tangent = t, .uv = {u, 0.0f}});
+    mesh.vertices.push_back({.position = {c * radiusBottom, -half, sn * radiusBottom}, .normal = n, .tangent = t, .uv = {u, 1.0f}});
+  }
+  for (u32 i = 0; i < segments; ++i) {
+    const u32 a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    mesh.indices.insert(mesh.indices.end(), {a, c, b, b, c, d});
+  }
+  // The caps: fans, flat.
+  for (const f32 side : {1.0f, -1.0f}) {
+    const f32 r = side > 0.0f ? radiusTop : radiusBottom;
+    const glm::vec3 n{0.0f, side, 0.0f};
+    const auto centre = static_cast<u32>(mesh.vertices.size());
+    mesh.vertices.push_back({.position = {0.0f, half * side, 0.0f}, .normal = n, .tangent = {1.0f, 0.0f, 0.0f, 1.0f}, .uv = {0.5f, 0.5f}});
+    const auto start = static_cast<u32>(mesh.vertices.size());
+    for (u32 i = 0; i <= segments; ++i) {
+      const f32 a = static_cast<f32>(i) / static_cast<f32>(segments) * tau;
+      mesh.vertices.push_back({.position = {std::cos(a) * r, half * side, std::sin(a) * r}, .normal = n,
+                               .tangent = {1.0f, 0.0f, 0.0f, 1.0f}, .uv = {0.5f + 0.5f * std::cos(a), 0.5f + 0.5f * std::sin(a)}});
+    }
+    for (u32 i = 0; i < segments; ++i) {
+      if (side > 0.0f) mesh.indices.insert(mesh.indices.end(), {centre, start + i + 1, start + i});
+      else mesh.indices.insert(mesh.indices.end(), {centre, start + i, start + i + 1});
+    }
+  }
+  return mesh;
+}
+
 MeshData terrainPlane(f32 size, u32 segments, f32 noiseScale) {
   segments = std::max(segments, 1u);
   MeshData mesh;

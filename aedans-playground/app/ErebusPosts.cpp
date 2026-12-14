@@ -7,6 +7,7 @@
 // =============================================================================
 
 #include "ErebusGame.h"
+#include "ErebusAudio.h"
 
 #include "playground/core/Log.h"
 #include "playground/game/erebus/MissionWorld.h"
@@ -52,6 +53,10 @@ std::string rankName(const erebus::ContentLibrary& c, const std::string& id) {
 
 // ------------------------------------------------------------------ talking
 
+void ErebusGame::ui(erebus::Sfx s) {
+  if (ErebusAudio* a = ErebusAudio::get(sound_)) a->play(s, 0.8f);
+}
+
 bool ErebusGame::hasPost(const erebus::CrewDef& crew) const {
   return crew.shop != erebus::CrewShop::None || !content_->bountyIds(crew.id).empty();
 }
@@ -65,6 +70,7 @@ void ErebusGame::updateTalk(const platform::InputState& input) {
     return;
   }
   if (!pressedAny(input, {Key::Enter, Key::Space, Key::E})) return;
+  ui(erebus::Sfx::Talk);
   if (++talkIndex_ < crew->say.size()) return;
   // Heard out: next time E goes straight to the post.
   if (!erebus::Profile::contains(heardOut_, crew->id)) heardOut_.push_back(crew->id);
@@ -126,6 +132,7 @@ void ErebusGame::openPost(const erebus::CrewDef& crew) {
   cursor_ = 0;
   window_.setCursorCaptured(false);
   screen_ = Screen::Hub;
+  ui(erebus::Sfx::UiSelect);
 }
 
 std::vector<ErebusGame::HubLine> ErebusGame::hubLines() const {
@@ -234,6 +241,7 @@ void ErebusGame::activateHubLine(usize index) {
       if (!erebus::canLaunch(entry)) {
         hubNote_ = entry.status == erebus::RouteEntry::Status::Locked ? "LOCKED - FINISH THE ONE BEFORE IT FIRST"
                                                                       : "THIS MISSION'S SITE IS NOT PORTED YET";
+        ui(erebus::Sfx::UiDeny);
         return;
       }
       save();
@@ -252,39 +260,51 @@ void ErebusGame::activateHubLine(usize index) {
       if (!entry.owned) {
         if (Status s = erebus::buyWeapon(profile_, c, id); !s) {
           hubNote_ = entry.affordable ? upper(s.error().message) : "NOT ENOUGH CHITS";
+          ui(erebus::Sfx::UiDeny);
           return;
         }
+        ui(erebus::Sfx::Buy);
         hubNote_ = std::format("BOUGHT - {}", upper(entry.weapon->name));
       }
-      if (Status s = erebus::equipWeapon(profile_, c, id); s) hubNote_ = std::format("{} - EQUIPPED", upper(entry.weapon->name));
+      if (Status s = erebus::equipWeapon(profile_, c, id); s) {
+        hubNote_ = std::format("{} - EQUIPPED", upper(entry.weapon->name));
+        if (entry.owned) ui(erebus::Sfx::WeaponSwap);
+      }
       break;
     }
     case HubTab::Contracts: {
       const std::string id = c.bountyIds(hubCrew_)[index];
-      if (erebus::bountyStatus(profile_, c, id) == erebus::BountyStatus::Ready) erebus::turnInBounty(profile_, c, id, &note);
-      else erebus::takeBounty(profile_, c, id, &note);
+      if (erebus::bountyStatus(profile_, c, id) == erebus::BountyStatus::Ready) {
+        ui(erebus::turnInBounty(profile_, c, id, &note) ? erebus::Sfx::BountyDone : erebus::Sfx::UiDeny);
+      } else {
+        ui(erebus::takeBounty(profile_, c, id, &note) ? erebus::Sfx::UiSelect : erebus::Sfx::UiDeny);
+      }
       std::string promoted;
       erebus::settleRank(profile_, c, &promoted);
-      if (!promoted.empty()) note += "  -  PROMOTED: " + upper(promoted);
+      if (!promoted.empty()) {
+        note += "  -  PROMOTED: " + upper(promoted);
+        ui(erebus::Sfx::Promotion);
+      }
       hubNote_ = note;
       break;
     }
     case HubTab::Upgrades:
-      erebus::buyUpgrade(profile_, c, c.upgradeIds(hubCrew_)[index], &note);
+      ui(erebus::buyUpgrade(profile_, c, c.upgradeIds(hubCrew_)[index], &note) ? erebus::Sfx::Buy : erebus::Sfx::UiDeny);
       hubNote_ = note;
       break;
     case HubTab::Appraisal: {
       const std::vector<erebus::Appraisal> selling = erebus::appraisable(profile_, c);
       if (index < selling.size()) {
-        erebus::sellToAppraiser(profile_, c, selling[index], &note);
+        ui(erebus::sellToAppraiser(profile_, c, selling[index], &note) ? erebus::Sfx::Sell : erebus::Sfx::UiDeny);
       } else {
-        erebus::buyWeaponOutright(profile_, c, erebus::blackMarket(c)[index - selling.size()], &note);
+        const bool bought = erebus::buyWeaponOutright(profile_, c, erebus::blackMarket(c)[index - selling.size()], &note);
+        ui(bought ? erebus::Sfx::Buy : erebus::Sfx::UiDeny);
       }
       hubNote_ = note;
       break;
     }
     case HubTab::Shipyard:
-      erebus::buyOrFlyShip(profile_, c, c.shipIds()[index], &note);
+      ui(erebus::buyOrFlyShip(profile_, c, c.shipIds()[index], &note) ? erebus::Sfx::Buy : erebus::Sfx::UiDeny);
       hubNote_ = note;
       break;
   }
@@ -295,6 +315,7 @@ void ErebusGame::updateHub(const platform::InputState& input) {
   using platform::Key;
   if (pressedAny(input, {Key::Escape, Key::Q})) {
     save();
+    ui(erebus::Sfx::UiBack);
     screen_ = Screen::Playing;
     window_.setCursorCaptured(true);
     return;
@@ -304,6 +325,7 @@ void ErebusGame::updateHub(const platform::InputState& input) {
     const usize i = at == hubTabs_.end() ? 0 : static_cast<usize>(at - hubTabs_.begin());
     const usize step = input.pressed(Key::Left) ? hubTabs_.size() - 1 : 1;
     hubTab_ = hubTabs_[(i + step) % hubTabs_.size()];
+    ui(erebus::Sfx::UiMove);
     cursor_ = 0;
     hubNote_.clear();
   }
@@ -312,6 +334,7 @@ void ErebusGame::updateHub(const platform::InputState& input) {
   const auto count = static_cast<u32>(lines);
   if (input.pressed(Key::Up)) cursor_ = (cursor_ + count - 1) % count;
   if (input.pressed(Key::Down)) cursor_ = (cursor_ + 1) % count;
+  if (input.pressed(Key::Up) || input.pressed(Key::Down)) ui(erebus::Sfx::UiMove);
   cursor_ = std::min(cursor_, count - 1);
   if (pressedAny(input, {Key::Enter, Key::Space})) activateHubLine(cursor_);
 }

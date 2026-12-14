@@ -31,6 +31,8 @@
 
 #include "Scene.h"
 
+#include "playground/game/erebus/Sounds.h"
+
 #include "playground/audio/AudioEngine.h"
 #include "playground/core/Result.h"
 #include "playground/engine/Actions.h"
@@ -102,7 +104,11 @@ class MissionScene final : public Scene {
   [[nodiscard]] Status build(JobSystem& jobs, const MissionSceneDesc& desc);
   void makeSounds();
   void handleEvents(u64 tick);
-  void play(audio::ClipId clip, f32 volume);
+  void sfx(game::erebus::Sfx s, f32 volume = 1.0f, f32 pitch = 1.0f);
+  void sfxAt(game::erebus::Sfx s, glm::vec3 at, f32 volume = 1.0f, f32 pitch = 1.0f);
+  [[nodiscard]] game::erebus::Sfx attackSound(glm::vec3 at) const;
+  // Footsteps, jumps, landings and the loops, from how the local player moves.
+  void updateSounds(f32 dt);
   void drawComms(render::OverlayList& overlay, glm::vec2 screen) const;
   void drawCombatHud(render::OverlayList& overlay, glm::vec2 screen) const;
   void drawSquad(render::OverlayList& overlay, glm::vec2 screen) const;
@@ -144,7 +150,9 @@ class MissionScene final : public Scene {
   engine::ParticleSystem particles_;
   engine::EmitterId motes_;
 
-  audio::ClipId commsClip_, pickupClip_, chimeClip_, shotClip_, hitClip_, hurtClip_, blastClip_;
+  class ErebusAudio* audio_ = nullptr;
+  f32 stepClock_ = 0.0f;
+  bool wasGrounded_ = true, wasSliding_ = false;
 
   // Where rounds struck, for a moment (Game::addImpact).
   struct Spark {

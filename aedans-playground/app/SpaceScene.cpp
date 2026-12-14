@@ -3,6 +3,7 @@
 // =============================================================================
 
 #include "SpaceScene.h"
+#include "ErebusAudio.h"
 
 #include "playground/core/Log.h"
 #include "playground/engine/Camera.h"
@@ -60,9 +61,12 @@ Result<std::unique_ptr<SpaceScene>> SpaceScene::create(render::Renderer& rendere
 SpaceScene::~SpaceScene() {
   if (sphere_.valid()) renderer_.destroyMesh(sphere_);
   if (box_.valid()) renderer_.destroyMesh(box_);
+  if (audio_ != nullptr) audio_->stopLoops();
 }
 
 Status SpaceScene::build(const SpaceSceneDesc& desc) {
+  audio_ = ErebusAudio::get(desc.sound);
+  if (audio_ != nullptr && desc.undocked) audio_->play(erebus::Sfx::Undock);
   if (flight_.empty()) return fail(Errc::InvalidArgument, "space: no planets in content/planets - nowhere to fly");
   // Out here the environment is all but black: the only light is the sun.
   if (Status s = renderer_.setEnvironment(render::ProceduralSky{.zenith = {0.0016f, 0.0018f, 0.0035f},
@@ -148,6 +152,13 @@ void SpaceScene::fixedUpdate(const FixedStep& step, const platform::InputState& 
   }
   flight_.step(dt, in);
   topSpeedSeen_ = std::max(topSpeedSeen_, flight_.speed());
+  if (audio_ != nullptr) {
+    // The engine's drone rises with the speed; the boost roars when it lights.
+    const f32 load = flight_.maxSpeed() > 0.0f ? std::clamp(flight_.speed() / flight_.maxSpeed(), 0.0f, 1.0f) : 0.0f;
+    audio_->setLoop(erebus::Loop::Engine, 0.15f + 0.45f * load);
+    if (in.boost && !boostWas_ && (in.thrust || flight_.speed() > 1.0f)) audio_->play(erebus::Sfx::Boost, 0.7f);
+  }
+  boostWas_ = in.boost;
   refusalT_ = std::max(0.0f, refusalT_ - dt);
 
   const bool engage = engagePressed_ || input.pressed(platform::Key::E) ||
@@ -162,6 +173,9 @@ void SpaceScene::fixedUpdate(const FixedStep& step, const platform::InputState& 
     return;
   }
   departure_ = departureFor(*target);
+  if (departure_ && audio_ != nullptr) {
+    audio_->play(departure_->kind == Departure::Kind::Land ? erebus::Sfx::Warp : erebus::Sfx::Dock);
+  }
   if (!departure_) {
     refusal_ = "NOWHERE TO PUT DOWN THERE";
     refusalT_ = 3.0f;

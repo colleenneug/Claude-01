@@ -17,6 +17,7 @@
 
 #include "Scene.h"
 
+#include "playground/audio/AudioEngine.h"
 #include "playground/core/Result.h"
 #include "playground/game/erebus/Content.h"
 #include "playground/game/erebus/SpaceFlight.h"
@@ -44,6 +45,8 @@ struct SpaceSceneDesc {
   std::string shipId;     // the record's ship ("" the defaults)
   std::string nearBody;   // start just off this body ("" the Cradle)
   bool captureMouse = true;
+  audio::AudioEngine* sound = nullptr;  // may be null
+  bool undocked = false;                // just out of an airlock: the hiss
   // Headless aids (the tests): fly at this body and press E when in range.
   std::string autopilot;
   bool autoEngage = false;
@@ -97,6 +100,8 @@ class SpaceScene final : public Scene {
 
   std::string autopilot_;
   bool autoEngage_ = false;
+  class ErebusAudio* audio_ = nullptr;
+  bool boostWas_ = false;
   u64 frames_ = 0;
   f32 topSpeedSeen_ = 0.0f;
 };

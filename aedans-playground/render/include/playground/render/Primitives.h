@@ -29,6 +29,12 @@ namespace playground::render {
 // equator, v from pole to pole.
 [[nodiscard]] MeshData sphere(f32 radius, u32 rings, u32 segments);
 
+// A cylinder (or a cone's frustum) along y, centred on the origin:
+// `radiusTop` at +height/2, `radiusBottom` at -height/2, `segments` round,
+// with flat caps. Erebus Cradle's Mesh::cylinder (its unit cylinder is
+// (0.5, 0.5, 1), its taper (0.36, 0.5, 1)).
+[[nodiscard]] MeshData cylinder(f32 radiusTop, f32 radiusBottom, f32 height, u32 segments);
+
 // A flat square of ground, `size` metres a side, centred on the origin at
 // y = 0, facing up, split into segments x segments squares. For the
 // Terrain surface: each vertex's uv.x is its layer weight (terrainBlend),

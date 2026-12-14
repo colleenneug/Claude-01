@@ -3,6 +3,7 @@
 // =============================================================================
 
 #include "MissionScene.h"
+#include "ErebusAudio.h"
 
 #include "playground/audio/Synth.h"
 #include "playground/core/Log.h"
@@ -42,21 +43,6 @@ const glm::vec3 kPickupTint{0.62f, 0.86f, 1.0f};
 constexpr f32 kPickupGlow = 2.4f;
 const glm::vec3 kPickupSize{0.16f, 0.13f, 0.72f};
 
-// Notes one after another, each a short tone with a quieter octave over it
-// (Audio.cpp's notes()): the chime and the pickup are made of these.
-audio::Pcm notes(std::initializer_list<f32> hertz, f32 step, f32 each, u32 sampleRate, f32 volume) {
-  audio::Pcm out{.samples = {}, .sampleRate = sampleRate};
-  f32 at = 0.0f;
-  for (const f32 f : hertz) {
-    const audio::Pcm low = audio::synth::tone(f, each, sampleRate, volume);
-    const audio::Pcm high = audio::synth::tone(f * 2.0f, each, sampleRate, volume * 0.25f);
-    const auto start = static_cast<usize>(at * static_cast<f32>(sampleRate));
-    out.samples.resize(std::max(out.samples.size(), start + low.samples.size()), 0.0f);
-    for (usize i = 0; i < low.samples.size(); ++i) out.samples[start + i] += low.samples[i] + high.samples[i];
-    at += step;
-  }
-  return out;
-}
 
 }  // namespace
 
@@ -72,12 +58,7 @@ MissionScene::~MissionScene() {
   window_.setCursorCaptured(false);
   if (unitBox_.valid()) renderer_.destroyMesh(unitBox_);
   if (terrain_.valid()) renderer_.destroyMesh(terrain_);
-  if (sound_ != nullptr) {
-    for (const audio::ClipId clip :
-         {commsClip_, pickupClip_, chimeClip_, shotClip_, hitClip_, hurtClip_, blastClip_}) {
-      if (clip.valid()) sound_->removeClip(clip);
-    }
-  }
+  if (audio_ != nullptr) audio_->stopLoops();
 }
 
 Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
@@ -155,30 +136,64 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   return {};
 }
 
-// Audio.cpp's recipes, from the engine's tones: the radio's two-note blip,
-// the pickup's two rising notes and the objective chime's three.
-void MissionScene::makeSounds() {
-  if (sound_ == nullptr) return;
-  const u32 rate = sound_->sampleRate();
-  auto clip = [&](const audio::Pcm& pcm, const char* name) {
-    auto id = sound_->addClip(pcm.samples, 1, pcm.sampleRate, name);
-    if (!id) log::warn(Category::Game, "no \"{}\" sound: {}", name, id.error().message);
-    return id ? *id : audio::ClipId{};
-  };
-  commsClip_ = clip(notes({1760.0f, 2349.0f}, 0.06f, 0.06f, rate, 0.5f), "comms");
-  pickupClip_ = clip(notes({660.0f, 990.0f}, 0.06f, 0.2f, rate, 0.5f), "pickup");
-  chimeClip_ = clip(notes({523.0f, 659.0f, 784.0f}, 0.09f, 0.4f, rate, 0.8f), "objective");
-  shotClip_ = clip(audio::synth::impact(rate, 7), "shot");
-  hitClip_ = clip(notes({1320.0f}, 0.0f, 0.05f, rate, 0.35f), "hit");
-  hurtClip_ = clip(audio::synth::tone(110.0f, 0.18f, rate, 0.6f), "hurt");
-  blastClip_ = clip(audio::synth::explosion(rate, 3), "blast");
+// Erebus Cradle's own sounds (game/erebus/Sounds.h), made once for the app.
+void MissionScene::makeSounds() { audio_ = ErebusAudio::get(sound_); }
+
+void MissionScene::sfx(erebus::Sfx s, f32 volume, f32 pitch) {
+  if (audio_ != nullptr) audio_->play(s, volume, pitch);
 }
 
-void MissionScene::play(audio::ClipId clip, f32 volume) {
-  if (sound_ == nullptr || !clip.valid()) return;
-  if (auto voice = sound_->play(clip, {.volume = volume, .spatial = false}); !voice) {
-    log::debug(Category::Game, "sound not played: {}", voice.error().message);
+void MissionScene::sfxAt(erebus::Sfx s, glm::vec3 at, f32 volume, f32 pitch) {
+  if (audio_ != nullptr) audio_->playAt(s, at, volume, pitch);
+}
+
+// The body's own sounds (Game.cpp's footsteps: one a stride), the place's
+// hum, and the heart when you are nearly gone.
+void MissionScene::updateSounds(f32 dt) {
+  if (audio_ == nullptr) return;
+  const erebus::Operative& me = world_->operative(local_);
+  const erebus::PlayerMotor::State& m = me.motor.state();
+  const f32 speed = glm::length(glm::vec2(m.velocity.x, m.velocity.z));
+  if (m.grounded && !m.sliding && speed > 1.5f && me.up()) {
+    if ((stepClock_ -= dt * speed) <= 0.0f) {
+      sfx(erebus::Sfx::Footstep, 0.7f, 0.9f + 0.2f * static_cast<f32>(tick_ % 3) / 2.0f);
+      stepClock_ = 2.2f;  // metres a stride
+    }
   }
+  if (!m.grounded && wasGrounded_ && m.velocity.y > 2.0f) sfx(erebus::Sfx::Jump);
+  if (m.grounded && !wasGrounded_) sfx(erebus::Sfx::Land, 0.8f);
+  if (m.sliding && !wasSliding_) sfx(erebus::Sfx::Slide);
+  wasGrounded_ = m.grounded;
+  wasSliding_ = m.sliding;
+
+  const bool station = world_->site().station;
+  audio_->setLoop(erebus::Loop::StationHum, station ? 0.35f : 0.0f);
+  audio_->setLoop(erebus::Loop::MissionAmbience, station ? 0.0f : 0.3f);
+  const f32 low = me.maxHp > 0.0f ? me.hp / me.maxHp : 1.0f;
+  audio_->setLoop(erebus::Loop::Heartbeat, me.up() && low < 0.3f ? (1.0f - low / 0.3f) * 0.7f + 0.2f : 0.0f);
+  const glm::vec3 eye = me.feet + glm::vec3(0.0f, m.eyeHeight, 0.0f);
+  audio_->setListener(eye, lookDirection());
+}
+
+// What a Cyber sounds like when it goes for you, and when it goes down.
+erebus::Sfx MissionScene::attackSound(glm::vec3 at) const {
+  const erebus::Hostile* nearest = nullptr;
+  f32 best = 1e9f;
+  for (const erebus::Hostile& h : world_->hostiles()) {
+    if (const f32 d = glm::length(h.pos - at); d < best && h.type != nullptr) {
+      best = d;
+      nearest = &h;
+    }
+  }
+  const std::string id = nearest != nullptr ? nearest->type->id : std::string();
+  using erebus::Sfx;
+  if (id == "drone") return Sfx::DroneShot;
+  if (id == "warden") return Sfx::WardenShot;
+  if (id == "marauder") return Sfx::MarauderShot;
+  if (id == "scarab") return Sfx::ScarabSkitter;
+  if (id == "colossus") return Sfx::ColossusSlam;
+  if (id == "conductor") return Sfx::ConductorChord;
+  return Sfx::ThrallShriek;
 }
 
 // What the mission did last step: cutscenes to roll, sounds to play.
@@ -201,23 +216,36 @@ void MissionScene::handleEvents(u64 tick) {
       case Kind::TriggerFired: ++triggersFired_; break;
       case Kind::ObjectiveDone:
         ++chimes_;
-        play(chimeClip_, 0.52f);
+        sfx(erebus::Sfx::ObjectiveDone);
         break;
       case Kind::WeaponPickedUp:
         ++pickupsTaken_;
-        play(pickupClip_, 0.5f);
+        if (event.player == local_) sfx(erebus::Sfx::PickupWeapon);
         break;
       case Kind::CommsLine:
         ++commsLines_;
-        play(commsClip_, 0.3f);
+        sfx(erebus::Sfx::Comms);
         break;
-      case Kind::MissionComplete: log::info(Category::Game, "mission complete"); break;
-      case Kind::MissionFailed: log::info(Category::Game, "mission failed"); break;
-      case Kind::SupplyTaken: play(pickupClip_, 0.4f); break;
+      case Kind::MissionComplete:
+        log::info(Category::Game, "mission complete");
+        sfx(erebus::Sfx::MissionComplete);
+        break;
+      case Kind::MissionFailed:
+        log::info(Category::Game, "mission failed");
+        sfx(erebus::Sfx::MissionFailed);
+        break;
+      case Kind::SupplyTaken:
+        if (event.player == local_) {
+          sfx(event.text.find("INTEGRITY") != std::string::npos ? erebus::Sfx::PickupHealth : erebus::Sfx::PickupAmmo);
+        }
+        break;
       case Kind::Shot:
         ++shotsFired_;
         if (event.player == local_) muzzle_ = 1.0f;
-        play(shotClip_, event.player == local_ ? 0.55f : 0.3f);
+        if (const erebus::WeaponDef* w = content_->weapon(event.weaponId)) {
+          if (event.player == local_) sfx(erebus::fireSound(w->shape), 0.8f);
+          else sfxAt(erebus::fireSound(w->shape), event.at, 0.7f);
+        }
         break;
       case Kind::Impact:
         if (sparks_.size() >= 48) sparks_.erase(sparks_.begin());
@@ -226,51 +254,76 @@ void MissionScene::handleEvents(u64 tick) {
                            .life = 0.22f});
         break;
       case Kind::HostileHurt:
-        if (event.player == local_) play(hitClip_, event.text == "head" ? 0.6f : 0.4f);
+        if (event.player == local_) sfx(event.text == "head" ? erebus::Sfx::Headshot : erebus::Sfx::Hit);
         break;
       case Kind::HostileKilled:
         ++kills_;
-        play(blastClip_, 0.25f);
+        if (event.player == local_) sfx(erebus::Sfx::Kill);
+        if (const erebus::EnemyType* t = content_->enemy(event.text)) {
+          const bool mech = t->flying || t->elite || t->structure;
+          sfxAt(t->structure ? erebus::Sfx::StructureDown : mech ? erebus::Sfx::DeathMech : erebus::Sfx::DeathOrganic,
+                event.at);
+        }
         break;
-      case Kind::HostileAttack: break;
+      case Kind::HostileAttack: sfxAt(attackSound(event.at), event.at, 0.8f); break;
       case Kind::PlayerHurt:
         if (event.player == local_) {
           ++hurts_;
-          play(hurtClip_, std::min(1.0f, 0.4f + event.amount * 0.03f));
+          sfx(erebus::Sfx::Hurt, std::min(1.0f, 0.5f + event.amount * 0.03f));
         }
         break;
       case Kind::PlayerDowned:
-        if (event.player == local_) ++downs_;
+        if (event.player == local_) {
+          ++downs_;
+          sfx(erebus::Sfx::Downed);
+        }
         break;
       case Kind::AbilityUsed:
         if (event.player == local_) {
           ++abilitiesUsed_;
-          play(chimeClip_, 0.35f);
+          switch (world_->operative(local_).ability) {
+            case erebus::AbilityKind::Barrier: sfx(erebus::Sfx::AbilityBarrier); break;
+            case erebus::AbilityKind::Breach: sfx(erebus::Sfx::AbilityBreach); break;
+            case erebus::AbilityKind::Phase: sfx(erebus::Sfx::AbilityPhase); break;
+          }
         }
         break;
       case Kind::ShieldBroken:
-        if (event.player == local_) play(hurtClip_, 0.5f);
+        if (event.player == local_) sfx(erebus::Sfx::ShieldBreak);
         break;
       case Kind::BossSpawned:
         ++bosses_;
         log::info(Category::Game, "the boss: {}", event.text);
-        play(blastClip_, 0.6f);
+        sfx(erebus::Sfx::BossSpawn);
         break;
       case Kind::LootDropped:
         ++lootDropped_;
-        play(pickupClip_, 0.3f);
+        sfxAt(erebus::Sfx::LootDrop, event.at);
         break;
       case Kind::CoreTaken:
         ++coresTaken_;
-        play(pickupClip_, 0.5f);
+        sfx(erebus::Sfx::PickupCore);
         break;
-      case Kind::TapSang: play(commsClip_, 0.4f); break;
-      case Kind::WrongNote: play(hurtClip_, 0.45f); break;
-      case Kind::HoldTick: play(hitClip_, 0.3f); break;
+      case Kind::TapSang: {
+        // A phrase: each tap its own step up a pentatonic scale.
+        static constexpr f32 kSteps[] = {1.0f, 1.125f, 1.25f, 1.5f, 1.667f, 2.0f};
+        sfxAt(erebus::Sfx::TapNote, event.at, 1.0f, kSteps[static_cast<usize>(std::max(0.0f, event.amount)) % 6]);
+        break;
+      }
+      case Kind::WrongNote: sfx(erebus::Sfx::WrongNote); break;
+      case Kind::HoldTick: sfx(erebus::Sfx::HoldTick); break;
       case Kind::PlayerRevived:
+        if (event.player == local_) sfx(erebus::Sfx::Revive);
+        break;
       case Kind::PlayerOut:
+        if (event.player == local_) sfx(erebus::Sfx::Downed);
+        break;
       case Kind::Reloading:
-      case Kind::DryFire: break;
+        if (event.player == local_) sfx(erebus::Sfx::ReloadOut);
+        break;
+      case Kind::DryFire:
+        if (event.player == local_) sfx(erebus::Sfx::DryFire);
+        break;
     }
   }
 }
@@ -279,6 +332,7 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
   const auto dt = static_cast<f32>(step.deltaSeconds);
   const u64 tick = tick_++;
   handleEvents(tick);
+  updateSounds(dt);
 
   const auto onEvent = [](const engine::CutsceneEvent& event) {
     log::debug(Category::Game, "cutscene event {} {}", event.action, event.target);

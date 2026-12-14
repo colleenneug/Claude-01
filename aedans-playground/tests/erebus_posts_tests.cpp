@@ -233,3 +233,31 @@ TEST_CASE("a mission counts kills by kind and weapon for the bounties") {
   CHECK(w.operative(0).kills == 1);
   CHECK(w.operative(0).killsOf.at(kind) == 1);
 }
+
+// ------------------------------------------------------------- the sounds
+
+#include "playground/game/erebus/Sounds.h"
+
+#include <cmath>
+
+TEST_CASE("every sound is made, none clips, and every loop joins without a click") {
+  for (usize i = 0; i < static_cast<usize>(Sfx::Count); ++i) {
+    const auto s = static_cast<Sfx>(i);
+    CAPTURE(sfxName(s));
+    const std::vector<f32>& pcm = sound(s);
+    REQUIRE(pcm.size() > 100);
+    f32 peak = 0.0f;
+    for (const f32 v : pcm) peak = std::max(peak, std::fabs(v));
+    CHECK(peak > 0.05f);
+    CHECK(peak <= 1.0f);
+  }
+  for (usize i = 0; i < static_cast<usize>(Loop::Count); ++i) {
+    const std::vector<f32>& pcm = loopSound(static_cast<Loop>(i));
+    REQUIRE(pcm.size() > 1000);
+    CHECK(std::fabs(pcm.back() - pcm.front()) < 0.08f);
+  }
+  CHECK(fireSound("shotgun") == Sfx::FireShotgun);
+  CHECK(fireSound("sniper") == Sfx::FireSniper);
+  CHECK(fireSound("anything else") == Sfx::FireRifle);
+  CHECK(std::string(sfxName(Sfx::Warp)) == "warp");
+}
