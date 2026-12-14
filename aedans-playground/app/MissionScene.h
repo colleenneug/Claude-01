@@ -122,6 +122,7 @@ class MissionScene final : public Scene {
   usize local_ = 0;
   engine::ActionMap controls_;
   render::MeshHandle unitBox_;
+  render::MeshHandle terrain_;  // an arena's floor (none indoors)
   std::vector<render::MeshInstance> siteMeshes_;  // built once: the site never moves
   std::vector<render::PointLight> lamps_;
   glm::vec3 sunDirection_{0.0f};
@@ -160,6 +161,12 @@ class MissionScene final : public Scene {
   u32 cutscenesPlayed_ = 0, cutscenesSkipped_ = 0;
   u32 commsLines_ = 0, chimes_ = 0, pickupsTaken_ = 0, triggersFired_ = 0;
   u32 shotsFired_ = 0, kills_ = 0, hurts_ = 0, downs_ = 0;
+  u32 abilitiesUsed_ = 0, lootDropped_ = 0, coresTaken_ = 0, bosses_ = 0;
+
+  void drawObjective(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawWaypoint(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawBossBar(render::OverlayList& overlay, glm::vec2 screen) const;
+  [[nodiscard]] glm::mat4 viewProjection(glm::vec2 screen) const;
 };
 
 }  // namespace playground::app

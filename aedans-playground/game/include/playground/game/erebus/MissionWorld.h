@@ -5,7 +5,8 @@
 //  objectives, the weapons lying in it and the radio. No window and no GPU,
 //  so the tests can play it (app/MissionScene draws and plays sound for it).
 //
-//  Built from a MissionDef with a `layout` (Site.h):
+//  Built from a MissionDef (Site.h buildMissionSite: its layout, an
+//  expedition or an arena):
 //    - every solid part is a static box (an ECS entity: Transform3D,
 //      RigidBody Static, Collider) in a Jolt physics world, plus the ground
 //      plane under everything (Erebus Cradle's floor that always holds you);
@@ -29,8 +30,33 @@
 //
 //  HEALTH: your doctrine's and armour's, hits reduced by both (stacked
 //  multiplicatively). At zero you go down for 2.6 s and get up where you
-//  fell with 60%, if the harness has a charge left (three a mission); with
-//  none left you are out. The mission fails when every player is out.
+//  fell with 60%, if the harness has a charge left (three a mission, none
+//  against a boss); with none left you are out. The mission fails when
+//  every player is out.
+//
+//  STAGES (Game::updateSite): an objective ends when its trigger fires;
+//  when its group (or everything) is gone; when the boss has come and
+//  fallen; when a player has stood in its zone for its seconds (HOLD, a
+//  wide ring; UPLINK, a point), reinforcements coming from the area's walls
+//  meanwhile; when every core of its group is picked up; or (SEQUENCE)
+//  when the taps have been broken in the order they sing, a wrong one
+//  bringing back every one already broken.
+//
+//  THE END: a site is done when its last objective is (and its boss, if
+//  any, is down); an arena when every wave and the boss are. A boss spawns
+//  when the waves are clear, or, on an expedition, when you walk into its
+//  arena.
+//
+//  THE FIELD ABILITY (Q or E; Game::useAbility), the doctrine's, on its
+//  cooldown: AEGIS BARRIER (60 points of shield that soak hits first),
+//  SYSTEMS BREACH (everything within 13 m stunned 3.2 s, a boss 1.2 s) or
+//  PHASE STEP (a 6.5 m dash along the look, stopping at walls, and the next
+//  round lands as a headshot).
+//
+//  LOOT (Game::maybeDropWeapon): a kill may drop a field weapon the killer
+//  does not own, up to their rank's tier (a boss always drops one, a tier
+//  higher). Walking over it puts it in your kit; anything left lying when
+//  the mission is won comes home with everyone.
 //
 //  PLAYERS: one or more (co-op). Player 0 is the one the single-player
 //  accessors (playerFeet(), heldWeapon(), ...) talk about. Each step takes
@@ -81,6 +107,7 @@ inline constexpr std::string_view kSprint = "Sprint";
 inline constexpr std::string_view kReload = "Reload";
 inline constexpr std::string_view kSidearm = "Sidearm";
 inline constexpr std::string_view kPrimary = "Primary";
+inline constexpr std::string_view kAbility = "Ability";
 }  // namespace controls
 [[nodiscard]] engine::ActionMap erebusControls();
 [[nodiscard]] MotorInput readControls(const engine::ActionMap& actions, const platform::InputState& input);
@@ -95,6 +122,7 @@ struct PlayerCommand {
   bool fire = false;    // the trigger, held
   bool reload = false;  // pressed
   i8 select = -1;       // pick a gun: 0 the sidearm, 1 the primary, -1 neither
+  bool ability = false;  // the field ability, held (it fires on the press)
   // Co-op: no command of this player's arrived for this tick. The body waits
   // where it is, as it was (motor untouched), and nothing is pressed, so a
   // late packet costs a pause, not a step the client never predicted.
@@ -110,6 +138,13 @@ struct Loadout {
   f32 maxHp = 100.0f;
   f32 damageReduction = 0.0f;  // 0..1
   i32 harness = 3;             // charges: get up where you fell
+  AbilityKind ability = AbilityKind::Phase;
+  std::string abilityName = "PHASE STEP";
+  f32 abilityCooldown = 10.0f;  // seconds
+  // What a kill can drop for this player: field weapons up to this tier,
+  // none of these (already owned).
+  i32 lootTierCap = 1;
+  std::vector<std::string> ownedWeapons;
 };
 // From a record: its doctrine's health and weapon, its armour, what it has
 // equipped. A record with no doctrine gets the defaults above.
@@ -133,6 +168,14 @@ struct MissionEvent {
     PlayerDowned,     // player
     PlayerRevived,    // player
     PlayerOut,        // player: no harness charge left
+    AbilityUsed,      // player; text: what it said ("SYSTEMS BREACH - 3 STUNNED")
+    ShieldBroken,     // player: the barrier is gone
+    BossSpawned,      // at; text: its name
+    LootDropped,      // at; weaponId
+    CoreTaken,        // player; at
+    TapSang,          // at; amount: which note (0, 1, ...)
+    WrongNote,        // a sequence broken out of order: every tap is back
+    HoldTick,         // the last five seconds of a hold, one a second
     Reloading,        // player
     DryFire,          // player: the trigger on an empty gun
     MissionComplete,
@@ -155,6 +198,14 @@ struct Operative {
   f32 yaw = 0.0f, pitch = 0.0f;
   f32 hp = 100.0f, maxHp = 100.0f, damageReduction = 0.0f;
   i32 harnessLeft = 3, harnessMax = 3;
+  f32 overshield = 0.0f, overshieldMax = 0.0f;  // the barrier: soaks hits before health
+  AbilityKind ability = AbilityKind::Phase;
+  std::string abilityName;
+  f32 abilityCool = 0.0f, abilityCooldown = 10.0f;  // seconds left, and the full wait
+  bool abilityWas = false;            // the ability is a press, not a hold
+  i32 lootTierCap = 1;
+  std::vector<std::string> ownedWeapons;  // owned before the mission (no loot of these)
+  std::vector<std::string> found;         // loot picked up (or swept up at the end)
   f32 downT = 0.0f;  // seconds left on the ground
   glm::vec3 fellAt{0.0f};
   bool out = false;  // down with no charge left: watching
@@ -194,22 +245,32 @@ struct WorldSnapshot {
     f32 yaw = 0.0f, pitch = 0.0f;
     PlayerMotor::State motor;
     f32 hp = 0.0f, maxHp = 100.0f, downT = 0.0f;
+    f32 overshield = 0.0f, overshieldMax = 0.0f, abilityCool = 0.0f;
+    bool primed = false;  // the gun in hand's next round
     i32 harnessLeft = 0;
     bool out = false;
     i32 active = -1;
     std::array<Gun, 2> guns{};
     u32 shots = 0;
     u32 pickupMask = 0;  // bit i: weapon drop i taken by this player
+    std::vector<std::string> found;
     i32 kills = 0, xp = 0;
     std::string note;
     f32 noteTime = 0.0f;
     u32 lastCommand = 0;  // the newest of its commands the server has applied
   };
   struct Foe {
+    std::string enemyId;  // reinforcements and the boss arrive mid-mission
     glm::vec3 pos{0.0f};
-    f32 yaw = 0.0f, hp = 0.0f, deathT = 0.0f, bob = 0.0f;
+    f32 yaw = 0.0f, hp = 0.0f, maxHp = 0.0f, deathT = 0.0f, bob = 0.0f, singT = 0.0f;
     HostileState state = HostileState::Idle;
     bool asleep = false;
+    bool boss = false;
+  };
+  struct Loot {
+    std::string weaponId;
+    glm::vec3 pos{0.0f};
+    u32 takenMask = 0;
   };
   struct Supply {
     glm::vec3 pos{0.0f};
@@ -223,10 +284,22 @@ struct WorldSnapshot {
   std::string cutscene;   // the scene playing ("" none)
   i32 commsBeat = -1;     // into mission().comms: the line on the radio
   f32 commsShown = 0.0f;
+  std::string objectiveHint;  // the live line under the objective
+  f32 objectiveClock = 0.0f;
+  u32 coresTaken = 0;     // bit i: core i picked up
+  i32 sungTap = -1;       // the tap the waypoint follows (-1 none)
+  std::vector<Loot> loot;
   std::vector<Op> operatives;
   std::vector<Foe> hostiles;
   std::vector<Supply> supplies;
   std::vector<glm::vec3> projectiles;
+};
+
+// Where the arrow on the HUD points (Game::waypoint).
+struct Waypoint {
+  glm::vec3 at{0.0f};
+  std::string label;  // "OBJECTIVE", "THE WAY ON", "HOLD", "CORE", "HOSTILE", the boss's name
+  bool place = false;  // a place to go (else a target to shoot)
 };
 
 // A visit to a station as a "mission" with nothing to finish: its layout,
@@ -237,8 +310,9 @@ struct WorldSnapshot {
 class MissionWorld {
  public:
   // Builds the mission's site, physics and the players (one per loadout;
-  // none means one with the default loadout). Fails if the mission has no
-  // layout this port has (only "home" so far) or physics cannot start.
+  // none means one with the default loadout). Fails for a mode this port
+  // lacks (open world, the pit, the tuning), a layout it lacks, or if
+  // physics cannot start.
   // `jobs` (optional) spreads the physics over worker threads; it must
   // outlive the MissionWorld. `content` must outlive it too.
   [[nodiscard]] static Result<std::unique_ptr<MissionWorld>> create(const MissionDef& mission,
@@ -287,8 +361,23 @@ class MissionWorld {
   // 0..1: how visible the pickup note is (it fades over its last 0.7 s).
   [[nodiscard]] f32 pickupNoteAlpha(usize player = 0) const noexcept;
 
-  // The objective being worked on, or nothing once they are all done.
+  // The objective being worked on, or nothing once they are all done (or
+  // on an arena, which has none).
   [[nodiscard]] const SiteObjective* objective() const noexcept;
+  // What the HUD says: the objective (an arena's is the mission's own) and
+  // the live line under it ("HOLD THE RING - 12 SECONDS", "CORES 1 OF 3").
+  [[nodiscard]] std::string objectiveText() const;
+  [[nodiscard]] const std::string& objectiveHint() const noexcept { return objectiveHint_; }
+  [[nodiscard]] f32 objectiveClock() const noexcept { return objectiveClock_; }
+  // Whether the marker belongs to the objective running now (it is lit).
+  [[nodiscard]] bool markerLive(const SiteMarker& marker) const noexcept { return marker.objective == objectiveIndex_; }
+  // The arrow for player `player`, or nothing to point at.
+  [[nodiscard]] std::optional<Waypoint> waypoint(usize player = 0) const;
+  // 0..1: how much of the waves is down (the radio's half-way line).
+  [[nodiscard]] f32 waveProgress() const noexcept;
+  // The boss, once it has come (null before, and on a mission without one).
+  [[nodiscard]] const Hostile* boss() const noexcept;
+  [[nodiscard]] bool bossPending() const noexcept { return bossPending_; }
   [[nodiscard]] usize objectiveIndex() const noexcept { return objectiveIndex_; }
   [[nodiscard]] bool complete() const noexcept { return complete_; }
   [[nodiscard]] bool failed() const noexcept { return failed_; }
@@ -312,6 +401,20 @@ class MissionWorld {
     f32 bob = 0.0f;
   };
   [[nodiscard]] const std::vector<Supply>& supplies() const noexcept { return supplies_; }
+  struct Core {
+    glm::vec3 pos{0.0f};
+    std::string group;
+    bool taken = false;
+  };
+  [[nodiscard]] const std::vector<Core>& cores() const noexcept { return cores_; }
+  // A field weapon a kill dropped: each player takes their own.
+  struct Loot {
+    std::string weaponId;
+    glm::vec3 pos{0.0f};
+    u32 takenMask = 0;
+    f32 bob = 0.0f;
+  };
+  [[nodiscard]] const std::vector<Loot>& loot() const noexcept { return loot_; }
 
   [[nodiscard]] std::span<const Hostile> hostiles() const noexcept { return hostiles_; }
   [[nodiscard]] usize hostilesLeft() const noexcept;  // not Gone
@@ -359,6 +462,8 @@ class MissionWorld {
   void teleport(glm::vec3 feet, usize player = 0);
   // Testing: a Cyber's health (0 kills it).
   void hurtHostile(usize index, f32 damage, usize byPlayer = 0);
+  // Testing: every kill drops loot (the odds are 1).
+  void setLootAlways(bool always) noexcept { lootAlways_ = always; }
 
  private:
   MissionWorld(const MissionDef& mission, const ContentLibrary& content, Site site)
@@ -373,9 +478,24 @@ class MissionWorld {
   void updateHostiles(f32 dt);
   void updateHealth(f32 dt);
   void damageHostile(usize index, f32 damage, bool headshot, glm::vec3 at, usize byPlayer);
+  void hurtPlayer(usize player, f32 damage, glm::vec3 from);
   void revive(Operative& op);
+  void useAbility(usize player);
+  void maybeDropWeapon(const Hostile& h, usize byPlayer);
+  usize addHostile(const EnemyType& type, glm::vec3 at, std::string group, std::string wakeOn = {},
+                   bool boss = false, f32 hpMult = 1.0f);
+  void spawnWaves();
+  void spawnBossIfReady();
+  void spawnReinforcements(const SiteObjective& o);
+  [[nodiscard]] bool groupClear(std::string_view group) const noexcept;
+  [[nodiscard]] bool objectiveMet(const SiteObjective& o, f32 dt);
+  void updateSequence(const SiteObjective& o, f32 dt);
+  [[nodiscard]] bool anyoneInZone(const SiteObjective& o) const noexcept;
   void updateTriggers();
-  void updateObjectives();
+  void updateObjectives(f32 dt);
+  void checkComplete();
+  void finish();
+  [[nodiscard]] f32 nextRandom() noexcept;  // the loot and reinforcement roll, 0..1
   void updatePickups(f32 dt);
   void updateComms(f32 dt);
   void readPlayers();  // feet and previousFeet from the bodies
@@ -403,9 +523,31 @@ class MissionWorld {
 
   std::vector<Pickup> pickups_;
   std::vector<Supply> supplies_;
+  std::vector<Core> cores_;
+  std::vector<Loot> loot_;
   u32 killCount_ = 0;  // every third kill drops health
   std::vector<Hostile> hostiles_;
   std::vector<Projectile> projectiles_;
+  usize waveTotal_ = 0;      // the hostiles there from the start (the waves)
+  bool bossPending_ = false;  // the mission has a boss that has not come yet
+  i32 bossIndex_ = -1;
+  u32 lootRng_ = 0x2545F491u;
+  bool lootAlways_ = false;
+  std::vector<std::string> dropped_;  // loot already lying in this mission (one of each)
+
+  // The objective running now.
+  std::string objectiveHint_;
+  f32 objectiveClock_ = 0.0f;
+  f32 reinforceT_ = 4.0f;
+  // A sequence stage: the taps, the order they must fall in, how far along.
+  bool seqInit_ = false;
+  std::vector<usize> seqTaps_;
+  std::vector<glm::vec3> seqPos_;
+  std::vector<i32> seqOrder_;
+  std::vector<bool> seqDown_;
+  usize seqStep_ = 0, seqSingIdx_ = 0;
+  f32 seqSingT_ = 0.0f, seqWrongT_ = 0.0f;
+  i32 seqLastSung_ = -1;
 
   struct QueuedBeat {
     i32 beat;  // into mission_.comms

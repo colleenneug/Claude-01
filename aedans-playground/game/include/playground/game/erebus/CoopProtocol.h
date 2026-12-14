@@ -48,13 +48,13 @@
 
 namespace playground::game::erebus::coop {
 
-inline constexpr u16 kVersion = 1001;  // not the 2D playfield's (protocol::kVersion)
+inline constexpr u16 kVersion = 1002;  // not the 2D playfield's (protocol::kVersion)
 inline constexpr u16 kDefaultPort = protocol::kDefaultPort;
 inline constexpr u32 kTickRate = protocol::kTickRate;  // 120
 inline constexpr u32 kSnapshotEveryTicks = 3;           // 40 snapshots a second
 inline constexpr u32 kMaxCommandsPerPacket = 8;         // 67 ms of redundancy
 inline constexpr u32 kMaxPlayers = 4;
-inline constexpr u32 kMaxListed = 128;  // Cybers, drops, rounds in flight: each at most this many
+inline constexpr u32 kMaxListed = 256;  // Cybers, drops, rounds in flight: each at most this many
 inline constexpr u32 kMaxText = 96;     // names, notes, ids
 
 enum class Kind : u8 { Hello = 1, Welcome = 2, Reject = 3, Place = 10, Commands = 11, Snapshot = 12, Launch = 13 };

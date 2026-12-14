@@ -279,10 +279,16 @@ TEST_CASE("Mission 1 loads: the site's solid boxes as static bodies, the player 
   CHECK(world->commsQueued() == 6);  // the deploy lines, waiting for their delays
 }
 
-TEST_CASE("Mission 1 refuses a layout that is not ported, with a reason") {
-  MissionDef arena = mission1();
-  arena.layout = "";
-  auto world = MissionWorld::create(arena, library());
+TEST_CASE("a mission refuses a mode or a layout that is not ported, with a reason") {
+  MissionDef open = mission1();
+  open.mode = "world";  // the open worlds are not ported
+  auto world = MissionWorld::create(open, library());
+  REQUIRE_FALSE(world.has_value());
+  CHECK(world.error().code == Errc::Unsupported);
+
+  MissionDef nowhere = mission1();
+  nowhere.layout = "nowhere";
+  world = MissionWorld::create(nowhere, library());
   REQUIRE_FALSE(world.has_value());
   CHECK(world.error().code == Errc::Unsupported);
 }
