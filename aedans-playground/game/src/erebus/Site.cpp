@@ -1079,6 +1079,13 @@ glm::vec3 arenaSpawnPoint(const Site& site, i32 index, i32 total, f32 radius) no
   return {std::cos(a + jitter) * r, site.floorY, std::sin(a + jitter) * r};
 }
 
+bool siteAvailable(const MissionDef& m) noexcept {
+  if (m.mode == "world") return true;
+  if (!m.mode.empty()) return false;
+  if (isExpedition(m) || m.layout.empty()) return true;
+  return m.layout == "home" || m.layout == "kourou_block_d" || m.layout == "kourou" || m.layout == "cradle";
+}
+
 std::optional<Site> buildMissionSite(const MissionDef& m) {
   if (std::optional<Site> extra = buildExtraSite(m)) return extra;  // Stations.h
   if (!m.mode.empty()) return std::nullopt;

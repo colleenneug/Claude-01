@@ -8,8 +8,8 @@
 //  THE FLOW: slot select -> (a new record: pick a doctrine) -> ...
 //    - a record that has finished nothing plays Mission 1, HOME;
 //    - one part-way through the Earth programme is at the Kourou hideout;
-//    - one off Earth with no ship is at the Cradle (not ported yet);
-//    - one with a ship is in space (not ported yet).
+//    - one off Earth with no ship is at the Cradle;
+//    - one with a ship is in space.
 //  After a mission the same rule decides, with what the mission earned
 //  banked first: the reward (the first time only), the experience, any
 //  promotion, the weapons picked up.

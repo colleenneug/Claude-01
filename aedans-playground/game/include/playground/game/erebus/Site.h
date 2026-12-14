@@ -204,6 +204,8 @@ struct MissionDef;  // Content.h
 // arena; or one of Stations.h's (the Cradle, a planet's open world). Empty
 // for a layout this port lacks.
 [[nodiscard]] std::optional<Site> buildMissionSite(const MissionDef& mission);
+// Whether buildMissionSite would build this mission (cheaply: without building it).
+[[nodiscard]] bool siteAvailable(const MissionDef& mission) noexcept;
 // Whether buildMissionSite makes an expedition of this mission.
 [[nodiscard]] bool isExpedition(const MissionDef& mission) noexcept;
 // Where wave `index` of `total` stands on a ring of `radius` (Level::spawnPoint).

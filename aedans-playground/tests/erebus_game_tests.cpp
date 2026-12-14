@@ -245,9 +245,11 @@ TEST_CASE("the route at Kourou: the Earth programme in order, HOME done, the nex
   REQUIRE(route.size() > 2);
   CHECK(route[1].status == RouteEntry::Status::Next);
   CHECK(route[2].status == RouteEntry::Status::Locked);
-  // Only HOME's site is ported: the next one is listed, not launchable.
-  CHECK_FALSE(route[1].playable);
-  CHECK_FALSE(canLaunch(route[1]));
+  // Every campaign mission is built here now: the next one can be launched,
+  // the locked ones cannot.
+  CHECK(route[1].playable);
+  CHECK(canLaunch(route[1]));
+  CHECK_FALSE(canLaunch(route[2]));
 }
 
 TEST_CASE("the counters: Hale will not fly an unrated operative; Teal's board waits for the campaign") {

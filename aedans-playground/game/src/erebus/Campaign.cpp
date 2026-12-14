@@ -88,7 +88,7 @@ std::vector<RouteEntry> routeFor(const Profile& profile, const ContentLibrary& c
     for (const std::string& id : content.campaignIds(track)) {
       const MissionDef* m = content.mission(id);
       if (m == nullptr) continue;
-      RouteEntry e{.mission = m, .playable = buildSite(m->layout).has_value()};
+      RouteEntry e{.mission = m, .playable = siteAvailable(*m)};
       if (profile.hasCompleted(id)) {
         e.status = RouteEntry::Status::Done;
       } else if (!pastNext && id == next) {

@@ -76,6 +76,7 @@ Result<std::unique_ptr<ErebusGame>> ErebusGame::create(render::Renderer& rendere
 }
 
 ErebusGame::~ErebusGame() {
+  space_.reset();
   place_.reset();  // it draws the co-op client's world: gone before the client is
   if (coop_) coop_->disconnect(300);
 }
@@ -170,19 +171,61 @@ void ErebusGame::followServer() {
 void ErebusGame::go(const erebus::Destination& to) {
   using Place = erebus::Destination::Place;
   if (to.place == Place::Mission && startMission(to.where)) return;
-  if (to.place == Place::Station && to.where == "kourou" && startStation("kourou")) return;
-  // Anywhere else is past what this port has: say so, and stay on the ground.
-  const bool space = to.place == Place::Space;
+  if (to.place == Place::Station && startStation(to.where.empty() ? "kourou" : to.where)) return;
+  if (to.place == Place::Space && startSpace("")) return;
+  // Something would not build: say so, and stand somewhere that does.
   startStation("kourou");
-  notice(space ? "SPACE IS NOT PORTED YET" : "THE CRADLE IS NOT PORTED YET",
-         space ? "Flying between the stations and the planets comes after the whole campaign, and is not in "
-                 "this port yet. You are back at the Division hideout."
-               : "The orbital station comes after the Earth programme, and is not in this port yet. You are "
-                 "back at the Division hideout.");
+  notice("COULD NOT GO THERE", std::format("\"{}\" would not load; you are at the Division hideout.", to.where));
+}
+
+bool ErebusGame::startSpace(const std::string& nearBody) {
+  place_.reset();
+  space_.reset();
+  auto scene = SpaceScene::create(renderer_, window_,
+                                  {.content = content_, .shipId = profile_.equippedShip, .nearBody = nearBody});
+  if (!scene) {
+    log::error(Category::Game, "space could not start: {}", scene.error().message);
+    return false;
+  }
+  space_ = std::move(*scene);
+  inMission_ = false;
+  screen_ = Screen::Playing;
+  window_.setCursorCaptured(true);
+  return true;
+}
+
+// E in range of somewhere, in the ship (main.cpp's engage).
+void ErebusGame::depart(const Departure& d) {
+  save();
+  switch (d.kind) {
+    case Departure::Kind::Dock:  // inside the Cradle on foot
+      if (!startStation(d.where.empty() ? "cradle" : d.where)) startSpace(d.bodyId);
+      break;
+    case Departure::Kind::Hub:  // a world you walk around: Earth puts you down at Kourou
+      lastBody_ = d.bodyId;
+      if (!startStation(d.where)) startSpace(d.bodyId);
+      break;
+    case Departure::Kind::Land:  // dropped from orbit into its mission
+      lastBody_ = d.bodyId;
+      launchedFromStation_ = false;
+      if (!startMission(d.where)) {
+        startSpace(d.bodyId);
+        notice("COULD NOT LAND", std::format("The mission \"{}\" would not load.", d.where));
+      }
+      break;
+  }
+}
+
+// The Cradle's airlock opens once there is a ship; Kourou has none of its
+// own, so only a record with the campaign behind it leaves from there.
+bool ErebusGame::canUndockHere() const {
+  if (!profile_.hasShip()) return false;
+  return station_ != "kourou" || erebus::campaignComplete(profile_, *content_);
 }
 
 bool ErebusGame::startMission(const std::string& missionId) {
   place_.reset();  // the old place's GPU meshes go before the new one's are made
+  space_.reset();
   MissionSceneDesc desc{.content = content_, .loadout = erebus::loadoutFor(profile_, *content_), .missionId = missionId};
   auto scene = MissionScene::create(renderer_, window_, jobs_, sound_, desc);
   if (!scene) {
@@ -198,6 +241,7 @@ bool ErebusGame::startMission(const std::string& missionId) {
 
 bool ErebusGame::startStation(const std::string& layout) {
   place_.reset();
+  space_.reset();
   MissionSceneDesc desc{.content = content_,
                         .loadout = erebus::loadoutFor(profile_, *content_),
                         .missionDef = erebus::stationVisit(layout)};
@@ -226,6 +270,15 @@ void ErebusGame::finishMission() {
 }
 
 void ErebusGame::openTerminal(const std::string& id) {
+  if (id == "airlock") {
+    if (canUndockHere()) {
+      save();
+      startSpace(station_ == "kourou" ? "earth" : "");
+    } else {
+      notice("AIRLOCK - SEALED", "No ship issued. Finish the campaign - THE CONDUCTOR - and one will be.");
+    }
+    return;
+  }
   hubStock_.clear();
   hubNote_.clear();
   cursor_ = 0;
@@ -276,6 +329,11 @@ void ErebusGame::fixedUpdate(const FixedStep& step, const platform::InputState& 
     }
     return;
   }
+  if (screen_ == Screen::Playing && space_) {
+    space_->fixedUpdate(step, input);
+    if (std::optional<Departure> d = space_->takeDeparture()) depart(*d);
+    return;
+  }
   if (screen_ != Screen::Playing || !place_) return;
   place_->fixedUpdate(step, input);
   if (inMission_ && place_->finished()) finishMission();
@@ -287,6 +345,10 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
     case Screen::ConfirmDelete: updateSlotSelect(input); break;
     case Screen::NewRecord: updateNewRecord(input); break;
     case Screen::Playing:
+      if (space_) {
+        space_->update(time, input);
+        break;
+      }
       if (!place_) break;
       place_->update(time, input);
       if (!inMission_) {
@@ -305,14 +367,29 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
           screen_ = Screen::Playing;
           window_.setCursorCaptured(true);
         } else {
-          go(erebus::afterMission(profile_, *content_));
+          // Dropped from orbit: back in the ship, over the world you left
+          // (main.cpp's mission exit). Off a flight deck: back on it.
+          erebus::Destination next = erebus::afterMission(profile_, *content_);
+          if (next.place == erebus::Destination::Place::Space && launchedFromStation_) {
+            // Back to the deck you launched from: the Cradle for the ark,
+            // Kourou for Teal's contracts once a ship has taken you down there.
+            const bool kourou = station_ == "kourou" && erebus::campaignComplete(profile_, *content_);
+            next = {erebus::Destination::Place::Station, kourou ? "kourou" : "cradle"};
+          }
+          if (next.place == erebus::Destination::Place::Space) {
+            launchedFromStation_ = true;
+            if (!startSpace(lastBody_)) go({erebus::Destination::Place::Station, "cradle"});
+          } else {
+            go(next);
+          }
         }
       }
       break;
     case Screen::Hub: updateHub(input); break;
     case Screen::Notice:
       if (pressedAny(input, {platform::Key::Enter, platform::Key::Space, platform::Key::Escape})) {
-        screen_ = place_ ? Screen::Playing : Screen::SlotSelect;
+        screen_ = place_ || space_ ? Screen::Playing : Screen::SlotSelect;
+        if (screen_ == Screen::Playing) window_.setCursorCaptured(true);
       }
       break;
   }
@@ -401,6 +478,7 @@ void ErebusGame::updateHub(const platform::InputState& input) {
       hubNote_ = "LAUNCH REQUESTED - THE SQUAD GOES TOGETHER";
       return;
     }
+    launchedFromStation_ = true;  // off the flight deck: the mission ends back on it
     if (!startMission(entry.mission->id)) hubNote_ = "THE MISSION COULD NOT START - SEE THE LOG";
     return;
   }
@@ -420,13 +498,14 @@ void ErebusGame::updateHub(const platform::InputState& input) {
 }
 
 void ErebusGame::extract(render::FrameData& frame, f64 alpha) {
-  if (place_) place_->extract(frame, alpha);
+  if (space_) space_->extract(frame, alpha);
+  else if (place_) place_->extract(frame, alpha);
 }
 
 bool ErebusGame::consumesEscape() const {
   switch (screen_) {
     case Screen::SlotSelect: return false;  // Escape on the first screen quits
-    case Screen::Playing: return place_ && place_->consumesEscape();
+    case Screen::Playing: return space_ ? space_->consumesEscape() : place_ && place_->consumesEscape();
     default: return true;
   }
 }
@@ -434,10 +513,11 @@ bool ErebusGame::consumesEscape() const {
 // ------------------------------------------------------------------ drawing
 
 void ErebusGame::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
-  if (place_) place_->drawHud(overlay, screen);
+  if (space_) space_->drawHud(overlay, screen);
+  else if (place_) place_->drawHud(overlay, screen);
   if (screen_ != Screen::Playing) {
     // Over a place, a veil; with nothing behind, the night sky's colour.
-    hud::rect(overlay, {0.0f, 0.0f}, screen, place_ ? glm::vec4(0.0f, 0.0f, 0.0f, 0.55f) : glm::vec4(0.03f, 0.035f, 0.05f, 1.0f));
+    hud::rect(overlay, {0.0f, 0.0f}, screen, place_ || space_ ? glm::vec4(0.0f, 0.0f, 0.0f, 0.55f) : glm::vec4(0.03f, 0.035f, 0.05f, 1.0f));
   }
   switch (screen_) {
     case Screen::SlotSelect:
@@ -448,7 +528,7 @@ void ErebusGame::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     case Screen::Notice: drawNotice(overlay, screen); break;
     case Screen::Connecting: drawConnecting(overlay, screen); break;
     case Screen::Playing:
-      if (!inMission_) {
+      if (!inMission_ && !space_) {
         const std::string chits = std::format("{}  -  {} CHITS", profile_.name, profile_.chits);
         hud::text(overlay, chits, {24.0f, 14.0f}, 2.0f, kDim);
       }
@@ -616,6 +696,7 @@ void ErebusGame::drawConnecting(render::OverlayList& overlay, glm::vec2 screen) 
 }
 
 void ErebusGame::logSummary() {
+  if (space_) space_->logSummary();
   if (place_) place_->logSummary();
   if (coop_) {
     const erebus::CoopClientStats stats = coop_->stats();

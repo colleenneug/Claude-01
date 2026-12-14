@@ -134,10 +134,15 @@ TEST_CASE("every playable mission builds its level, the same way twice") {
   CHECK(arenas >= 5);
 }
 
-TEST_CASE("the open worlds, the pit and the tuning are refused by name") {
+TEST_CASE("the open worlds build; the pit and the tuning are refused by name") {
   for (const MissionDef& m : library().missions()) {
     if (m.mode.empty()) continue;
     CAPTURE(m.id);
+    if (m.mode == "world") {  // erebus_space_tests walks them
+      CHECK(siteAvailable(m));
+      CHECK(MissionWorld::create(m, library()).has_value());
+      continue;
+    }
     CHECK_FALSE(buildMissionSite(m).has_value());
     auto world = MissionWorld::create(m, library());
     REQUIRE_FALSE(world.has_value());

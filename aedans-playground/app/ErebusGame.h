@@ -15,9 +15,15 @@
 //    HUB           THE PAD / the flight line: the route (Enter launches);
 //                  the quartermaster: gear (Enter buys or equips). Escape
 //                  or Q back to the station; the record is saved.
-//    SPACE         reached only after the whole campaign, and not ported:
-//                  the game says so and keeps you at the hideout (so does
-//                  the Cradle, the orbital station).
+//    THE CRADLE    the ark's station, walked like Kourou; its airlock (once
+//                  the record has a ship) is the way out into space.
+//    SPACE         a SpaceScene: fly the record's ship between the planets
+//                  and the Cradle; E docks at the Cradle, sets you down at a
+//                  world's station (Earth: Kourou) or drops you into its
+//                  mission (an open world, or a planet's own). A mission
+//                  dropped into from orbit ends back in the ship, over the
+//                  world you left; one launched from a flight deck ends on
+//                  that deck.
 //
 //  CO-OP (--connect HOST --scene erebus): pick a record as above; then,
 //  instead of going where the record says, the game joins the server
@@ -34,6 +40,7 @@
 // =============================================================================
 
 #include "MissionScene.h"
+#include "SpaceScene.h"
 #include "Scene.h"
 #include "Server.h"
 
@@ -104,6 +111,9 @@ class ErebusGame final : public Scene {
   void go(const game::erebus::Destination& to);
   bool startMission(const std::string& missionId);
   bool startStation(const std::string& layout);
+  bool startSpace(const std::string& nearBody);
+  void depart(const Departure& d);
+  [[nodiscard]] bool canUndockHere() const;
   void finishMission();
   void openTerminal(const std::string& id);
   void notice(std::string heading, std::string body);
@@ -132,6 +142,9 @@ class ErebusGame final : public Scene {
   std::unique_ptr<MissionScene> place_;  // the mission or the station
   bool inMission_ = false;
   std::string station_ = "kourou";
+  std::unique_ptr<SpaceScene> space_;   // in the ship (place_ is empty then)
+  std::string lastBody_;                // the world the last drop was from
+  bool launchedFromStation_ = true;     // off a flight deck (else dropped from orbit)
   game::erebus::MissionResult result_;
 
   HubTab hubTab_ = HubTab::Route;
