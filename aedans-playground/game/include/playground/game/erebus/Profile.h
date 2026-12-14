@@ -88,6 +88,9 @@ i32 creditXp(Profile& p, const ContentLibrary& content, i32 amount);
 i32 settleRank(Profile& p, const ContentLibrary& content, std::string* promotedTo = nullptr);
 // Whether the Earth programme is behind the record (it has left Kourou).
 [[nodiscard]] bool earthProgrammeDone(const Profile& p, const ContentLibrary& content);
+// The whole campaign done: the rank it opens, and the first ship issued
+// (once). Returns whether a ship was issued now (its name in shipName).
+bool settleCampaign(Profile& p, const ContentLibrary& content, std::string* shipName = nullptr);
 // The first campaign mission not yet done, in route order ("" when all are).
 [[nodiscard]] std::string nextCampaignMission(const Profile& p, const ContentLibrary& content);
 

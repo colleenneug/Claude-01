@@ -53,6 +53,7 @@ struct MissionResult {
   i32 xp = 0;        // credited (held short of a campaign-gated rank)
   i32 kills = 0;
   std::string promotedTo;            // the new rank's name, if there was a promotion
+  std::string shipIssued;            // the campaign's end: the first hull, by name
   std::vector<std::string> weapons;  // picked up for the first time
 };
 // Banks a mission into the record: kills' experience and, if completed,

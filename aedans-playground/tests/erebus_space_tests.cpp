@@ -272,3 +272,98 @@ TEST_CASE("every mission builds, and every planet leads somewhere this port has"
   CHECK(MissionWorld::create(stationVisit("kourou"), library()).has_value());
   CHECK(MissionWorld::create(stationVisit("cradle"), library()).has_value());
 }
+
+// ------------------------------------------------------- the whole journey
+
+#include "playground/game/erebus/Campaign.h"
+#include "playground/game/erebus/Profile.h"
+
+TEST_CASE("a record's whole journey: HOME, the hideout, the Cradle, its ship, space, a planet") {
+  const ContentLibrary& c = library();
+  Profile p;
+  p.classId = "wraith";
+  p.ensureStarterGear();
+  // A new record starts with HOME.
+  Destination d = afterSlot(p, c);
+  REQUIRE(d.place == Destination::Place::Mission);
+  CHECK(d.where == "tutorial_earth");
+  REQUIRE(MissionWorld::create(*c.mission(d.where), c).has_value());
+  (void)settleMission(p, c, *c.mission("tutorial_earth"), true, 50, 3, {});
+
+  // Then the Kourou hideout, THE PAD, and the Earth programme in order.
+  d = afterMission(p, c);
+  REQUIRE(d.place == Destination::Place::Station);
+  CHECK(d.where == "kourou");
+  {
+    auto k = MissionWorld::create(stationVisit("kourou"), c);
+    REQUIRE(k.has_value());
+    CHECK(std::any_of((*k)->site().terminals.begin(), (*k)->site().terminals.end(),
+                      [](const SiteTerminal& t) { return t.id == "pad"; }));
+  }
+  for (const std::string& id : c.campaignIds("earth")) {
+    if (p.hasCompleted(id)) continue;
+    const std::vector<RouteEntry> route = routeFor(p, c, "kourou");
+    const auto it = std::find_if(route.begin(), route.end(), [&](const RouteEntry& e) { return e.mission->id == id; });
+    REQUIRE(it != route.end());
+    CAPTURE(id);
+    CHECK(canLaunch(*it));
+    CHECK(it->status == RouteEntry::Status::Next);
+    (void)settleMission(p, c, *c.mission(id), true, 100, 10, {});
+  }
+  // The programme done: up to the Cradle, with no ship yet (the airlock is shut).
+  d = afterMission(p, c);
+  REQUIRE(d.place == Destination::Place::Station);
+  CHECK(d.where == "cradle");
+  CHECK_FALSE(p.hasShip());
+  {
+    auto cradle = MissionWorld::create(stationVisit("cradle"), c);
+    REQUIRE(cradle.has_value());
+    CHECK(std::any_of((*cradle)->site().terminals.begin(), (*cradle)->site().terminals.end(),
+                      [](const SiteTerminal& t) { return t.id == "airlock"; }));
+  }
+  // The ark, every track after Earth, in order.
+  MissionResult last;
+  for (const std::string& track : c.campaignTracks()) {
+    if (track == "earth") continue;
+    for (const std::string& id : c.campaignIds(track)) {
+      const std::vector<RouteEntry> route = routeFor(p, c, "cradle");
+      const auto it = std::find_if(route.begin(), route.end(), [&](const RouteEntry& e) { return e.mission->id == id; });
+      REQUIRE(it != route.end());
+      CAPTURE(id);
+      CHECK(canLaunch(*it));
+      last = settleMission(p, c, *c.mission(id), true, 100, 10, {});
+    }
+  }
+  // The campaign done: a ship is issued, and the record is in space.
+  REQUIRE(campaignComplete(p, c));
+  CHECK_FALSE(last.shipIssued.empty());
+  REQUIRE(p.hasShip());
+  CHECK(c.ship(p.equippedShip) != nullptr);
+  d = afterMission(p, c);
+  CHECK(d.place == Destination::Place::Space);
+
+  // In space, off the Cradle: fly to Glacius and engage it.
+  SpaceFlight flight(c);
+  flight.setShip(c.ship(p.equippedShip));
+  flight.placeNear("");
+  const SpaceFlight::Body& glacius = body(flight, "glacius");
+  REQUIRE_FALSE(glacius.missionId.empty());
+  const SpaceFlight::Body* reached = nullptr;
+  for (int i = 0; i < 60 * 120 && reached == nullptr; ++i) {
+    flight.step(1.0f / 60.0f, FlightInput{.forward = glm::normalize(glacius.pos - flight.position()), .thrust = true,
+                                          .boost = true});
+    const SpaceFlight::Body* t = flight.engageTarget();
+    if (t != nullptr && t->id == "glacius") reached = t;
+  }
+  REQUIRE(reached != nullptr);
+  CHECK(flight.withinReach(*reached));
+  auto world = MissionWorld::create(*c.mission(reached->missionId), c);
+  REQUIRE(world.has_value());
+  CHECK_FALSE((*world)->failed());
+
+  // And the side content is open now.
+  const std::vector<RouteEntry> route = routeFor(p, c, "cradle");
+  const auto side = std::find_if(route.begin(), route.end(), [](const RouteEntry& e) { return e.side; });
+  REQUIRE(side != route.end());
+  CHECK(canLaunch(*side));
+}

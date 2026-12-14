@@ -52,6 +52,10 @@ MissionResult settleMission(Profile& profile, const ContentLibrary& content, con
   }
   result.xp = creditXp(profile, content, xp);
   settleRank(profile, content, &result.promotedTo);
+  if (settleCampaign(profile, content, &result.shipIssued)) {
+    settleRank(profile, content, result.promotedTo.empty() ? &result.promotedTo : nullptr);
+    log::info(Category::Game, "the campaign is done: {} issued", result.shipIssued);
+  }
   log::info(Category::Game, "mission \"{}\" {}: +{} chits, +{} xp, {} kill(s){}{}", mission.id,
             completed ? "complete" : "not complete", result.chits, result.xp, kills,
             result.promotedTo.empty() ? "" : ", promoted to ", result.promotedTo);

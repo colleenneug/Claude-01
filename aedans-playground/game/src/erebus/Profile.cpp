@@ -53,6 +53,28 @@ i32 campaignGateIndex(const ContentLibrary& content) noexcept {
 
 }  // namespace
 
+// Profile.cpp settleCampaign: the whole campaign done lifts the record to the
+// rank it opens and issues the first hull (the content's starter ship).
+bool settleCampaign(Profile& p, const ContentLibrary& content, std::string* shipName) {
+  if (shipName != nullptr) shipName->clear();
+  if (!campaignComplete(p, content)) return false;
+  const i32 gate = campaignGateIndex(content);
+  if (gate >= 0) p.xp = std::max(p.xp, content.ranks()[static_cast<usize>(gate)].xp);
+  if (p.hasShip()) {
+    if (p.equippedShip.empty() || !Profile::contains(p.ownedShips, p.equippedShip)) p.equippedShip = p.ownedShips.front();
+    return false;
+  }
+  for (const std::string& id : content.shipIds()) {
+    const ShipDef* d = content.ship(id);
+    if (d == nullptr || !d->starter) continue;
+    p.ownedShips.push_back(id);
+    p.equippedShip = id;
+    if (shipName != nullptr) *shipName = d->name;
+    return true;
+  }
+  return false;
+}
+
 bool Profile::contains(const std::vector<std::string>& list, std::string_view id) noexcept {
   return std::find(list.begin(), list.end(), id) != list.end();
 }

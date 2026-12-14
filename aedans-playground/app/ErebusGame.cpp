@@ -103,6 +103,7 @@ void ErebusGame::pickSlot(u32 slot) {
   if (slots_[slot] && !slots_[slot]->classId.empty()) {
     profile_ = *slots_[slot];
     profile_.ensureStarterGear();
+    erebus::settleCampaign(profile_, *content_);  // a record from before ships were issued gets its own
     log::info(Category::Game, "slot {}: {} ({}), {} mission(s) done", slot + 1, profile_.name, profile_.classId,
               profile_.completedMissions.size());
     enterGame();
@@ -653,6 +654,7 @@ void ErebusGame::drawDebrief(render::OverlayList& overlay, glm::vec2 screen) con
     line(std::format("NEW WEAPON - {}", w ? upper(w->name) : upper(id)), kWarn);
   }
   if (!result_.promotedTo.empty()) line(std::format("PROMOTED - {}", upper(result_.promotedTo)), kGood);
+  if (!result_.shipIssued.empty()) line(std::format("SHIP ISSUED - {}. THE AIRLOCK IS OPEN", upper(result_.shipIssued)), kGood);
   for (const std::string& id : bountiesReady_) {
     const erebus::BountyDef* b = content_->bounty(id);
     const erebus::CrewDef* who = b != nullptr ? content_->crew(b->giver) : nullptr;
