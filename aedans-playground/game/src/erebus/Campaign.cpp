@@ -79,15 +79,24 @@ Refusal counterRefusal(const CrewDef& crew, std::string_view station, const Prof
   return {};
 }
 
-std::vector<RouteEntry> routeFor(const Profile& profile, const ContentLibrary& content, std::string_view station) {
+std::vector<RouteEntry> routeFor(const Profile& profile, const ContentLibrary& content, std::string_view station,
+                                 std::span<const std::string> stock) {
+  auto stocked = [&](std::string_view id) { return std::find(stock.begin(), stock.end(), id) != stock.end(); };
   std::vector<RouteEntry> route;
   const std::string next = nextCampaignMission(profile, content);
   bool pastNext = false;
   for (const std::string& track : content.campaignTracks()) {
-    if (station == "kourou" && track != "earth") continue;
+    if (stock.empty() && station == "kourou" && track != "earth") continue;
+    if (!stock.empty() && !stocked("track:" + track)) {
+      // Only the stocked missions of a track that is not stocked whole.
+      bool any = false;
+      for (const std::string& id : content.campaignIds(track)) any = any || stocked(id);
+      if (!any) continue;
+    }
     for (const std::string& id : content.campaignIds(track)) {
       const MissionDef* m = content.mission(id);
       if (m == nullptr) continue;
+      if (!stock.empty() && !stocked("track:" + track) && !stocked(id)) continue;
       RouteEntry e{.mission = m, .playable = siteAvailable(*m)};
       if (profile.hasCompleted(id)) {
         e.status = RouteEntry::Status::Done;
@@ -99,6 +108,22 @@ std::vector<RouteEntry> routeFor(const Profile& profile, const ContentLibrary& c
       }
       route.push_back(e);
     }
+  }
+  // The side content: everything off the campaign, by id (no debug rooms),
+  // shut until the campaign is done; done ones can be played again.
+  const bool open = campaignComplete(profile, content);
+  std::vector<const MissionDef*> side;
+  for (const MissionDef& m : content.missions()) {
+    if (m.campaignIndex > 0 || m.id.starts_with("debug_")) continue;
+    if (!stock.empty() && !stocked(m.id)) continue;
+    side.push_back(&m);
+  }
+  std::sort(side.begin(), side.end(), [](const MissionDef* a, const MissionDef* b) { return a->id < b->id; });
+  for (const MissionDef* m : side) {
+    RouteEntry e{.mission = m, .playable = siteAvailable(*m), .side = true};
+    e.status = !open ? RouteEntry::Status::Locked : profile.hasCompleted(m->id) ? RouteEntry::Status::Done
+                                                                                 : RouteEntry::Status::Next;
+    route.push_back(e);
   }
   return route;
 }

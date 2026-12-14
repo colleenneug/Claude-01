@@ -419,6 +419,14 @@ void CoopServer::onReceived(net::Peer peer, const net::Packet& packet) {
         ++stats_.malformed;
         return;
       }
+      if (m->id == coop::kBack) {  // out of a mission early: back where they came from
+        if (c->at.where != coop::Go::Where::Mission) return;
+        m = c->returnTo;
+        if (m->where == coop::Go::Where::Mission || (m->where == coop::Go::Where::Station && m->id.empty())) {
+          m = coop::Go{.where = coop::Go::Where::Station, .id = kHub};
+        }
+        log::info(Category::Game, "online: {} left \"{}\" early", c->tag, c->at.id);
+      }
       if (Status s = moveTo(*c, *m); !s) sendNotice(*c, "COULD NOT GO THERE: " + s.error().message);
       return;
     }

@@ -44,6 +44,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace playground::game::erebus::coop {
@@ -66,6 +67,9 @@ enum class Kind : u8 {
   Go = 14,      // client: take me (and my squad, into a mission) somewhere
   Online = 15,  // everything social, behind a second byte (OnlineKind)
 };
+
+// Go{Station, kBack}: back where you came from (out of a mission early).
+inline constexpr std::string_view kBack = "@back";
 
 // Where a player asks to be.
 struct Go {

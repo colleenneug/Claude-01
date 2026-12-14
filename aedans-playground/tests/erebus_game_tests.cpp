@@ -237,7 +237,19 @@ TEST_CASE("the route at Kourou: the Earth programme in order, HOME done, the nex
   p.recordMissionComplete("tutorial_earth", 40);
   const std::vector<RouteEntry> route = routeFor(p, library(), "kourou");
   const std::vector<std::string> earth = library().campaignIds("earth");
-  REQUIRE(route.size() == earth.size());
+  REQUIRE(route.size() > earth.size());
+  for (usize i = 0; i < earth.size(); ++i) CHECK(route[i].mission->id == earth[i]);
+  // Then the side content, shut until the campaign is done.
+  for (usize i = earth.size(); i < route.size(); ++i) {
+    CHECK(route[i].side);
+    CHECK(route[i].status == RouteEntry::Status::Locked);
+    CHECK_FALSE(route[i].mission->id.starts_with("debug_"));
+  }
+  // A crew member's stock narrows it: Teal's contracts.
+  const std::vector<std::string> teal{"kourou_salt_pan", "kourou_fence_rats"};
+  const std::vector<RouteEntry> tealRoute = routeFor(p, library(), "kourou", teal);
+  REQUIRE(tealRoute.size() == 2);
+  CHECK(tealRoute[0].mission->id == "kourou_fence_rats");
   CHECK(route[0].mission->id == "tutorial_earth");
   CHECK(route[0].status == RouteEntry::Status::Done);
   CHECK(route[0].playable);

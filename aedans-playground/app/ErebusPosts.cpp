@@ -123,6 +123,10 @@ void ErebusGame::openPost(const erebus::CrewDef& crew) {
   }
   // Their service, and their board if they keep one as well.
   hubTabs_ = {hubTab_};
+  // A contracts post that stocks missions runs them too (Teal's).
+  if (hubTab_ == HubTab::Contracts && !erebus::routeFor(profile_, *content_, station_, crew.stock).empty() && !crew.stock.empty()) {
+    hubTabs_.push_back(HubTab::Route);
+  }
   if (hubTab_ != HubTab::Contracts && !content_->bountyIds(crew.id).empty()) hubTabs_.push_back(HubTab::Contracts);
   hubCrew_ = crew.id;
   hubHost_ = crew.name;
@@ -141,9 +145,15 @@ std::vector<ErebusGame::HubLine> ErebusGame::hubLines() const {
   switch (hubTab_) {
     case HubTab::Route: {
       using S = erebus::RouteEntry::Status;
-      for (const erebus::RouteEntry& e : erebus::routeFor(profile_, c, station_)) {
-        const char* status = e.status == S::Done ? "DONE" : e.status == S::Next ? "NEXT" : "LOCKED";
-        out.push_back({.left = std::format("{:>2}  {}", e.mission->campaignIndex, e.mission->name),
+      for (const erebus::RouteEntry& e : erebus::routeFor(profile_, c, station_, hubStock_)) {
+        const char* status = e.side ? (e.status == S::Done ? "DONE - AGAIN" : e.status == S::Next ? "OPEN" : "AFTER THE CAMPAIGN")
+                             : e.status == S::Done ? "DONE"
+                             : e.status == S::Next ? "NEXT"
+                                                   : "LOCKED";
+        const std::string label = e.side ? (e.mission->mode == "pvp" ? "PVP" : e.mission->mode == "tuning" ? "TEAM"
+                                            : e.mission->mode == "world" ? "WORLD" : "SIDE")
+                                         : std::format("{:>2}", e.mission->campaignIndex);
+        out.push_back({.left = std::format("{:<5} {}", label, e.mission->name),
                        .right = e.playable ? std::string(status) : std::format("{} - NOT PORTED", status),
                        .detail = upper(e.mission->brief),
                        .colour = !erebus::canLaunch(e) ? kDim : e.status == S::Next ? kGood : kAccent});
@@ -237,7 +247,7 @@ void ErebusGame::activateHubLine(usize index) {
   std::string note;
   switch (hubTab_) {
     case HubTab::Route: {
-      const erebus::RouteEntry entry = erebus::routeFor(profile_, c, station_)[index];
+      const erebus::RouteEntry entry = erebus::routeFor(profile_, c, station_, hubStock_)[index];
       if (!erebus::canLaunch(entry)) {
         hubNote_ = entry.status == erebus::RouteEntry::Status::Locked ? "LOCKED - FINISH THE ONE BEFORE IT FIRST"
                                                                       : "THIS MISSION'S SITE IS NOT PORTED YET";

@@ -75,10 +75,14 @@ struct RouteEntry {
   const MissionDef* mission = nullptr;
   Status status = Status::Locked;
   bool playable = false;  // its site is ported (a mission you can launch here)
+  bool side = false;      // not on the campaign: a contract, an open world, the Pit, the Tuning
 };
-// At Kourou: the Earth programme; elsewhere: every track.
+// At Kourou: the Earth programme; elsewhere: every track. Then the side
+// content (Hub.cpp: everything off the campaign, by id), shut until the
+// campaign is done. `stock` (a crew member's): only what is on it
+// ("track:earth" stands for a whole track).
 [[nodiscard]] std::vector<RouteEntry> routeFor(const Profile& profile, const ContentLibrary& content,
-                                               std::string_view station);
+                                               std::string_view station, std::span<const std::string> stock = {});
 // Whether this entry can be launched: done or next, and ported.
 [[nodiscard]] bool canLaunch(const RouteEntry& entry) noexcept;
 

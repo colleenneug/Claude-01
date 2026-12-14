@@ -322,3 +322,16 @@ TEST_CASE("lag compensation: a shot meets the Cyber where the player saw it, not
   plain->step(1.0f / 120.0f, b);
   CHECK(plain->hostiles()[target].hp == doctest::Approx(plainHp));
 }
+
+TEST_CASE("online, a mission can be left early: back to where you came from") {
+  auto server = startServer();
+  auto a = join(server->port(), "ADA", {.where = coop::Go::Where::Station, .id = "cradle"});
+  CoopServer* servers[] = {server.get()};
+  CoopClient* clients[] = {a.get()};
+  REQUIRE(tickUntil(servers, clients, [&] { return a->world() != nullptr && a->place().id == "cradle"; }));
+  a->requestLaunch("kourou_salt_pan");
+  REQUIRE(tickUntil(servers, clients, [&] { return a->world() != nullptr && a->place().id == "kourou_salt_pan"; }));
+  a->requestGo({.where = coop::Go::Where::Station, .id = std::string(coop::kBack)});
+  REQUIRE(tickUntil(servers, clients, [&] { return a->world() != nullptr && a->place().id == "cradle"; }));
+  CHECK(a->place().station);
+}

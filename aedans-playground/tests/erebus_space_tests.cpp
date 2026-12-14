@@ -252,3 +252,23 @@ TEST_CASE("an open world runs: Cybers about from the start, more as you go, the 
   CHECK(alive <= static_cast<usize>(std::min(m->worldAlive, 40)) + 8);
   CHECK_FALSE(w.complete());
 }
+
+TEST_CASE("every mission builds, and every planet leads somewhere this port has") {
+  for (const MissionDef& m : library().missions()) {
+    CAPTURE(m.id);
+    CHECK(siteAvailable(m));
+    auto w = MissionWorld::create(m, library());
+    CHECK(w.has_value());
+  }
+  for (const PlanetDef& p : library().planets()) {
+    CAPTURE(p.id);
+    if (!p.missionId.empty()) {
+      const MissionDef* m = library().mission(p.missionId);
+      REQUIRE(m != nullptr);
+      CHECK(siteAvailable(*m));
+    }
+    if (!p.hub.empty()) CHECK((p.hub == "kourou" || p.hub == "cradle"));
+  }
+  CHECK(MissionWorld::create(stationVisit("kourou"), library()).has_value());
+  CHECK(MissionWorld::create(stationVisit("cradle"), library()).has_value());
+}

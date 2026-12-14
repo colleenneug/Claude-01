@@ -431,8 +431,7 @@ bool MissionScene::finished() const noexcept {
 }
 
 bool MissionScene::canLeave() const noexcept {
-  return coop_ == nullptr && !world_->site().station && !world_->complete() && !world_->failed() &&
-         !cutscene_.active();
+  return !world_->site().station && !world_->complete() && !world_->failed() && !cutscene_.active();
 }
 
 void MissionScene::update(const FrameTime& time, const platform::InputState& input) {
@@ -449,8 +448,15 @@ void MissionScene::update(const FrameTime& time, const platform::InputState& inp
       leaveConfirm_ = false;
     } else if (input.pressed(platform::Key::Y)) {
       leaveConfirm_ = false;
-      left_ = true;
       sfx(erebus::Sfx::UiBack);
+      if (coop_ != nullptr) {
+        // Online: the server takes us back where we came from (the deck, or
+        // the ship); the game banks what we did when the place changes.
+        coop_->requestGo({.where = erebus::coop::Go::Where::Station, .id = std::string(erebus::coop::kBack)});
+        window_.setCursorCaptured(true);
+        return;
+      }
+      left_ = true;
       log::info(Category::Game, "left the mission \"{}\"", world_->mission().id);
     } else if (input.pressed(platform::Key::N) || input.pressed(platform::Key::Escape)) {
       leaveConfirm_ = false;
