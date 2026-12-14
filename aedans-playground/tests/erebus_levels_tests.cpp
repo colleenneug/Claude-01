@@ -1,0 +1,323 @@
+// Erebus Cradle's other missions on this engine, with no window and no GPU:
+//   - every campaign mission and side contract that is not an open world,
+//     the pit or the tuning builds (an expedition, an arena or a hand-built
+//     site), the same way twice, with the player standing clear of every wall;
+//   - each one can be finished: a scripted squad-mate that walks where the
+//     waypoint says, shoots what it points at and breaks the singing taps as
+//     they sing, completes every stage kind (clear, reach, hold, uplink,
+//     collect, destroy, champion, sequence) and every boss;
+//   - an arena ends when its waves are down and its boss has come and fallen;
+//   - the three field abilities: the barrier soaks hits before health, the
+//     breach stuns what is near, the phase step moves you and primes a headshot;
+//   - loot: a kill drops a field weapon you do not own, you pick it up, and
+//     whatever is left on the floor at the end is swept up for you.
+
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest/doctest.h>
+
+#include "playground/game/erebus/MissionWorld.h"
+#include "playground/game/erebus/Site.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include <glm/geometric.hpp>
+
+using namespace playground;
+using namespace playground::game::erebus;
+
+namespace {
+
+constexpr f32 kDt = 1.0f / 120.0f;  // the engine's fixed step
+
+const ContentLibrary& library() {
+  static const ContentLibrary loaded = [] {
+    auto result = ContentLibrary::load(EREBUS_CONTENT_DIR);
+    REQUIRE(result.has_value());
+    return std::move(*result);
+  }();
+  return loaded;
+}
+
+// Every mission this port can play: no open world, no pit, no tuning, none
+// of the debug rooms.
+std::vector<const MissionDef*> playable() {
+  std::vector<const MissionDef*> out;
+  for (const MissionDef& m : library().missions()) {
+    if (m.mode.empty() && !m.id.starts_with("debug_")) out.push_back(&m);
+  }
+  return out;
+}
+
+// A player who cannot die: the test is whether the mission can be finished,
+// not whether this squad-mate can aim.
+Loadout sturdy() {
+  Loadout l;
+  l.maxHp = 1.0e7f;
+  return l;
+}
+
+std::unique_ptr<MissionWorld> make(const MissionDef& m, Loadout loadout = sturdy()) {
+  auto world = MissionWorld::create(m, library(), nullptr, std::span(&loadout, 1));
+  REQUIRE_MESSAGE(world.has_value(), (world ? "" : m.id + ": " + world.error().message));
+  return std::move(*world);
+}
+
+// The nearest hostile still standing to `at`, or -1.
+i32 nearestHostile(const MissionWorld& world, glm::vec3 at) {
+  i32 best = -1;
+  f32 bestD = 1e9f;
+  for (usize i = 0; i < world.hostiles().size(); ++i) {
+    const Hostile& h = world.hostiles()[i];
+    if (!h.blocksShots()) continue;
+    if (const f32 d = glm::length(h.bodyCentre() - at); d < bestD) {
+      bestD = d;
+      best = static_cast<i32>(i);
+    }
+  }
+  return best;
+}
+
+// Plays `world` to the end the way the HUD tells you to: go where the
+// waypoint says, put down what it points at, and break each tap the moment
+// it sings (after a correct break, the phrase starts again from the next).
+// Returns the seconds it took, or a negative number if it never ended.
+f32 playThrough(MissionWorld& world, f32 limitSeconds) {
+  world.start();
+  const PlayerCommand idle{};
+  for (f32 t = 0.0f; t < limitSeconds; t += kDt) {
+    if (world.cutscenePlaying()) world.skipCutscene();
+    world.step(kDt, idle);
+    for (const MissionEvent& e : world.takeEvents()) {
+      if (e.kind != MissionEvent::Kind::TapSang) continue;
+      if (const i32 tap = nearestHostile(world, e.at); tap >= 0) world.hurtHostile(static_cast<usize>(tap), 1.0e6f);
+    }
+    if (world.complete()) return t;
+    if (world.failed()) return -1.0f;
+    const std::optional<Waypoint> wp = world.waypoint(0);
+    if (!wp) continue;  // standing in the ring: the clock runs
+    // A phrase: wait for the next note; shooting a tap before it sings is a wrong one.
+    if (const SiteObjective* o = world.objective(); wp->label == "IT SANG" || (o != nullptr && o->sequence)) continue;
+    if (wp->place) {
+      world.teleport(wp->at);
+    } else if (const i32 target = nearestHostile(world, wp->at); target >= 0) {
+      world.hurtHostile(static_cast<usize>(target), 1.0e6f);
+    }
+  }
+  return -1.0f;
+}
+
+}  // namespace
+
+TEST_CASE("every playable mission builds its level, the same way twice") {
+  const std::vector<const MissionDef*> missions = playable();
+  CHECK(missions.size() >= 25);  // Earth 1-8, the Cradle 1-11, the side contracts
+  usize expeditions = 0, arenas = 0;
+  for (const MissionDef* m : missions) {
+    CAPTURE(m->id);
+    const std::optional<Site> a = buildMissionSite(*m);
+    const std::optional<Site> b = buildMissionSite(*m);
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    CHECK(a->parts.size() == b->parts.size());
+    REQUIRE(a->hostiles.size() == b->hostiles.size());
+    for (usize i = 0; i < a->hostiles.size(); ++i) CHECK(a->hostiles[i].position == b->hostiles[i].position);
+    if (a->arena) ++arenas;
+    if (a->consumesWaves) ++expeditions;
+    // The player starts in the open, not inside a crate.
+    glm::vec3 normal;
+    CHECK_FALSE(wallAt(siteColliders(*a), a->playerSpawn + glm::vec3(0.0f, 0.9f, 0.0f), normal));
+  }
+  CHECK(expeditions >= 15);
+  CHECK(arenas >= 5);
+}
+
+TEST_CASE("the open worlds, the pit and the tuning are refused by name") {
+  for (const MissionDef& m : library().missions()) {
+    if (m.mode.empty()) continue;
+    CAPTURE(m.id);
+    CHECK_FALSE(buildMissionSite(m).has_value());
+    auto world = MissionWorld::create(m, library());
+    REQUIRE_FALSE(world.has_value());
+    CHECK(world.error().code == Errc::Unsupported);
+    CHECK(world.error().message.find(m.mode) != std::string::npos);
+  }
+}
+
+TEST_CASE("every playable mission can be finished, every stage and boss") {
+  for (const MissionDef* m : playable()) {
+    CAPTURE(m->id);
+    auto world = make(*m);
+    const f32 took = playThrough(*world, 600.0f);
+    if (took < 0.0f) {  // where it stuck
+      const auto wp = world->waypoint(0);
+      MESSAGE("stuck at objective " << world->objectiveIndex() << " \"" << world->objectiveText() << "\" / \""
+                                    << world->objectiveHint() << "\", waypoint " << (wp ? wp->label : "none")
+                                    << ", boss pending " << world->bossPending() << ", " << world->hostilesLeft()
+                                    << " hostiles left");
+    }
+    CHECK(took > 0.0f);
+    CHECK(world->complete());
+    if (!m->bossId.empty()) {
+      REQUIRE(world->boss() != nullptr);
+      CHECK(world->boss()->isBoss);
+      CHECK_FALSE(world->boss()->alive());
+    }
+    MESSAGE(m->id << ": finished in " << took << " s");
+  }
+}
+
+TEST_CASE("an arena: its waves, then its boss, then the end") {
+  const MissionDef* dig = library().mission("colossus_dig_site");
+  REQUIRE(dig != nullptr);
+  auto world = make(*dig);
+  CHECK(world->site().arena);
+  CHECK(world->bossPending());
+  CHECK(world->boss() == nullptr);
+  const usize waves = world->hostiles().size();
+  REQUIRE(waves > 0);
+  CHECK(world->objectiveText().starts_with("BREAK THE EXCAVATION FRAME"));
+  world->start();
+  // The waves down: the boss comes, the mission is not over.
+  for (usize i = 0; i < waves; ++i) world->hurtHostile(i, 1.0e6f);
+  for (int i = 0; i < 240; ++i) world->step(kDt, PlayerCommand{});
+  REQUIRE(world->boss() != nullptr);
+  CHECK_FALSE(world->bossPending());
+  CHECK(world->boss()->maxHp > library().enemy("colossus")->hp * 2.0f);  // 2.2x
+  CHECK_FALSE(world->complete());
+  const auto events = world->takeEvents();
+  CHECK(std::any_of(events.begin(), events.end(),
+                    [](const MissionEvent& e) { return e.kind == MissionEvent::Kind::BossSpawned; }));
+  // The boss down: done.
+  world->hurtHostile(static_cast<usize>(world->boss() - world->hostiles().data()), 1.0e7f);
+  for (int i = 0; i < 240 && !world->complete(); ++i) world->step(kDt, PlayerCommand{});
+  CHECK(world->complete());
+}
+
+TEST_CASE("an uplink only counts while someone is on it") {
+  // Find a mission with an uplink stage and play up to it.
+  const MissionDef* found = nullptr;
+  for (const MissionDef* m : playable()) {
+    const std::optional<Site> s = buildMissionSite(*m);
+    if (s && std::any_of(s->objectives.begin(), s->objectives.end(),
+                         [](const SiteObjective& o) { return o.timed == SiteObjective::Timed::Uplink; })) {
+      found = m;
+      break;
+    }
+  }
+  REQUIRE(found != nullptr);
+  CAPTURE(found->id);
+  auto world = make(*found);
+  world->start();
+  // Get to the uplink stage by playing as playThrough does, a step at a time.
+  for (f32 t = 0.0f; t < 600.0f; t += kDt) {
+    const SiteObjective* o = world->objective();
+    REQUIRE(o != nullptr);
+    if (o->timed == SiteObjective::Timed::Uplink) break;
+    if (world->cutscenePlaying()) world->skipCutscene();
+    world->step(kDt, PlayerCommand{});
+    (void)world->takeEvents();
+    if (const auto wp = world->waypoint(0)) {
+      if (wp->place) world->teleport(wp->at);
+      else if (const i32 h = nearestHostile(*world, wp->at); h >= 0) world->hurtHostile(static_cast<usize>(h), 1e6f);
+    }
+  }
+  const SiteObjective uplink = *world->objective();
+  REQUIRE(uplink.timed == SiteObjective::Timed::Uplink);
+  // Away from it: the clock stands still, and the hint says to get back.
+  world->teleport(uplink.zone + glm::vec3(uplink.zoneRadius + 6.0f, 0.0f, 0.0f));
+  for (int i = 0; i < 240; ++i) world->step(kDt, PlayerCommand{});
+  CHECK(world->objectiveClock() == doctest::Approx(0.0f));
+  CHECK(world->objectiveHint().starts_with("GET BACK ON THE UPLINK"));
+  // On it: it runs.
+  world->teleport(uplink.zone);
+  for (int i = 0; i < 240; ++i) world->step(kDt, PlayerCommand{});
+  CHECK(world->objectiveClock() == doctest::Approx(2.0f).epsilon(0.05));
+  CHECK(world->objectiveHint().starts_with("STAY ON THE UPLINK"));
+}
+
+TEST_CASE("the field abilities: barrier, breach and phase step") {
+  const MissionDef* range = library().mission("earth_range");
+  REQUIRE(range != nullptr);
+  const PlayerCommand press{.ability = true};
+
+  SUBCASE("AEGIS BARRIER: sixty points of shield, taken before health") {
+    Loadout l = sturdy();
+    l.maxHp = 100.0f;
+    l.ability = AbilityKind::Barrier;
+    l.abilityName = "AEGIS BARRIER";
+    l.abilityCooldown = 12.0f;
+    auto world = make(*range, l);
+    world->start();
+    world->step(kDt, press);
+    const Operative& me = world->operative(0);
+    CHECK(me.overshield == doctest::Approx(60.0f));
+    CHECK(me.abilityCool == doctest::Approx(12.0f).epsilon(0.01));
+    // Held through the cooldown: no second barrier.
+    world->step(kDt, press);
+    CHECK(me.note == "AEGIS BARRIER");
+  }
+  SUBCASE("SYSTEMS BREACH: everything near stops where it is") {
+    Loadout l = sturdy();
+    l.ability = AbilityKind::Breach;
+    l.abilityName = "SYSTEMS BREACH";
+    auto world = make(*range, l);
+    world->start();
+    // Wake the nearest Cyber by bringing it next to us.
+    const i32 near = nearestHostile(*world, world->playerFeet());
+    REQUIRE(near >= 0);
+    world->teleport(world->hostiles()[static_cast<usize>(near)].pos + glm::vec3(2.0f, 0.0f, 0.0f));
+    world->step(kDt, PlayerCommand{});
+    world->step(kDt, press);
+    CHECK(world->operative(0).note.starts_with("SYSTEMS BREACH - "));
+    const Hostile& h = world->hostiles()[static_cast<usize>(near)];
+    CHECK((h.asleep() || h.stunT > 3.0f));
+  }
+  SUBCASE("PHASE STEP: a dash forward and a primed shot") {
+    auto world = make(*range);  // the default loadout's ability
+    world->start();
+    const glm::vec3 before = world->playerFeet();
+    PlayerCommand dash = press;
+    dash.yaw = world->operative(0).yaw;
+    world->step(kDt, dash);
+    CHECK(glm::length(world->playerFeet() - before) > 0.5f);
+    CHECK(world->operative(0).note == "PHASE STEP - NEXT SHOT PRIMED");
+    REQUIRE(world->operative(0).weapon() != nullptr);
+    CHECK(world->operative(0).weapon()->primed);
+  }
+}
+
+TEST_CASE("loot: a kill drops a weapon you lack; you pick it up, or it is swept up at the end") {
+  const MissionDef* range = library().mission("earth_range");
+  REQUIRE(range != nullptr);
+  Loadout l = sturdy();
+  l.lootTierCap = 3;
+  auto world = make(*range, l);
+  world->setLootAlways(true);
+  world->start();
+  const i32 first = nearestHostile(*world, world->playerFeet());
+  REQUIRE(first >= 0);
+  world->hurtHostile(static_cast<usize>(first), 1.0e6f);
+  REQUIRE(world->loot().size() == 1);
+  const MissionWorld::Loot drop = world->loot().front();
+  const WeaponDef* def = library().weapon(drop.weaponId);
+  REQUIRE(def != nullptr);
+  CHECK(def->source == "drop");
+  CHECK(def->tier <= 3);
+  // Walk onto it.
+  world->teleport(drop.pos - glm::vec3(0.0f, 0.55f, 0.0f));
+  for (int i = 0; i < 30; ++i) world->step(kDt, PlayerCommand{});
+  const Operative& me = world->operative(0);
+  REQUIRE(me.found.size() == 1);
+  CHECK(me.found.front() == drop.weaponId);
+  // A second kill drops a different one; nobody picks it up; the mission ends.
+  const i32 second = nearestHostile(*world, world->playerFeet());
+  REQUIRE(second >= 0);
+  world->hurtHostile(static_cast<usize>(second), 1.0e6f);
+  REQUIRE(world->loot().size() == 2);
+  CHECK(world->loot()[1].weaponId != drop.weaponId);
+  CHECK(playThrough(*world, 600.0f) > 0.0f);
+  CHECK(std::find(me.found.begin(), me.found.end(), world->loot()[1].weaponId) != me.found.end());
+}

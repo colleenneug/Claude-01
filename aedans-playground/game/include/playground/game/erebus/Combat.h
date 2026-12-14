@@ -78,6 +78,7 @@ struct Hostile {
   f32 deathT = 0.0f;
   f32 bob = 0.0f;       // animation phase
   f32 hitFlash = 0.0f;  // 1 when hit, fading
+  f32 singT = 0.0f;     // a resonance tap singing its note (sequence stages), fading
   bool isBoss = false;
   f32 bossScale = 1.0f;
   // Seconds it stands still and cannot attack. Asleep is a stun with no end
@@ -86,6 +87,7 @@ struct Hostile {
   f32 stuckT = 0.0f;      // how long walking at you has not been getting anywhere
   f32 avoidSide = 1.0f;   // which way it sidesteps when stuck, fixed per spawn point
   std::string wakeOn;     // the trigger that wakes it ("": awake from the start)
+  std::string group;      // its encounter (Site::Spawn::group), for objectives that clear one
 
   static constexpr f32 kAsleep = 1e9f;
   static constexpr f32 kAlertRadius = 40.0f;
@@ -124,6 +126,7 @@ struct Projectile {
   f32 gravity = 0.0f, splash = 0.0f, damage = 0.0f;
   f32 life = 6.0f;  // seconds; it bursts where it is when they run out
   u8 owner = 0;     // the player who fired it
+  bool primed = false;  // a phase step's: the burst counts as a headshot, x1.5
 };
 
 // What a burst did: every Cyber it hurt, with how much.
@@ -146,6 +149,9 @@ struct Weapon {
   f32 reloadT = 0.0f;
   bool reloading = false;
   u32 shotSeed = 0;  // counts trigger pulls: the pellet pattern's seed
+  // The Wraith's phase step leaves the next round primed: every pellet of
+  // it lands as a headshot (a launcher's round bursts for 1.5x).
+  bool primed = false;
 
   // A full magazine and reserve of `def`.
   [[nodiscard]] static Weapon from(const WeaponDef& def);

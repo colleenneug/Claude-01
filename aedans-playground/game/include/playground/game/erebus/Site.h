@@ -8,10 +8,19 @@
 //  boxes, pickups, hostiles and objectives that make it a mission. A
 //  mission file picks one with `layout = <name>`.
 //
-//  Ported so far: "home" (Mission 1, tutorial_earth.cfg), your house on the
+//  Hand-built: "home" (Mission 1, tutorial_earth.cfg), your house on the
 //  night the Cybers reach your street; and the station "kourou", the
 //  Division hideout where a record spends the Earth programme. Their
 //  numbers are the original's, box for box.
+//
+//  Built from the mission file (buildMissionSite picks, as Game::init):
+//    - an EXPEDITION (every campaign mission without a layout): five or six
+//      walled areas in a zig-zag, joined by corridors, each one leg of the
+//      mission (a MissionStage: clear, hold, uplink, collect, destroy,
+//      champion, sequence or boss) with its encounter asleep until you walk
+//      in, resupply at its door, and the route ending at the origin;
+//    - an ARENA (a side contract): one walled field with scattered cover,
+//      the mission's waves on rings round the middle.
 //
 //  Collision is the original's too: every solid part is a box you cannot
 //  walk through, anything no higher than kStepHeight above your feet is a
@@ -43,6 +52,8 @@ struct Part {
   f32 emissiveIntensity = 2.0f;
   bool solid = true;  // collides
   bool castShadow = true;
+  bool terrain = false;        // an arena's floor: the Terrain surface, not Armour
+  f32 anisotropy = 0.0f;       // brushed plate (DrawItem::anisoStrength)
 };
 
 // A box that fires once when the player walks into it.
@@ -70,7 +81,47 @@ struct SiteObjective {
   std::string text;  // "GET UP"
   std::string hint;  // "W A S D OR THE ARROW KEYS TO MOVE"
   std::string trigger;  // the trigger box that ends it, or empty
-  bool needsClear = false;  // ends when every awake hostile is down
+  bool needsClear = false;  // ends when every hostile (of clearGroup, if set) is gone
+  std::string clearGroup;   // with needsClear or sequence: which group
+  bool needsBoss = false;   // ends when the mission's boss has come and fallen
+  // A clock that runs only while a player stands in the zone: HOLD is a wide
+  // ring kept against reinforcements, UPLINK a point you stand on.
+  enum class Timed : u8 { None, Hold, Uplink };
+  Timed timed = Timed::None;
+  f32 seconds = 0.0f;
+  glm::vec3 zone{0.0f};
+  f32 zoneRadius = 0.0f;
+  std::string collectGroup;  // every core of this group picked up
+  // While a timed or sequence objective runs, more of these keep coming,
+  // from the edges of the area, into reinforceGroup.
+  std::vector<std::string> reinforce;
+  glm::vec3 areaMin{0.0f}, areaMax{0.0f};
+  std::string reinforceGroup;
+  bool champion = false;  // one named heavy: its health on the objective line
+  bool sequence = false;  // the taps break in the order they sing, or all come back
+};
+
+// A data core to pick up, for a collect objective.
+struct SiteCore {
+  glm::vec3 position{0.0f};
+  std::string group;
+};
+
+// One area of an expedition, in route order, with its doorways: the
+// waypoint walks you through the doors instead of through a wall.
+struct SiteArea {
+  std::string name;
+  glm::vec3 min{0.0f}, max{0.0f};
+  glm::vec3 entry{0.0f}, exit{0.0f};
+  bool hasEntry = false, hasExit = false;
+};
+
+// A lit fixture of a timed objective (the ring you hold, the uplink's
+// mast): drawn, not solid, lit while that objective is the one running.
+struct SiteMarker {
+  glm::vec3 min{0.0f}, max{0.0f};
+  glm::vec3 colour{1.0f};
+  usize objective = 0;
 };
 
 // Somewhere to walk up to and press E (Station::Terminal, or a crew
@@ -99,6 +150,21 @@ struct Site {
   std::string title, subtitle;  // "DIVISION HIDEOUT"
   std::vector<SiteTerminal> terminals;
   glm::vec3 sunDirection{0.0f};  // zero: the mission scene's own
+
+  // ---- an expedition's or an arena's
+  std::vector<SiteArea> areas;
+  std::vector<glm::vec3> ammoCaches, medkits;  // resupply set down along the route
+  std::vector<SiteCore> cores;
+  std::vector<SiteMarker> markers;
+  // The mission's waves are already placed, area by area (an expedition);
+  // otherwise they spawn on rings round the middle (an arena).
+  bool consumesWaves = false;
+  bool arena = false;
+  f32 arenaHalf = 0.0f;  // an arena's: half its side
+  // Where the boss appears, and the trigger it waits on (its arena).
+  bool hasBossSpawn = false;
+  glm::vec3 bossSpawn{0.0f};
+  std::string bossWaitsOn;
 };
 
 struct CrewDef;  // Content.h
@@ -110,6 +176,23 @@ void addCrewPosts(Site& site, std::span<const CrewDef* const> crew);
 // The site a mission's `layout` names ("home", or its old name
 // "kourou_block_d"); empty for a layout this port does not have yet.
 [[nodiscard]] std::optional<Site> buildSite(std::string_view layout);
+
+struct MissionDef;  // Content.h
+// A campaign mission's expedition (Sites.cpp buildExpedition), from its
+// waves, stages, size, cover, zone and boss. The same mission always gives
+// the same route (the layout is seeded from its id).
+[[nodiscard]] Site buildExpedition(const MissionDef& mission);
+// A side contract's arena (Level::build): a walled field `arenaSize` across
+// with cover scattered by `coverDensity`, kept clear of the middle.
+[[nodiscard]] Site buildArena(const MissionDef& mission);
+// Whichever the mission is (Game::init): its layout, an expedition, or an
+// arena. Empty for a layout this port lacks, and for the special modes
+// (open world, the pit, the tuning), which are not ported.
+[[nodiscard]] std::optional<Site> buildMissionSite(const MissionDef& mission);
+// Whether buildMissionSite makes an expedition of this mission.
+[[nodiscard]] bool isExpedition(const MissionDef& mission) noexcept;
+// Where wave `index` of `total` stands on a ring of `radius` (Level::spawnPoint).
+[[nodiscard]] glm::vec3 arenaSpawnPoint(const Site& site, i32 index, i32 total, f32 radius) noexcept;
 
 // An axis-aligned solid box (Level::Collider).
 struct Collider {

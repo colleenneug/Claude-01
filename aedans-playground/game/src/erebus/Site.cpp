@@ -12,10 +12,13 @@
 #include "playground/game/erebus/Content.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 namespace playground::game::erebus {
@@ -571,6 +574,515 @@ std::optional<Site> buildSite(std::string_view layout) {
     return site;
   }
   return std::nullopt;
+}
+
+// ============================================================
+// EXPEDITIONS (Sites.cpp buildExpedition): every campaign mission, the long
+// way. Five or six areas in a row, joined by walled corridors that zig-zag
+// north, each holding one encounter that wakes when you walk in. Everything
+// comes from the mission file:
+//   waves   each wave is an area's encounter, scaled up, with a light
+//           skirmish first and a last stand of everything at the end
+//   arena   sets the size of the areas
+//   cover   how much is in them to hide behind
+//   zone    what the areas are called (and the track, for Earth)
+//   stage   what each leg is for (clear, hold, uplink, collect, destroy,
+//           champion, sequence, boss)
+//   boss    a final arena, and the boss waits for you in it
+// The route ends at the origin, where a mission's closing shot looks.
+// ============================================================
+
+namespace {
+
+// The original's generator: the same numbers from the same seed.
+struct Rng {
+  u32 s;
+  f32 next() {
+    s = s * 1664525u + 1013904223u;
+    return static_cast<f32>(s >> 8) / 16777216.0f;
+  }
+  f32 range(f32 a, f32 b) { return a + (b - a) * next(); }
+};
+
+std::vector<std::string> areaNames(const MissionDef& m) {
+  const std::string& z = m.zone;
+  if (m.campaign == "earth")
+    return {"THE SERVICE ROAD", "THE CRAWLER WAY", "THE WATER TOWER", "THE LOADING YARD",
+            "THE SHEDS", "THE BLAST WALL", "THE FUEL DEPOT"};
+  if (z == "outpost") return {"THE GATEHOUSE", "THE ANTENNA YARD", "THE GENERATOR SHED", "THE TAPE ROOM", "THE CLIFF ROAD", "THE RADIO MAST"};
+  if (z == "suburbs") return {"ELM ROW", "THE CUL-DE-SAC", "THE SCHOOL FIELD", "THE SHOPPING PARADE", "THE PLAYGROUND", "THE CHURCH CAR PARK"};
+  if (z == "highway") return {"THE ON-RAMP", "THE TOLL PLAZA", "THE OVERPASS", "THE SERVICE STATION", "THE JAMMED LANES", "THE BRIDGE"};
+  if (z == "harbour") return {"THE FISH MARKET", "CONTAINER ROW", "THE CRANES", "THE DRY DOCK", "THE PIER", "THE LANDING SHIP"};
+  if (z == "hospital") return {"THE CAR PARK", "THE LOBBY", "THE WARDS", "THE PHARMACY", "THE AMBULANCE BAY", "THE ROOF"};
+  if (z == "signal") return {"THE ACCESS ROAD", "THE FENCE LINE", "THE TRANSMITTER HALL", "THE CABLE RUN", "THE RELAY STATION", "THE TOWER FOOT"};
+  if (z == "forge") return {"THE TRUCK YARD", "THE ORE STORE", "THE FURNACE HALL", "THE ROLLING MILL", "THE CASTING FLOOR", "THE SLAG HEAP"};
+  if (z == "dam") return {"THE ACCESS ROAD", "THE SPILLWAY", "THE TURBINE DECK", "THE CONTROL ROOM", "THE CREST", "THE INTAKE TOWER"};
+  if (z == "station") return {"THE DISH ARRAY", "THE CONTROL BLOCK", "THE DATA VAULT", "THE COOLING PLANT", "THE ANTENNA FIELD", "THE OBSERVATORY"};
+  if (z == "gate") return {"THE VALLEY FLOOR", "THE SCREE SLOPE", "THE OUTER RING", "THE CAVE MOUTH", "THE SEALED DOOR", "THE WAY DOWN"};
+  if (z == "cave") return {"THE DESCENT", "THE DRIP HALL", "THE CAVE BRIDGE", "THE LAST LINE", "THE CHAMBER OF TAPS", "THE DEEP"};
+  if (z == "dock") return {"THE COLLAR", "LOCK TWO", "THE MANIFEST BAY", "THE TRANSFER DECK", "CUSTOMS", "THE GANTRY"};
+  if (z == "spine1" || z == "spine2")
+    return {"THE FORWARD SPINE", "THE MAINTENANCE RUN", "BULKHEAD NINE", "THE CABLE TRUNK", "THE KEEL", "THE STRUT GALLERY"};
+  if (z == "junction") return {"THE NORTH DOOR", "THE CROSSING", "THE SWITCHBACK", "THE INTERCHANGE", "THE SIGNAL ROOM", "THE WEST DOOR"};
+  if (z == "promenade") return {"THE BOULEVARD", "THE BANDSTAND", "THE ARCADE", "FOUNTAIN COURT", "THE OBSERVATION RAIL", "CAFE ROW"};
+  if (z == "greenhouse") return {"THE SEED VAULT", "IRRIGATION", "THE CANOPY WALK", "THE ROOT CELLAR", "THE GROW HALL", "THE PUMP HOUSE"};
+  if (z == "medbay") return {"TRIAGE", "RECOVERY", "THE PHARMACY", "SURGERY", "ISOLATION", "THE MORGUE"};
+  if (z == "reactor") return {"THE INTAKE", "THE COOLANT GALLERY", "THE TURBINE HALL", "THE CONTROL ROOM", "THE CORE WALK", "THE VENT STACK"};
+  if (z == "choir") return {"THE LISTENING POST", "THE NAVE", "THE CHANNEL ROOM", "THE ECHO CHAMBER", "THE ANTENNA FIELD", "THE LOFT"};
+  if (z == "deckzero") return {"THE LOWER RING", "THE SUMP", "THE DARK DECK", "BALLAST", "THE PRESSURE DOOR", "THE DAIS"};
+  return {"SECTOR A", "SECTOR B", "SECTOR C", "SECTOR D", "SECTOR E", "SECTOR F"};
+}
+
+std::string upperName(std::string s) {
+  for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+  return s;
+}
+
+}  // namespace
+
+bool isExpedition(const MissionDef& m) noexcept {
+  return m.mode.empty() && m.layout.empty() && m.expedition && (m.campaignIndex > 0 || m.expeditionSet);
+}
+
+Site buildExpedition(const MissionDef& m) {
+  Site s;
+  s.consumesWaves = true;
+  Builder b;
+  u32 seed = 2166136261u;
+  for (char ch : m.id) seed = (seed ^ static_cast<u8>(ch)) * 16777619u;
+  Rng rng{seed};
+
+  // ---- the encounters, from the mission's waves
+  struct Foe {
+    std::string id;
+    i32 n;
+  };
+  auto ceilCount = [](i32 count, f32 k) { return static_cast<i32>(std::ceil(static_cast<f32>(count) * k)); };
+  std::vector<std::vector<Foe>> enc;
+  const auto& W = m.waves;
+  if (W.empty()) {
+    // A mission that is only its boss gets a road to it.
+    enc.push_back({{"thrall", 5}});
+    enc.push_back({{"drone", 5}, {"thrall", 3}});
+    enc.push_back({{"warden", 2}, {"thrall", 5}});
+  } else {
+    enc.push_back({{W[0].enemyId, std::max(2, (W[0].count + 1) / 2)}});
+    for (usize i = 0; i < W.size(); ++i) {
+      std::vector<Foe> e{{W[i].enemyId, ceilCount(W[i].count, 1.3f)}};
+      if (i > 0) e.push_back({W[i - 1].enemyId, std::max(1, ceilCount(W[i - 1].count, 0.4f))});
+      enc.push_back(e);
+    }
+    std::vector<Foe> last;
+    for (const WaveSpawn& w : W) last.push_back({w.enemyId, std::max(1, ceilCount(w.count, 0.6f))});
+    enc.push_back(last);
+  }
+  // ---- the legs: the mission's own stages, or a clear per encounter, and
+  // the boss (if any) last.
+  const bool boss = !m.bossId.empty();
+  std::vector<MissionStage> plan;
+  for (const MissionStage& st : m.stages) {
+    if (st.kind == "boss" && !boss) continue;  // no boss to fight
+    plan.push_back(st);
+  }
+  if (plan.empty()) {
+    while (enc.size() > 6) enc.erase(enc.begin() + 1);
+    for (usize i = 0; i < enc.size(); ++i) plan.push_back(MissionStage{});
+  }
+  const bool planHasBoss = std::any_of(plan.begin(), plan.end(), [](const MissionStage& st) { return st.kind == "boss"; });
+  if (boss && !planHasBoss) plan.push_back(MissionStage{.kind = "boss"});
+  std::stable_partition(plan.begin(), plan.end(), [](const MissionStage& st) { return st.kind != "boss"; });
+  const auto areaCount = static_cast<i32>(plan.size());
+  const auto fights = static_cast<i32>(
+      std::count_if(plan.begin(), plan.end(), [](const MissionStage& st) { return st.kind != "boss"; }));
+  std::vector<std::vector<Foe>> legEnc;
+  for (i32 k = 0; k < fights; ++k) {
+    const i32 src = fights <= 1 ? static_cast<i32>(enc.size()) - 1
+                                : static_cast<i32>(std::lround(static_cast<f32>(k) * static_cast<f32>(enc.size() - 1) /
+                                                               static_cast<f32>(fights - 1)));
+    legEnc.push_back(enc[static_cast<usize>(std::clamp(src, 0, static_cast<i32>(enc.size()) - 1))]);
+  }
+  const std::string structureId = m.campaign == "earth" ? "relay_mast" : "resonance_tap";
+
+  // ---- where the areas go: a zig-zag north, ending at the origin
+  const f32 baseL = std::clamp(m.arenaSize * 0.42f, 38.0f, 64.0f);
+  const auto count = static_cast<usize>(areaCount);
+  std::vector<f32> L(count), C(count);
+  std::vector<glm::vec3> dir(count), centre(count);
+  for (usize i = 0; i < count; ++i) {
+    L[i] = baseL * rng.range(0.88f, 1.12f);
+    if (plan[i].kind == "boss") L[i] = baseL * 1.25f;
+    C[i] = rng.range(22.0f, 34.0f);
+    dir[i] = (i % 2 == 0) ? glm::vec3(0, 0, 1) : (i % 4 == 1 ? glm::vec3(1, 0, 0) : glm::vec3(-1, 0, 0));
+  }
+  centre[0] = glm::vec3(0.0f);
+  for (usize i = 0; i + 1 < count; ++i) centre[i + 1] = centre[i] + dir[i] * (L[i] * 0.5f + C[i] + L[i + 1] * 0.5f);
+  const glm::vec3 shift = centre[count - 1];
+  for (glm::vec3& c : centre) c -= shift;
+
+  const glm::vec3 floorTint = m.floorColour;
+  const glm::vec3 wallTint = glm::mix(m.floorColour, glm::vec3(0.36f, 0.38f, 0.42f), 0.55f);
+  const glm::vec3 trimTint = glm::mix(m.floorColour, glm::vec3(0.18f, 0.19f, 0.22f), 0.6f);
+  const glm::vec3 lampTint = m.campaign == "earth" ? glm::vec3(1.0f, 0.82f, 0.55f)
+                                                   : glm::mix(glm::vec3(0.55f, 0.85f, 1.0f), m.sunColour, 0.35f);
+  constexpr f32 H = 7.0f, T = 0.6f, DOOR = 3.2f;  // wall height, thickness, half a doorway
+
+  // One side of an area's wall, with a doorway in it if `door`.
+  auto side = [&](glm::vec3 c, f32 half, glm::vec3 n, bool door) {
+    const glm::vec3 t(-n.z, 0.0f, n.x);  // along the side
+    const glm::vec3 mid = c + n * (half + T * 0.5f);
+    auto seg = [&](f32 a0, f32 a1) {
+      const glm::vec3 p0 = mid + t * a0 - n * (T * 0.5f), p1 = mid + t * a1 + n * (T * 0.5f);
+      b.box(p0.x, p1.x, -0.4f, H, p0.z, p1.z, wallTint, true, 0.3f, 0.7f);
+    };
+    if (!door) {
+      seg(-half - T, half + T);
+      return;
+    }
+    seg(-half - T, -DOOR);
+    seg(DOOR, half + T);
+    // a lit frame round the doorway, so the way on reads from across a room
+    for (f32 a : {-DOOR, DOOR}) {
+      const glm::vec3 p = mid + t * a;
+      b.lit(p.x - 0.18f, p.x + 0.18f, 0.0f, 4.2f, p.z - 0.18f, p.z + 0.18f, lampTint, 2.6f);
+    }
+  };
+
+  const std::vector<std::string> names = areaNames(m);
+  for (usize i = 0; i < count; ++i) {
+    const glm::vec3 c = centre[i];
+    const f32 half = L[i] * 0.5f;
+    const bool hasEntry = i > 0, hasExit = i + 1 < count;
+    const glm::vec3 inDir = hasEntry ? dir[i - 1] : glm::vec3(0, 0, 1);
+    const glm::vec3 outDir = dir[i];
+
+    b.box(c.x - half - T, c.x + half + T, -0.4f, 0.0f, c.z - half - T, c.z + half + T, floorTint, true, 0.2f, 0.85f);
+    for (glm::vec3 n : {glm::vec3(0, 0, 1), glm::vec3(0, 0, -1), glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0)}) {
+      const bool door = (hasExit && n == outDir) || (hasEntry && n == -inDir);
+      side(c, half, n, door);
+    }
+    // lamps on the corners and halfway along the walls
+    for (f32 sx : {-1.0f, 0.0f, 1.0f}) {
+      for (f32 sz : {-1.0f, 0.0f, 1.0f}) {
+        if (sx == 0.0f && sz == 0.0f) continue;
+        const glm::vec3 p = c + glm::vec3(sx * (half - 0.4f), 0.0f, sz * (half - 0.4f));
+        b.lit(p.x - 0.25f, p.x + 0.25f, H - 1.2f, H - 0.4f, p.z - 0.25f, p.z + 0.25f, lampTint, 2.2f);
+      }
+    }
+
+    const glm::vec3 entry = hasEntry ? c - inDir * half : c - glm::vec3(0, 0, 1) * (half - 4.0f);
+    const glm::vec3 exit = hasExit ? c + outDir * half : c;
+    SiteArea area{.name = i == count - 1 ? upperName(m.name) : names[i % names.size()],
+                  .min = c - glm::vec3(half, 0.0f, half),
+                  .max = c + glm::vec3(half, H, half),
+                  .entry = entry,
+                  .exit = exit,
+                  .hasEntry = hasEntry,
+                  .hasExit = hasExit};
+    s.areas.push_back(area);
+
+    // ---- cover, kept off the lane between the doors and off the middle
+    auto laneDist = [&](glm::vec3 p) {
+      auto segDist = [](glm::vec3 q, glm::vec3 a, glm::vec3 e) {
+        const glm::vec3 ab = e - a;
+        const f32 t = std::clamp(glm::dot(q - a, ab) / std::max(1e-4f, glm::dot(ab, ab)), 0.0f, 1.0f);
+        glm::vec3 d = q - (a + ab * t);
+        d.y = 0.0f;
+        return glm::length(d);
+      };
+      return std::min(segDist(p, entry, c), segDist(p, c, exit));
+    };
+    const auto cover = static_cast<i32>(std::round(L[i] * L[i] / 170.0f * std::max(0.3f, m.coverDensity)));
+    for (i32 k = 0, tries = 0; k < cover && tries < cover * 8; ++tries) {
+      const glm::vec3 p = c + glm::vec3(rng.range(-half + 4, half - 4), 0.0f, rng.range(-half + 4, half - 4));
+      if (laneDist(p) < 3.8f) continue;
+      if (glm::length(glm::vec2(p.x - c.x, p.z - c.z)) < 6.0f) continue;
+      const f32 r = rng.next();
+      f32 w = rng.range(1.2f, 3.2f), d = rng.range(1.2f, 3.2f), h = rng.range(1.1f, 2.3f);
+      if (r < 0.12f) {  // a pillar
+        w = d = rng.range(1.4f, 2.0f);
+        h = rng.range(4.0f, 6.5f);
+      } else if (r < 0.3f) {  // a low wall
+        w = rng.range(4.0f, 7.0f);
+        d = 0.8f;
+        h = 1.3f;
+      }
+      if (rng.next() < 0.5f) std::swap(w, d);
+      const glm::vec3 coverTint = rng.next() < 0.5f ? trimTint : wallTint * 0.85f;
+      b.box(p.x - w * 0.5f, p.x + w * 0.5f, 0.0f, h, p.z - d * 0.5f, p.z + d * 0.5f, coverTint, true, 0.35f, 0.65f);
+      ++k;
+    }
+
+    // ---- the corridor on to the next area
+    if (hasExit) {
+      const glm::vec3 p0 = exit, p1 = centre[i + 1] - outDir * (L[i + 1] * 0.5f);
+      const glm::vec3 t(-outDir.z, 0.0f, outDir.x);
+      const glm::vec3 a = p0 - t * (DOOR + T), q = p1 + t * (DOOR + T);
+      b.box(std::min(a.x, q.x), std::max(a.x, q.x), -0.4f, 0.0f, std::min(a.z, q.z), std::max(a.z, q.z), trimTint,
+            true, 0.25f, 0.8f);
+      for (f32 sgn : {-1.0f, 1.0f}) {
+        const glm::vec3 w0 = p0 + t * sgn * DOOR, w1 = p1 + t * sgn * (DOOR + T);
+        b.box(std::min(w0.x, w1.x), std::max(w0.x, w1.x), -0.4f, H, std::min(w0.z, w1.z), std::max(w0.z, w1.z),
+              wallTint, true, 0.3f, 0.7f);
+        const glm::vec3 l0 = p0 + t * sgn * (DOOR - 0.1f), l1 = p1 + t * sgn * (DOOR - 0.3f);
+        b.lit(std::min(l0.x, l1.x), std::max(l0.x, l1.x), H - 0.5f, H - 0.3f, std::min(l0.z, l1.z),
+              std::max(l0.z, l1.z), lampTint, 1.8f);
+      }
+    }
+
+    // ---- resupply in the doorway, where everyone walks
+    {
+      const glm::vec3 fwd = hasEntry ? inDir : glm::vec3(0, 0, 1);
+      const glm::vec3 base = entry + fwd * 3.0f;
+      s.ammoCaches.push_back(base);
+      s.ammoCaches.push_back(base + fwd * 2.2f);
+      s.medkits.push_back(base + fwd * 4.4f);
+    }
+
+    // ---- who is here, and what wakes them
+    const std::string gid = "area" + std::to_string(i);
+    SiteTrigger trig{.id = gid};
+    if (hasEntry) {
+      const glm::vec3 p = entry + inDir * 2.5f;
+      const glm::vec3 t(-inDir.z, 0.0f, inDir.x);
+      const glm::vec3 a = p - t * (DOOR + 1.0f) - inDir * 2.5f, q = p + t * (DOOR + 1.0f) + inDir * 2.5f;
+      trig.min = glm::vec3(std::min(a.x, q.x), -1.0f, std::min(a.z, q.z));
+      trig.max = glm::vec3(std::max(a.x, q.x), 5.0f, std::max(a.z, q.z));
+    } else {
+      // the first area wakes a few steps in from where you start
+      const glm::vec3 p = entry + glm::vec3(0, 0, 1) * 8.0f;
+      trig.min = glm::vec3(c.x - half, -1.0f, p.z - 1.0f);
+      trig.max = glm::vec3(c.x + half, 5.0f, p.z + 1.0f);
+    }
+    s.triggers.push_back(trig);
+
+    const MissionStage& stage = plan[i];
+    const bool bossArea = stage.kind == "boss";
+    i32 legIndex = 0;
+    for (usize k = 0; k < i; ++k) {
+      if (plan[k].kind != "boss") ++legIndex;
+    }
+    const std::vector<Foe> foes =
+        bossArea ? std::vector<Foe>{} : legEnc[static_cast<usize>(std::min(legIndex, std::max(0, fights - 1)))];
+    // Thinner guards where the leg is not a straight fight: reinforcements
+    // make up the rest.
+    const f32 guardScale = stage.kind == "clear" ? 1.0f : 0.6f;
+    const glm::vec3 farDir = hasEntry ? inDir : glm::vec3(0, 0, 1);
+    auto farPoint = [&](f32 minFrac) {
+      for (i32 tries = 0; tries < 16; ++tries) {
+        const glm::vec3 p = c + glm::vec3(rng.range(-half + 3, half - 3), 0.0f, rng.range(-half + 3, half - 3));
+        if (glm::dot(p - entry, farDir) < L[i] * minFrac) continue;
+        return p;
+      }
+      return c + farDir * (half * 0.5f);
+    };
+    i32 guards = 0;
+    for (const Foe& f : foes) {
+      const i32 n = std::max(1, static_cast<i32>(std::round(static_cast<f32>(f.n) * guardScale)));
+      for (i32 k = 0; k < n; ++k) {
+        s.hostiles.push_back({.enemyId = f.id, .position = farPoint(0.33f), .wakeOn = gid, .group = gid});
+        ++guards;
+      }
+    }
+
+    // ---- what you are doing here
+    if (hasEntry) {
+      s.objectives.push_back({.text = "PUSH ON TO " + area.name, .hint = "FOLLOW THE ARROW", .trigger = gid});
+    }
+    const usize objIndex = s.objectives.size();
+    SiteObjective work;
+    auto said = [&](const std::string& fallback) { return stage.text.empty() ? fallback : upperName(stage.text); };
+    std::vector<std::string> reinforceTypes;
+    for (const Foe& f : foes) reinforceTypes.push_back(f.id);
+    auto ring = [&](glm::vec3 at, f32 radius, glm::vec3 colour) {
+      for (i32 k = 0; k < 16; ++k) {
+        const f32 a = static_cast<f32>(k) / 16.0f * 6.2831853f;
+        const glm::vec3 p = at + glm::vec3(std::cos(a), 0.0f, std::sin(a)) * radius;
+        s.markers.push_back({.min = p - glm::vec3(0.35f, 0.0f, 0.35f), .max = p + glm::vec3(0.35f, 0.08f, 0.35f),
+                             .colour = colour, .objective = objIndex});
+      }
+    };
+    if (bossArea) {
+      work.text = said("DEFEAT THE " + upperName(m.bossId));
+      work.hint = "IT IS WHAT THE WHOLE ROUTE WAS FOR";
+      work.needsBoss = true;
+      s.hasBossSpawn = true;
+      s.bossSpawn = c + outDir * (half * 0.35f);
+      s.bossWaitsOn = gid;
+    } else if (stage.kind == "destroy") {
+      for (i32 k = 0; k < std::max(1, stage.n); ++k) {
+        s.hostiles.push_back({.enemyId = stage.target.empty() ? structureId : stage.target,
+                              .position = farPoint(0.25f), .group = gid + "_targets"});
+      }
+      work.text = said("DESTROY THE TARGETS IN " + area.name);
+      work.needsClear = true;
+      work.clearGroup = gid + "_targets";
+    } else if (stage.kind == "champion") {
+      // One heavy, in a room of its own, standing where the far door is.
+      s.hostiles.push_back({.enemyId = stage.target.empty() ? "executor_1" : stage.target,
+                            .position = c + farDir * (half * 0.45f), .wakeOn = gid, .group = gid + "_champion"});
+      work.text = said("DEFEAT THE GUARDIAN");
+      work.needsClear = true;
+      work.champion = true;
+      work.clearGroup = gid + "_champion";
+    } else if (stage.kind == "sequence") {
+      // The taps stand in a ring, and reinforcements keep coming while you
+      // work out the order.
+      const i32 n = std::max(2, stage.n > 0 ? stage.n : 6);
+      for (i32 k = 0; k < n; ++k) {
+        const f32 a = static_cast<f32>(k) / static_cast<f32>(n) * 6.2831853f + 0.4f;
+        s.hostiles.push_back({.enemyId = stage.target.empty() ? structureId : stage.target,
+                              .position = c + glm::vec3(std::cos(a), 0.0f, std::sin(a)) * (half * 0.55f),
+                              .group = gid + "_seq"});
+      }
+      work.text = said("BREAK THE TAPS IN THE ORDER THEY SING");
+      work.sequence = true;
+      work.clearGroup = gid + "_seq";
+      work.reinforce = reinforceTypes;
+      work.areaMin = area.min;
+      work.areaMax = area.max;
+      work.reinforceGroup = gid + "_waves";
+    } else if (stage.kind == "collect") {
+      for (i32 k = 0; k < std::max(1, stage.n); ++k) s.cores.push_back({.position = farPoint(0.15f), .group = gid});
+      work.text = said("RECOVER THE CORES IN " + area.name);
+      work.collectGroup = gid;
+    } else if (stage.kind == "hold" || stage.kind == "uplink") {
+      const bool uplink = stage.kind == "uplink";
+      work.timed = uplink ? SiteObjective::Timed::Uplink : SiteObjective::Timed::Hold;
+      work.seconds = static_cast<f32>(std::max(10, stage.n > 0 ? stage.n : 30));
+      work.zone = c;
+      work.zoneRadius = uplink ? 4.0f : 10.0f;
+      work.reinforce = reinforceTypes;
+      work.areaMin = area.min;
+      work.areaMax = area.max;
+      work.reinforceGroup = gid + "_waves";
+      const glm::vec3 col = uplink ? glm::vec3(0.45f, 0.9f, 1.0f) : glm::vec3(1.0f, 0.75f, 0.3f);
+      ring(c, work.zoneRadius, col);
+      // Resupply inside the ring: a hold is a fight you may not walk away from.
+      const f32 r = work.zoneRadius * 0.55f;
+      s.ammoCaches.push_back(c + glm::vec3(r, 0.0f, 0.0f));
+      s.ammoCaches.push_back(c + glm::vec3(-r, 0.0f, 0.0f));
+      s.ammoCaches.push_back(c + glm::vec3(0.0f, 0.0f, r));
+      s.medkits.push_back(c + glm::vec3(0.0f, 0.0f, -r));
+      if (uplink) {  // the uplink itself: a lit mast in the middle of the room
+        s.markers.push_back({.min = c + glm::vec3(-0.3f, 0.0f, -0.3f), .max = c + glm::vec3(0.3f, 4.5f, 0.3f),
+                             .colour = col, .objective = objIndex});
+      }
+      work.text = said(uplink ? "RUN THE UPLINK IN " + area.name : "HOLD " + area.name);
+    } else {
+      work.text = said("CLEAR " + area.name);
+      work.hint = std::to_string(guards) + (guards == 1 ? " HOSTILE" : " HOSTILES");
+      work.needsClear = true;
+      work.clearGroup = gid;
+    }
+    s.objectives.push_back(std::move(work));
+  }
+
+  s.parts = std::move(b.parts);
+  s.floorY = 0.0f;
+  s.playerSpawn = s.areas.front().entry;
+  s.playerYawDegrees = 90.0f;  // facing +Z, the way the route starts
+  s.title = upperName(m.name);
+  return s;
+}
+
+// ============================================================
+// ARENAS (Level::build): a walled field with cover, for a side contract.
+// The original scattered the cover with the C library's rand() seeded 7;
+// that sequence differs between C libraries, so this uses the generator
+// above, seeded 7: the same rules, the same counts, a portable layout.
+// ============================================================
+
+Site buildArena(const MissionDef& m) {
+  Site s;
+  s.arena = true;
+  const f32 size = std::max(20.0f, m.arenaSize);
+  const f32 half = size * 0.5f;
+  s.arenaHalf = half;
+  constexpr f32 kWallHeight = 6.0f, kWallHalf = 1.5f;
+
+  // The floor: the Terrain surface, in the mission's colour.
+  s.parts.push_back({.min = {-half - kWallHalf, -0.4f, -half - kWallHalf},
+                     .max = {half + kWallHalf, 0.0f, half + kWallHalf},
+                     .tint = m.floorColour,
+                     .metallic = 0.0f,
+                     .roughness = 0.92f,
+                     .wear = 0.0f,
+                     .terrain = true});
+  // Plate and concrete, not polished metal (Level::collect's wallBase).
+  const Part wallBase{.tint = {0.46f, 0.49f, 0.54f}, .metallic = 0.22f, .roughness = 0.46f, .wear = 0.7f,
+                      .anisotropy = 0.35f};
+  auto addBox = [&](const Part& look, glm::vec3 centre, glm::vec3 halfExt) {
+    Part p = look;
+    p.min = centre - halfExt;
+    p.max = centre + halfExt;
+    s.parts.push_back(p);
+  };
+  const glm::vec3 h(0.0f, kWallHeight * 0.5f, 0.0f);
+  addBox(wallBase, glm::vec3(0, 0, -half) + h, {half + kWallHalf, kWallHeight * 0.5f, kWallHalf});
+  addBox(wallBase, glm::vec3(0, 0, half) + h, {half + kWallHalf, kWallHeight * 0.5f, kWallHalf});
+  addBox(wallBase, glm::vec3(-half, 0, 0) + h, {kWallHalf, kWallHeight * 0.5f, half + kWallHalf});
+  addBox(wallBase, glm::vec3(half, 0, 0) + h, {kWallHalf, kWallHeight * 0.5f, half + kWallHalf});
+
+  // Cover: about half blocks (chest high), a third long low barricades, the
+  // rest pillars, tinted apart so you can tell at sixty metres which is which.
+  Rng rng{7u};
+  const f32 clearRadius = std::max(7.0f, size * 0.075f);
+  const i32 attempts = std::clamp(static_cast<i32>(size * size / 190.0f * std::max(0.0f, m.coverDensity)), 0, 260);
+  const usize firstCover = s.parts.size();
+  for (i32 i = 0; i < attempts; ++i) {
+    const f32 x = rng.range(-half + 5.0f, half - 5.0f);
+    const f32 z = rng.range(-half + 5.0f, half - 5.0f);
+    if (std::hypot(x, z) < clearRadius) continue;
+    const f32 roll = rng.next();
+    glm::vec3 ext;
+    Part look = wallBase;
+    if (roll < 0.48f) {  // a block
+      ext = {rng.range(0.7f, 1.5f), rng.range(0.85f, 1.7f), rng.range(0.7f, 1.5f)};
+      look.tint = {0.60f, 0.63f, 0.68f};
+      look.wear = 1.1f;
+    } else if (roll < 0.80f) {  // a barricade, a quarter turn or none
+      ext = {rng.range(2.2f, 4.6f), rng.range(0.6f, 0.95f), rng.range(0.4f, 0.7f)};
+      if (rng.next() < 0.5f) std::swap(ext.x, ext.z);
+      look.tint = {0.52f, 0.47f, 0.40f};
+      look.wear = 1.4f;
+      look.roughness = 0.58f;
+    } else {  // a pillar
+      ext = {rng.range(0.6f, 1.1f), rng.range(1.8f, 3.4f), rng.range(0.6f, 1.1f)};
+      look.tint = {0.38f, 0.41f, 0.47f};
+      look.wear = 0.6f;
+      look.roughness = 0.40f;
+    }
+    const glm::vec3 centre(x, ext.y, z);
+    // No cover on cover: overlapping boxes make collision fight itself.
+    bool clash = false;
+    for (usize k = firstCover; k < s.parts.size(); ++k) {
+      const Part& c = s.parts[k];
+      if (centre.x + ext.x < c.min.x - 0.6f || centre.x - ext.x > c.max.x + 0.6f) continue;
+      if (centre.z + ext.z < c.min.z - 0.6f || centre.z - ext.z > c.max.z + 0.6f) continue;
+      clash = true;
+      break;
+    }
+    if (!clash) addBox(look, centre, ext);
+  }
+  s.playerSpawn = {0.0f, 0.0f, 0.0f};
+  s.playerYawDegrees = 90.0f;
+  s.title = upperName(m.name);
+  return s;
+}
+
+glm::vec3 arenaSpawnPoint(const Site& site, i32 index, i32 total, f32 radius) noexcept {
+  const f32 a = total > 0 ? static_cast<f32>(index) / static_cast<f32>(total) * 6.28318f : 0.0f;
+  // a little per-index jitter so a wave does not read as a perfect ring
+  const f32 jitter = static_cast<f32>((index * 37) % 100) / 100.0f * 0.35f;
+  const f32 r = std::min(radius, site.arenaHalf - 3.0f);
+  return {std::cos(a + jitter) * r, site.floorY, std::sin(a + jitter) * r};
+}
+
+std::optional<Site> buildMissionSite(const MissionDef& m) {
+  if (!m.mode.empty()) return std::nullopt;  // open world, the pit, the tuning: not ported
+  if (isExpedition(m)) return buildExpedition(m);
+  if (!m.layout.empty()) return buildSite(m.layout);
+  return buildArena(m);
 }
 
 std::vector<Collider> siteColliders(const Site& site) {

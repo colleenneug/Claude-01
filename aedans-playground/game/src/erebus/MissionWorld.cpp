@@ -35,6 +35,22 @@ constexpr f32 kReviveClear = 4.5f;      // metres: Cybers standing over you are 
 constexpr f32 kCutsceneSlack = 0.5f;    // the world waits this long past a scene's last shot
 constexpr f32 kAmmoMags = 8.0f;         // an ammo drop tops the reserve up to this many magazines
 constexpr f32 kHealthDrop = 25.0f;
+constexpr f32 kSupplyHeight = 0.55f;    // a resupply sits this high off the floor
+constexpr f32 kCoreHeight = 0.8f;
+constexpr f32 kBarrier = 60.0f;         // AEGIS BARRIER: points of shield
+constexpr f32 kBreachRadius = 13.0f;    // SYSTEMS BREACH: metres
+constexpr f32 kBreachStun = 3.2f, kBreachStunBoss = 1.2f;
+constexpr f32 kPhaseDistance = 6.5f;    // PHASE STEP: metres
+constexpr f32 kAbilityNoteSeconds = 1.4f;
+constexpr f32 kPrimedBlast = 1.5f;      // a primed launcher round
+constexpr usize kMaxReinforcementsAwake = 6;
+constexpr f32 kReinforceClear = 14.0f;  // metres: reinforcements never arrive closer than this
+
+// The original's generator for rolls (loot, reinforcements, a sequence's order).
+u32 lcg(u32& s) noexcept {
+  s = s * 1664525u + 1013904223u;
+  return s;
+}
 
 }  // namespace
 
@@ -55,6 +71,8 @@ engine::ActionMap erebusControls() {
   map.bindButton(controls::kReload, Key::R);
   map.bindButton(controls::kSidearm, Key::Num1);
   map.bindButton(controls::kPrimary, Key::Num2);
+  map.bindButton(controls::kAbility, Key::Q);
+  map.bindButton(controls::kAbility, Key::E);
   return map;
 }
 
@@ -80,6 +98,13 @@ Loadout loadoutFor(const Profile& profile, const ContentLibrary& content) {
   out.damageReduction = 1.0f - (1.0f - classDr) * (1.0f - armourDr);
   out.primary = profile.equippedWeapon;
   if (!profile.equippedSidearm.empty()) out.sidearm = profile.equippedSidearm;
+  if (doctrine != nullptr) {
+    out.ability = doctrine->ability;
+    out.abilityName = doctrine->abilityName;
+    out.abilityCooldown = doctrine->abilityCooldown;
+  }
+  out.lootTierCap = 1 + std::max(0, content.rankIndexForXp(profile.xp)) / 2;
+  out.ownedWeapons = profile.ownedWeapons;
   return out;
 }
 
@@ -92,9 +117,12 @@ glm::vec3 Operative::aim() const noexcept {
 
 Result<std::unique_ptr<MissionWorld>> MissionWorld::create(const MissionDef& mission, const ContentLibrary& content,
                                                            JobSystem* jobs, std::span<const Loadout> players) {
-  std::optional<Site> site = buildSite(mission.layout);
+  std::optional<Site> site = buildMissionSite(mission);
   if (!site) {
-    return fail(Errc::Unsupported, "mission \"{}\": no site called \"{}\" (only \"home\" and the station \"kourou\" are ported so far)",
+    if (!mission.mode.empty()) {
+      return fail(Errc::Unsupported, "mission \"{}\": the \"{}\" mode is not ported yet", mission.id, mission.mode);
+    }
+    return fail(Errc::Unsupported, "mission \"{}\": no site called \"{}\" (only \"home\" and the station \"kourou\" are hand-built)",
                 mission.id, mission.layout);
   }
   std::unique_ptr<MissionWorld> world(new MissionWorld(mission, content, std::move(*site)));
@@ -155,22 +183,85 @@ Status MissionWorld::build(JobSystem* jobs, std::span<const Loadout> players) {
                 sh.enemyId);
       continue;
     }
-    Hostile h;
-    h.spawn(*type, sh.position);
-    h.pos.y = site_.floorY;
-    resolveBody(colliders_, site_.floorY, h.pos, type->radius, type->height);
-    h.wakeOn = sh.wakeOn;
-    if (!h.wakeOn.empty()) h.stunT = Hostile::kAsleep;
-    hostiles_.push_back(std::move(h));
+    addHostile(*type, sh.position, sh.group, sh.wakeOn);
   }
+  spawnWaves();
+  waveTotal_ = hostiles_.size();
+  bossPending_ = !mission_.bossId.empty() && content_.enemy(mission_.bossId) != nullptr;
+  if (!mission_.bossId.empty() && !bossPending_) {
+    log::warn(Category::Game, "mission \"{}\": no boss \"{}\" in the content; the mission has no boss", mission_.id,
+              mission_.bossId);
+  }
+  // Resupply set down along the route, and the cores to recover.
+  for (const glm::vec3& at : site_.ammoCaches) supplies_.push_back({.pos = {at.x, site_.floorY + kSupplyHeight, at.z}});
+  for (const glm::vec3& at : site_.medkits) {
+    supplies_.push_back({.pos = {at.x, site_.floorY + kSupplyHeight, at.z}, .health = true});
+  }
+  for (const SiteCore& c : site_.cores) {
+    cores_.push_back({.pos = {c.position.x, site_.floorY + kCoreHeight, c.position.z}, .group = c.group});
+  }
+  if (!site_.objectives.empty()) objectiveHint_ = site_.objectives.front().hint;
+  lootRng_ ^= static_cast<u32>(std::hash<std::string>{}(mission_.id));
 
+  const char* kind = site_.station ? "station" : site_.arena ? "arena" : site_.consumesWaves ? "expedition" : "site";
   log::info(Category::Game,
-            "mission \"{}\" ({}): site \"{}\", {} parts, {} static bodies, {} triggers, {} objectives, {} pickups, "
-            "{} hostiles, {} comms lines, {} cutscene shots, {} player(s)",
-            mission_.id, mission_.name, mission_.layout, site_.parts.size(), staticBodyCount(), site_.triggers.size(),
-            site_.objectives.size(), pickups_.size(), hostiles_.size(), mission_.comms.size(),
-            mission_.scenes.size(), players_.size());
+            "mission \"{}\" ({}): {} \"{}\", {} parts, {} static bodies, {} areas, {} triggers, {} objectives, "
+            "{} pickups, {} supplies, {} cores, {} hostiles, boss {}, {} comms lines, {} cutscene shots, {} player(s)",
+            mission_.id, mission_.name, kind, mission_.layout.empty() ? mission_.id : mission_.layout,
+            site_.parts.size(), staticBodyCount(), site_.areas.size(), site_.triggers.size(), site_.objectives.size(),
+            pickups_.size(), supplies_.size(), cores_.size(), hostiles_.size(),
+            bossPending_ ? mission_.bossId : std::string("none"), mission_.comms.size(), mission_.scenes.size(),
+            players_.size());
   return {};
+}
+
+usize MissionWorld::addHostile(const EnemyType& type, glm::vec3 at, std::string group, std::string wakeOn, bool boss,
+                               f32 hpMult) {
+  Hostile h;
+  h.spawn(type, at, boss, hpMult);
+  h.pos.y = site_.floorY;
+  // Pushed clear of any cover it would start inside, or it walks into that
+  // crate every step and never gets anywhere (Game::init).
+  resolveBody(colliders_, site_.floorY, h.pos, type.radius, type.height);
+  h.group = std::move(group);
+  h.wakeOn = std::move(wakeOn);
+  if (!h.wakeOn.empty()) h.stunT = Hostile::kAsleep;
+  hostiles_.push_back(std::move(h));
+  return hostiles_.size() - 1;
+}
+
+// Every wave at once, on rings round the middle (Game::init); an expedition
+// has already placed its own, area by area. The boss waits.
+void MissionWorld::spawnWaves() {
+  if (site_.consumesWaves || site_.station) return;
+  for (const WaveSpawn& w : mission_.waves) {
+    const EnemyType* type = content_.enemy(w.enemyId);
+    if (type == nullptr) {
+      log::warn(Category::Game, "mission \"{}\": no enemy \"{}\" in the content; wave skipped", mission_.id, w.enemyId);
+      continue;
+    }
+    for (i32 i = 0; i < w.count; ++i) {
+      const glm::vec3 at = site_.arena ? arenaSpawnPoint(site_, static_cast<i32>(hostiles_.size()), w.count, w.radius)
+                                       : site_.playerSpawn + glm::vec3(std::cos(static_cast<f32>(i)) * w.radius, 0.0f,
+                                                                       std::sin(static_cast<f32>(i)) * w.radius);
+      addHostile(*type, at, "");
+    }
+  }
+}
+
+f32 MissionWorld::nextRandom() noexcept { return static_cast<f32>(lcg(lootRng_) >> 8) / 16777216.0f; }
+
+const Hostile* MissionWorld::boss() const noexcept {
+  return bossIndex_ >= 0 ? &hostiles_[static_cast<usize>(bossIndex_)] : nullptr;
+}
+
+f32 MissionWorld::waveProgress() const noexcept {
+  if (waveTotal_ == 0) return 1.0f;
+  usize gone = 0;
+  for (usize i = 0; i < waveTotal_ && i < hostiles_.size(); ++i) {
+    if (!hostiles_[i].alive()) ++gone;
+  }
+  return static_cast<f32>(gone) / static_cast<f32>(waveTotal_);
 }
 
 usize MissionWorld::addPlayer(const Loadout& loadout) {
@@ -182,6 +273,11 @@ usize MissionWorld::addPlayer(const Loadout& loadout) {
   // Three charges, none in a boss fight (Game::init).
   op.harnessMax = mission_.bossId.empty() ? loadout.harness : 0;
   op.harnessLeft = op.harnessMax;
+  op.ability = loadout.ability;
+  op.abilityName = loadout.abilityName;
+  op.abilityCooldown = std::max(0.5f, loadout.abilityCooldown);
+  op.lootTierCap = loadout.lootTierCap;
+  op.ownedWeapons = loadout.ownedWeapons;
   op.yaw = spawnYawRadians();
   // Side by side, a metre apart, so two bodies do not start in one place.
   const glm::vec3 spawn = site_.playerSpawn + glm::vec3(static_cast<f32>(players_.size()) * 1.0f, 0.0f, 0.0f);
@@ -244,6 +340,88 @@ std::string MissionWorld::heldWeapon() const {
 
 const SiteObjective* MissionWorld::objective() const noexcept {
   return objectiveIndex_ < site_.objectives.size() ? &site_.objectives[objectiveIndex_] : nullptr;
+}
+
+std::string MissionWorld::objectiveText() const {
+  if (const SiteObjective* o = objective()) return o->text;
+  if (site_.arena && !complete_) {  // an arena's objective is the mission's own
+    std::string text = mission_.objective;
+    for (char& ch : text) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return text;
+  }
+  return {};
+}
+
+// Game::waypoint: a place to go if the objective is one (the way out of
+// the room first, when it is through a door), otherwise the fight.
+std::optional<Waypoint> MissionWorld::waypoint(usize player) const {
+  if (complete_ || failed_ || site_.station || player >= players_.size()) return std::nullopt;
+  const glm::vec3 me = players_[player].feet;
+  auto flat = [](glm::vec3 v) { return glm::vec2(v.x, v.z); };
+  std::string group;
+  if (const SiteObjective* o = objective()) {
+    if (o->sequence && seqInit_ && seqLastSung_ >= 0 && static_cast<usize>(seqLastSung_) < seqTaps_.size()) {
+      // The arrow follows the phrase; it does not give the answer away.
+      return Waypoint{.at = hostiles_[seqTaps_[static_cast<usize>(seqLastSung_)]].bodyCentre(), .label = "IT SANG"};
+    }
+    std::optional<Waypoint> place;
+    if (o->timed != SiteObjective::Timed::None) {
+      // Standing in the ring: nothing to say.
+      if (glm::length(flat(me - o->zone)) < o->zoneRadius * 0.6f) return std::nullopt;
+      place = Waypoint{.at = {o->zone.x, site_.floorY, o->zone.z},
+                       .label = o->timed == SiteObjective::Timed::Uplink ? "UPLINK" : "HOLD",
+                       .place = true};
+    } else if (!o->collectGroup.empty()) {
+      f32 best = 1e9f;
+      for (const Core& c : cores_) {
+        if (c.taken || c.group != o->collectGroup) continue;
+        if (const f32 d = glm::length(c.pos - me); d < best) {
+          best = d;
+          place = Waypoint{.at = {c.pos.x, site_.floorY, c.pos.z}, .label = "CORE", .place = true};
+        }
+      }
+    } else if (!o->trigger.empty() && !o->needsClear) {
+      for (const SiteTrigger& t : site_.triggers) {
+        if (t.id != o->trigger) continue;
+        place = Waypoint{.at = {(t.min.x + t.max.x) * 0.5f, site_.floorY, (t.min.z + t.max.z) * 0.5f},
+                         .label = "OBJECTIVE",
+                         .place = true};
+        break;
+      }
+    }
+    if (place) {
+      // Inside a room with the target elsewhere: the way out of the room.
+      auto inside = [](const SiteArea& a, glm::vec3 p) {
+        return p.x > a.min.x && p.x < a.max.x && p.z > a.min.z && p.z < a.max.z;
+      };
+      for (const SiteArea& a : site_.areas) {
+        if (!inside(a, me) || !a.hasExit) continue;
+        if (inside(a, place->at) || glm::length(flat(a.exit - me)) < 3.0f) break;
+        place->at = a.exit;
+        place->label = "THE WAY ON";
+        break;
+      }
+      return place;
+    }
+    group = o->clearGroup;
+  }
+  // The fight: the boss if it is up, else the nearest of the encounter.
+  const Hostile* best = nullptr;
+  f32 bestD = 1e9f;
+  for (const Hostile& h : hostiles_) {
+    if (!h.blocksShots()) continue;
+    if (h.isBoss) {
+      best = &h;
+      break;
+    }
+    if (!group.empty() && h.group != group) continue;
+    if (const f32 d = glm::length(h.pos - me); d < bestD) {
+      bestD = d;
+      best = &h;
+    }
+  }
+  if (best == nullptr) return std::nullopt;
+  return Waypoint{.at = best->bodyCentre(), .label = best->isBoss ? best->type->name : std::string("HOSTILE")};
 }
 
 bool MissionWorld::triggerFired(std::string_view id) const noexcept {
@@ -351,8 +529,11 @@ void MissionWorld::step(f32 dt, std::span<const PlayerCommand> commands) {
   updateHostiles(dt);
   updateHealth(dt);
   updateTriggers();
-  updateObjectives();
+  updateObjectives(dt);
+  spawnBossIfReady();
   updatePickups(dt);
+  if (!site_.station && waveProgress() >= 0.5f) fireComms(CommsTrigger::HalfCleared);
+  checkComplete();
   updateComms(dt);
 }
 
@@ -450,6 +631,13 @@ void MissionWorld::rejoin(usize player, const Loadout& loadout) {
   op.damageReduction = std::clamp(loadout.damageReduction, 0.0f, 0.95f);
   op.harnessMax = mission_.bossId.empty() ? loadout.harness : 0;
   op.harnessLeft = op.harnessMax;
+  op.overshield = op.overshieldMax = 0.0f;
+  op.ability = loadout.ability;
+  op.abilityName = loadout.abilityName;
+  op.abilityCooldown = std::max(0.5f, loadout.abilityCooldown);
+  op.abilityCool = 0.0f;
+  op.lootTierCap = loadout.lootTierCap;
+  op.ownedWeapons = loadout.ownedWeapons;
   op.downT = 0.0f;
   op.guns = {};
   op.filled = {};
@@ -497,13 +685,17 @@ void MissionWorld::updateWeapons(f32 dt, std::span<const PlayerCommand> commands
       if (static_cast<i32>(g) == op.active) op.guns[g].update(dt);
       else op.guns[g].cooldown = std::max(0.0f, op.guns[g].cooldown - dt);
     }
+    op.abilityCool = std::max(0.0f, op.abilityCool - dt);
     if (cmd.idle) continue;  // nothing pressed, nothing let go
     const bool canAct = op.up() && !cutscenePlaying();
     const bool reloadPressed = cmd.reload && !op.reloadWas;
     op.reloadWas = cmd.reload;
     const bool firePressed = cmd.fire && !op.fireWas;
     op.fireWas = cmd.fire;
+    const bool abilityPressed = cmd.ability && !op.abilityWas;
+    op.abilityWas = cmd.ability;
     if (!canAct) continue;
+    if (abilityPressed) useAbility(i);
 
     if (cmd.select >= 0 && cmd.select <= 1 && op.filled[static_cast<usize>(cmd.select)] && op.active != cmd.select) {
       if (Weapon* w = op.weapon()) w->reloading = false;  // a swap abandons a reload
@@ -532,7 +724,10 @@ void MissionWorld::updateWeapons(f32 dt, std::span<const PlayerCommand> commands
     emit({.kind = MissionEvent::Kind::Shot, .weaponId = w->def ? w->def->id : std::string(),
           .player = static_cast<u8>(i), .at = eye + dir * 0.6f});
     if (w->launcher()) {
-      if (w->launch()) projectiles_.push_back(w->launchRound(eye, dir, static_cast<u8>(i)));
+      if (w->launch()) {
+        projectiles_.push_back(w->launchRound(eye, dir, static_cast<u8>(i)));
+        w->primed = false;  // spent on this round
+      }
       continue;
     }
     w->fire(eye, dir, colliders_, hostiles_, shotBuffer_);
@@ -552,7 +747,8 @@ void MissionWorld::updateProjectiles(f32 dt) {
     if (!stepProjectile(p, dt, colliders_, site_.floorY, hostiles_, at, direct)) continue;
     emit({.kind = MissionEvent::Kind::Impact, .at = at, .amount = 1.0f});
     for (const BlastHit& hit : blast(at, p.splash, p.damage, direct, hostiles_)) {
-      damageHostile(static_cast<usize>(hit.hostileIndex), hit.damage, false, at, p.owner);
+      damageHostile(static_cast<usize>(hit.hostileIndex), hit.damage * (p.primed ? kPrimedBlast : 1.0f), p.primed,
+                    at, p.owner);
     }
   }
   std::erase_if(projectiles_, [](const Projectile& p) { return p.life <= 0.0f; });
@@ -576,8 +772,106 @@ void MissionWorld::damageHostile(usize index, f32 damage, bool headshot, glm::ve
         .at = h.pos});
   // A fixed rotation, not a roll: every third kill drops health, the rest
   // ammo, so a mission's resupply is a known quantity (Game::dropPickup).
-  supplies_.push_back({.pos = {h.pos.x, site_.floorY + 0.55f, h.pos.z}, .health = killCount_ % 3 == 2});
+  supplies_.push_back({.pos = {h.pos.x, site_.floorY + kSupplyHeight, h.pos.z}, .health = killCount_ % 3 == 2});
   ++killCount_;
+  maybeDropWeapon(h, byPlayer);
+}
+
+// Game::maybeDropWeapon: a boss always drops something, a heavy frame often,
+// the rank and file rarely. What can drop: the killer's field weapons up to
+// their rank's tier (one higher off a boss), none they own or already lying
+// in this mission.
+void MissionWorld::maybeDropWeapon(const Hostile& h, usize byPlayer) {
+  if (byPlayer >= players_.size() || h.type->structure) return;
+  const Operative& by = players_[byPlayer];
+  const std::string& kind = h.type->id;
+  const f32 chance = h.isBoss                                 ? 1.0f
+                     : (kind == "warden" || kind == "colossus") ? 0.22f
+                     : kind == "marauder"                       ? 0.08f
+                                                                : 0.045f;
+  if (nextRandom() >= chance && !lootAlways_) return;
+  const i32 tierCap = by.lootTierCap + (h.isBoss ? 1 : 0);
+  std::vector<const WeaponDef*> pool;  // content weapons are sorted by id
+  for (const WeaponDef& w : content_.weapons()) {
+    if (w.source != "drop" || w.tier > tierCap) continue;
+    if (std::find(by.ownedWeapons.begin(), by.ownedWeapons.end(), w.id) != by.ownedWeapons.end()) continue;
+    if (std::find(dropped_.begin(), dropped_.end(), w.id) != dropped_.end()) continue;
+    pool.push_back(&w);
+  }
+  if (pool.empty()) return;
+  const WeaponDef* w = pool[static_cast<usize>(nextRandom() * static_cast<f32>(pool.size())) % pool.size()];
+  const glm::vec3 at{h.pos.x + 0.6f, site_.floorY + kSupplyHeight, h.pos.z + 0.4f};
+  loot_.push_back({.weaponId = w->id, .pos = at});
+  dropped_.push_back(w->id);
+  emit({.kind = MissionEvent::Kind::LootDropped, .weaponId = w->id, .at = at});
+}
+
+// Hits take the barrier first, then health, less armour (Player::takeDamage).
+void MissionWorld::hurtPlayer(usize player, f32 damage, glm::vec3 from) {
+  Operative& op = players_[player];
+  f32 dmg = damage * (1.0f - op.damageReduction);
+  const bool hadShield = op.overshield > 0.0f;
+  const f32 soaked = std::min(op.overshield, dmg);
+  op.overshield -= soaked;
+  const f32 taken = dmg - soaked;
+  op.hp = std::max(0.0f, op.hp - taken);
+  op.hurtFlash = 1.0f;
+  emit({.kind = MissionEvent::Kind::PlayerHurt, .player = static_cast<u8>(player), .at = from, .amount = dmg});
+  if (hadShield && op.overshield <= 0.0f) {
+    emit({.kind = MissionEvent::Kind::ShieldBroken, .player = static_cast<u8>(player)});
+  }
+}
+
+// Game::useAbility: the doctrine's, on its cooldown.
+void MissionWorld::useAbility(usize player) {
+  Operative& op = players_[player];
+  if (site_.station || complete_ || failed_ || op.abilityCool > 0.0f) return;
+  op.abilityCool = op.abilityCooldown;
+  std::string said;
+  switch (op.ability) {
+    case AbilityKind::Barrier:
+      // Replaces whatever is left of the last one: holding the button through
+      // a fight does not stack into immunity.
+      op.overshieldMax = op.overshield = kBarrier;
+      said = "AEGIS BARRIER";
+      break;
+    case AbilityKind::Breach: {
+      // An EMP pulse: everything near stops where it is. No damage.
+      i32 caught = 0;
+      for (Hostile& h : hostiles_) {
+        if (!h.blocksShots() || h.asleep() || glm::length(h.pos - op.feet) > kBreachRadius) continue;
+        h.stunT = h.isBoss ? kBreachStunBoss : kBreachStun;
+        ++caught;
+      }
+      said = std::format("SYSTEMS BREACH - {} STUNNED", caught);
+      break;
+    }
+    case AbilityKind::Phase: {
+      // A dash along the look, flattened, in pieces so it stops against a
+      // crate rather than inside it; the next round lands as a headshot.
+      glm::vec3 flat(std::cos(op.yaw), 0.0f, std::sin(op.yaw));
+      glm::vec3 probe = op.feet;
+      constexpr i32 kSteps = 8;
+      for (i32 k = 0; k < kSteps; ++k) {
+        glm::vec3 next = probe + flat * (kPhaseDistance / static_cast<f32>(kSteps));
+        resolveBody(colliders_, site_.floorY, next, movement::kRadius, movement::kHeight);
+        if (glm::length(glm::vec2(next.x - probe.x, next.z - probe.z)) < 0.02f) break;
+        probe = next;
+      }
+      if (!replica_) {
+        engine::Transform3D& t = world_.get<engine::Transform3D>(op.body);
+        t.position = probe;
+        t.hasPrevious = false;
+      }
+      op.feet = op.previousFeet = probe;
+      if (Weapon* w = op.weapon()) w->primed = true;
+      said = "PHASE STEP - NEXT SHOT PRIMED";
+      break;
+    }
+  }
+  op.note = said;
+  op.noteTime = kAbilityNoteSeconds;
+  emit({.kind = MissionEvent::Kind::AbilityUsed, .text = said, .player = static_cast<u8>(player), .at = op.feet});
 }
 
 // Each Cyber goes for the nearest player who is up; what it lands is that
@@ -600,11 +894,7 @@ void MissionWorld::updateHostiles(f32 dt) {
     if (!attacked || target >= players_.size()) continue;
     emit({.kind = MissionEvent::Kind::HostileAttack, .text = h.type->ranged ? "ranged" : "melee", .at = h.bodyCentre()});
     if (cutscenePlaying() || complete_ || failed_) continue;
-    Operative& op = players_[target];
-    const f32 dmg = h.type->damage * (1.0f - op.damageReduction);
-    op.hp = std::max(0.0f, op.hp - dmg);
-    op.hurtFlash = 1.0f;
-    emit({.kind = MissionEvent::Kind::PlayerHurt, .player = static_cast<u8>(target), .at = h.pos, .amount = dmg});
+    hurtPlayer(target, h.type->damage, h.pos);
   }
 }
 
@@ -694,24 +984,266 @@ void MissionWorld::updateTriggers() {
   }
 }
 
-// The current objective ends when its trigger has fired, or, for one that
-// needs the place clear, when every Cyber is gone.
-void MissionWorld::updateObjectives() {
+bool MissionWorld::groupClear(std::string_view group) const noexcept {
+  return std::none_of(hostiles_.begin(), hostiles_.end(), [&](const Hostile& h) {
+    return h.alive() && (group.empty() || h.group == group);
+  });
+}
+
+bool MissionWorld::anyoneInZone(const SiteObjective& o) const noexcept {
+  return std::any_of(players_.begin(), players_.end(), [&](const Operative& op) {
+    return op.up() && glm::length(glm::vec2(op.feet.x - o.zone.x, op.feet.z - o.zone.z)) <= o.zoneRadius;
+  });
+}
+
+// Game::spawnReinforcements: from the walls of the area, never on top of
+// anyone; one at a time early in the route, two once it gets serious.
+void MissionWorld::spawnReinforcements(const SiteObjective& o) {
+  if (o.reinforce.empty()) return;
+  const i32 count = mission_.campaignIndex >= 9 ? 2 : 1;
+  for (i32 k = 0; k < count; ++k) {
+    const EnemyType* t = content_.enemy(o.reinforce[(lcg(lootRng_) >> 7) % o.reinforce.size()]);
+    if (t == nullptr || t->structure) continue;
+    glm::vec3 at(0.0f);
+    for (i32 tries = 0; tries < 10; ++tries) {
+      const f32 u = nextRandom();
+      const u32 side = lcg(lootRng_) & 3u;
+      const glm::vec3 lo = o.areaMin + glm::vec3(2.0f, 0.0f, 2.0f), hi = o.areaMax - glm::vec3(2.0f, 0.0f, 2.0f);
+      at = side == 0   ? glm::vec3(lo.x + (hi.x - lo.x) * u, 0.0f, lo.z)
+           : side == 1 ? glm::vec3(lo.x + (hi.x - lo.x) * u, 0.0f, hi.z)
+           : side == 2 ? glm::vec3(lo.x, 0.0f, lo.z + (hi.z - lo.z) * u)
+                       : glm::vec3(hi.x, 0.0f, lo.z + (hi.z - lo.z) * u);
+      const bool clear = std::none_of(players_.begin(), players_.end(), [&](const Operative& op) {
+        return !op.out && glm::length(glm::vec2(at.x - op.feet.x, at.z - op.feet.z)) <= kReinforceClear;
+      });
+      if (clear) break;
+    }
+    const usize index = addHostile(*t, at, o.reinforceGroup);
+    hostiles_[index].state = HostileState::Chase;
+  }
+}
+
+// The phrase: the taps sing one after another in the order they must fall;
+// break the one whose turn it is and the phrase moves on, break any other
+// and every tap already broken comes back (Game::updateSite).
+void MissionWorld::updateSequence(const SiteObjective& o, f32 dt) {
+  if (!seqInit_) {
+    seqTaps_.clear();
+    seqPos_.clear();
+    for (usize i = 0; i < hostiles_.size(); ++i) {
+      if (hostiles_[i].group != o.clearGroup) continue;
+      seqTaps_.push_back(i);
+      seqPos_.push_back(hostiles_[i].pos);
+    }
+    seqOrder_.resize(seqTaps_.size());
+    for (usize k = 0; k < seqOrder_.size(); ++k) seqOrder_[k] = static_cast<i32>(k);
+    for (usize k = seqOrder_.size(); k > 1; --k) std::swap(seqOrder_[k - 1], seqOrder_[(lcg(lootRng_) >> 8) % k]);
+    seqDown_.assign(seqTaps_.size(), false);
+    seqStep_ = 0;
+    seqSingIdx_ = 0;
+    seqSingT_ = 1.5f;
+    seqWrongT_ = 0.0f;
+    seqLastSung_ = -1;
+    seqInit_ = true;
+  }
+  for (usize k = 0; k < seqTaps_.size(); ++k) {
+    if (seqDown_[k] || hostiles_[seqTaps_[k]].blocksShots()) continue;
+    seqDown_[k] = true;
+    if (seqStep_ < seqOrder_.size() && seqOrder_[seqStep_] == static_cast<i32>(k)) {
+      ++seqStep_;
+      seqSingIdx_ = 0;
+      seqSingT_ = 1.2f;
+    } else {
+      // A wrong note: the shield comes back, and so does every tap.
+      for (usize j = 0; j < seqTaps_.size(); ++j) {
+        if (!seqDown_[j]) continue;
+        Hostile& t = hostiles_[seqTaps_[j]];
+        const std::string group = t.group;
+        t.spawn(*t.type, seqPos_[j]);
+        t.group = group;
+        seqDown_[j] = false;
+      }
+      seqStep_ = 0;
+      seqSingIdx_ = 0;
+      seqSingT_ = 1.6f;
+      seqWrongT_ = 3.0f;
+      emit({.kind = MissionEvent::Kind::WrongNote});
+      break;
+    }
+  }
+  seqWrongT_ = std::max(0.0f, seqWrongT_ - dt);
+  seqSingT_ -= dt;
+  if (seqSingT_ <= 0.0f && seqStep_ < seqOrder_.size()) {
+    const usize remaining = seqOrder_.size() - seqStep_;
+    if (seqSingIdx_ < remaining) {
+      const i32 k = seqOrder_[seqStep_ + seqSingIdx_];
+      Hostile& t = hostiles_[seqTaps_[static_cast<usize>(k)]];
+      t.singT = 0.7f;
+      seqLastSung_ = k;
+      emit({.kind = MissionEvent::Kind::TapSang, .at = t.bodyCentre(), .amount = static_cast<f32>(k)});
+      ++seqSingIdx_;
+      seqSingT_ = 0.9f;
+    } else {
+      seqSingIdx_ = 0;  // the phrase again, after a breath
+      seqSingT_ = 2.2f;
+    }
+  }
+  objectiveHint_ = seqWrongT_ > 0.0f ? std::string("WRONG NOTE - THE SHIELD IS BACK")
+                                     : std::format("TAPS IN ORDER {} OF {} - WATCH WHICH ONE SINGS", seqStep_,
+                                                   seqOrder_.size());
+}
+
+// Whether objective `o` is met this step (and its live line).
+bool MissionWorld::objectiveMet(const SiteObjective& o, f32 dt) {
+  auto awakeIn = [&](const std::string& group) {
+    return static_cast<usize>(std::count_if(hostiles_.begin(), hostiles_.end(), [&](const Hostile& h) {
+      return h.group == group && h.blocksShots();
+    }));
+  };
+  bool done = false;
+  if (o.needsBoss) {
+    const Hostile* b = boss();
+    done = !bossPending_ && b != nullptr && !b->alive();
+  } else if (o.sequence) {
+    updateSequence(o, dt);
+    reinforceT_ -= dt;
+    if (reinforceT_ <= 0.0f && awakeIn(o.reinforceGroup) < kMaxReinforcementsAwake) {
+      spawnReinforcements(o);
+      reinforceT_ = 7.5f;
+    }
+    done = seqStep_ >= seqOrder_.size();
+  } else if (o.timed != SiteObjective::Timed::None) {
+    // The clock runs only while someone is in the zone; reinforcements keep
+    // coming either way.
+    const bool uplink = o.timed == SiteObjective::Timed::Uplink;
+    const bool inside = anyoneInZone(o);
+    if (inside) {
+      const f32 before = o.seconds - objectiveClock_;
+      objectiveClock_ += dt;
+      const f32 after = o.seconds - objectiveClock_;
+      if (before <= 5.5f && after > 0.0f && std::ceil(before) != std::ceil(after)) {
+        emit({.kind = MissionEvent::Kind::HoldTick});
+      }
+    }
+    reinforceT_ -= dt;
+    if (reinforceT_ <= 0.0f && awakeIn(o.reinforceGroup) < kMaxReinforcementsAwake) {
+      spawnReinforcements(o);
+      reinforceT_ = uplink ? 8.5f : 7.0f;
+    }
+    objectiveHint_ =
+        uplink ? std::format("{} - UPLINK {}%", inside ? "STAY ON THE UPLINK" : "GET BACK ON THE UPLINK",
+                             static_cast<i32>(std::lround(100.0f * std::min(1.0f, objectiveClock_ / o.seconds))))
+               : std::format("{} - {} SECONDS", inside ? "HOLD THE RING" : "GET BACK IN THE RING",
+                             static_cast<i32>(std::ceil(std::max(0.0f, o.seconds - objectiveClock_))));
+    done = objectiveClock_ >= o.seconds;
+  } else if (!o.collectGroup.empty()) {
+    usize total = 0, taken = 0;
+    for (const Core& c : cores_) {
+      if (c.group != o.collectGroup) continue;
+      ++total;
+      if (c.taken) ++taken;
+    }
+    objectiveHint_ = std::format("CORES {} OF {}", taken, total);
+    done = taken >= total;
+  } else if (o.needsClear) {
+    done = groupClear(o.clearGroup);
+  } else if (!o.trigger.empty()) {
+    done = triggerFired(o.trigger);
+  }
+  if (o.needsClear && o.clearGroup.ends_with("_targets")) {
+    usize total = 0, down = 0;
+    for (const Hostile& h : hostiles_) {
+      if (h.group != o.clearGroup) continue;
+      ++total;
+      if (!h.blocksShots()) ++down;
+    }
+    objectiveHint_ = std::format("TARGETS DOWN {} OF {}", down, total);
+  }
+  if (o.champion) {
+    for (const Hostile& h : hostiles_) {
+      if (h.group != o.clearGroup || !h.blocksShots()) continue;
+      objectiveHint_ = std::format("{} - {}%", h.type->name,
+                                   static_cast<i32>(std::ceil(100.0f * h.hp / std::max(1.0f, h.maxHp))));
+      break;
+    }
+  }
+  return done;
+}
+
+// Each objective in turn; several can end in one step (Game::updateSite).
+void MissionWorld::updateObjectives(f32 dt) {
   if (complete_ || failed_ || site_.station) return;
   while (const SiteObjective* o = objective()) {
-    const bool done = o->needsClear ? hostilesLeft() == 0 : (!o->trigger.empty() && triggerFired(o->trigger));
-    if (!done) break;
+    if (!objectiveMet(*o, dt)) break;
     if (missionTime_ > kChimeAfter) emit({.kind = MissionEvent::Kind::ObjectiveDone, .text = o->text});
     ++objectiveIndex_;
+    objectiveClock_ = 0.0f;
+    seqInit_ = false;
+    seqLastSung_ = -1;
+    reinforceT_ = 3.0f;
+    objectiveHint_ = objective() != nullptr ? objective()->hint : std::string();
+    dt = 0.0f;  // the next one starts now, not a step ago
   }
-  // A tutorial on a site is over when its last objective is.
-  if (objectiveIndex_ >= site_.objectives.size()) {
-    complete_ = true;
-    log::info(Category::Game, "mission \"{}\" complete after {:.1f} s", mission_.id, missionTime_);
-    emit({.kind = MissionEvent::Kind::MissionComplete});
-    fireComms(CommsTrigger::Complete);
-    startCutscene("complete");
+  if (site_.arena) {  // an arena's line: what is left
+    const usize left = std::count_if(hostiles_.begin(), hostiles_.end(), [](const Hostile& h) { return h.blocksShots(); });
+    const Hostile* b = boss();
+    objectiveHint_ = b != nullptr && b->blocksShots() ? std::format("{} - {}%", b->type->name,
+                                                                    static_cast<i32>(std::ceil(100.0f * b->hp / std::max(1.0f, b->maxHp))))
+                     : std::format("{} HOSTILE{} LEFT", left, left == 1 ? "" : "S");
   }
+}
+
+// Game::spawnBossIfReady: when the waves are clear, or, on an expedition,
+// the moment you walk into its arena.
+void MissionWorld::spawnBossIfReady() {
+  if (!bossPending_ || replica_ || complete_ || failed_) return;
+  if (!site_.bossWaitsOn.empty()) {
+    if (!triggerFired(site_.bossWaitsOn)) return;
+  } else {
+    for (usize i = 0; i < waveTotal_ && i < hostiles_.size(); ++i) {
+      if (hostiles_[i].alive()) return;
+    }
+  }
+  const EnemyType* t = content_.enemy(mission_.bossId);
+  const glm::vec3 at = site_.hasBossSpawn ? site_.bossSpawn : glm::vec3(0.0f, 0.0f, -site_.arenaHalf * 0.5f);
+  bossIndex_ = static_cast<i32>(addHostile(*t, at, "", "", true, mission_.bossHpMultiplier));
+  bossPending_ = false;
+  log::info(Category::Game, "mission \"{}\": the boss \"{}\" has come ({} hp)", mission_.id, t->name,
+            hostiles_.back().maxHp);
+  emit({.kind = MissionEvent::Kind::BossSpawned, .text = t->name, .at = hostiles_.back().pos});
+  fireComms(CommsTrigger::BossSpawn);
+}
+
+// Game::update's end: a site is done when its objectives are (a tutorial's
+// last one included), an arena when its waves are; either way the boss
+// must have come and fallen.
+void MissionWorld::checkComplete() {
+  if (complete_ || failed_ || site_.station || replica_) return;
+  const bool wavesClear = std::none_of(hostiles_.begin(), hostiles_.begin() + static_cast<std::ptrdiff_t>(waveTotal_),
+                                       [](const Hostile& h) { return h.alive(); });
+  if (wavesClear) fireComms(CommsTrigger::WavesCleared);
+  const Hostile* b = boss();
+  const bool bossClear = b == nullptr || !b->alive();
+  const bool routeDone = site_.arena ? wavesClear : objectiveIndex_ >= site_.objectives.size();
+  if (routeDone && !bossPending_ && bossClear) finish();
+}
+
+void MissionWorld::finish() {
+  complete_ = true;
+  objectiveHint_.clear();
+  // Whatever dropped and is still on the floor comes home with everyone.
+  for (Loot& l : loot_) {
+    for (usize i = 0; i < players_.size(); ++i) {
+      Operative& op = players_[i];
+      if (op.out && op.hp <= 0.0f && op.downT <= 0.0f && op.name.empty()) continue;
+      if (((l.takenMask >> i) & 1u) == 0) op.found.push_back(l.weaponId);
+      l.takenMask |= 1u << i;
+    }
+  }
+  log::info(Category::Game, "mission \"{}\" complete after {:.1f} s", mission_.id, missionTime_);
+  emit({.kind = MissionEvent::Kind::MissionComplete});
+  fireComms(CommsTrigger::Complete);
+  startCutscene("complete");
 }
 
 // Game::updatePickups: within 1.8 m of the middle of the body. Each player
@@ -728,6 +1260,7 @@ void MissionWorld::updatePickups(f32 dt) {
   }
   for (Pickup& p : pickups_) p.bob += dt * kPickupBobRate;
   for (Supply& s : supplies_) s.bob += dt * kPickupBobRate;
+  for (Loot& l : loot_) l.bob += dt * kPickupBobRate;
   if (cutscenePlaying()) return;
 
   for (usize i = 0; i < players_.size(); ++i) {
@@ -741,6 +1274,23 @@ void MissionWorld::updatePickups(f32 dt) {
       note(op, p.drop.note.empty() ? std::string("WEAPON RECOVERED") : p.drop.note);
       log::info(Category::Game, "{} picked up {} ({})", op.name, p.weaponId, op.note);
       emit({.kind = MissionEvent::Kind::WeaponPickedUp, .text = op.note, .weaponId = p.weaponId,
+            .player = static_cast<u8>(i)});
+    }
+    for (Core& c : cores_) {
+      if (c.taken || glm::length(c.pos - middle) > kPickupReach) continue;
+      c.taken = true;
+      const auto total = std::count_if(cores_.begin(), cores_.end(), [&](const Core& k) { return k.group == c.group; });
+      const auto got = std::count_if(cores_.begin(), cores_.end(), [&](const Core& k) { return k.group == c.group && k.taken; });
+      note(op, std::format("CORE RECOVERED - {} OF {}", got, total));
+      emit({.kind = MissionEvent::Kind::CoreTaken, .text = op.note, .player = static_cast<u8>(i), .at = c.pos});
+    }
+    for (Loot& l : loot_) {
+      if (((l.takenMask >> i) & 1u) != 0 || glm::length(l.pos - middle) > kPickupReach) continue;
+      l.takenMask |= 1u << i;
+      op.found.push_back(l.weaponId);
+      const WeaponDef* def = content_.weapon(l.weaponId);
+      note(op, std::format("NEW WEAPON - {} - IN YOUR KIT", def != nullptr ? def->name : l.weaponId));
+      emit({.kind = MissionEvent::Kind::WeaponPickedUp, .text = op.note, .weaponId = l.weaponId,
             .player = static_cast<u8>(i)});
     }
     for (Supply& s : supplies_) {
@@ -828,10 +1378,17 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
                      .failed = failed_,
                      .cutscene = cutscene_,
                      .commsBeat = commsBeat_,
-                     .commsShown = commsShown_};
+                     .commsShown = commsShown_,
+                     .objectiveHint = objectiveHint_,
+                     .objectiveClock = objectiveClock_,
+                     .sungTap = seqLastSung_};
   for (usize i = 0; i < triggerFired_.size() && i < 32; ++i) {
     if (triggerFired_[i]) snap.triggersFired |= 1u << i;
   }
+  for (usize i = 0; i < cores_.size() && i < 32; ++i) {
+    if (cores_[i].taken) snap.coresTaken |= 1u << i;
+  }
+  for (const Loot& l : loot_) snap.loot.push_back({.weaponId = l.weaponId, .pos = l.pos, .takenMask = l.takenMask});
   for (usize i = 0; i < players_.size(); ++i) {
     const Operative& op = players_[i];
     WorldSnapshot::Op o{.slot = static_cast<u8>(i),
@@ -843,10 +1400,15 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
                         .hp = op.hp,
                         .maxHp = op.maxHp,
                         .downT = op.downT,
+                        .overshield = op.overshield,
+                        .overshieldMax = op.overshieldMax,
+                        .abilityCool = op.abilityCool,
+                        .primed = op.weapon() != nullptr && op.weapon()->primed,
                         .harnessLeft = op.harnessLeft,
                         .out = op.out,
                         .active = op.active,
                         .shots = op.shots,
+                        .found = op.found,
                         .kills = op.kills,
                         .xp = op.xp,
                         .note = op.note,
@@ -864,8 +1426,17 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
     snap.operatives.push_back(std::move(o));
   }
   for (const Hostile& h : hostiles_) {
-    snap.hostiles.push_back({.pos = h.pos, .yaw = h.yaw, .hp = h.hp, .deathT = h.deathT, .bob = h.bob,
-                             .state = h.state, .asleep = h.asleep()});
+    snap.hostiles.push_back({.enemyId = h.type != nullptr ? h.type->id : std::string(),
+                             .pos = h.pos,
+                             .yaw = h.yaw,
+                             .hp = h.hp,
+                             .maxHp = h.maxHp,
+                             .deathT = h.deathT,
+                             .bob = h.bob,
+                             .singT = h.singT,
+                             .state = h.state,
+                             .asleep = h.asleep(),
+                             .boss = h.isBoss});
   }
   for (const Supply& s : supplies_) snap.supplies.push_back({.pos = s.pos, .health = s.health});
   for (const Projectile& p : projectiles_) snap.projectiles.push_back(p.pos);
@@ -903,11 +1474,19 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     if (!o.note.empty() && o.note != op.note) {
       emit({.kind = MissionEvent::Kind::SupplyTaken, .text = o.note, .player = who});
     }
+    if (o.abilityCool > op.abilityCool + 0.5f) {
+      emit({.kind = MissionEvent::Kind::AbilityUsed, .text = o.note, .player = who, .at = o.feet});
+    }
+    if (op.overshield > 0.0f && o.overshield <= 0.0f) emit({.kind = MissionEvent::Kind::ShieldBroken, .player = who});
     if (o.kills > op.kills && i == local) op.hitMarker = 1.0f;
     op.name = o.name;
     op.hp = o.hp;
     op.maxHp = o.maxHp;
     op.downT = o.downT;
+    op.overshield = o.overshield;
+    op.overshieldMax = o.overshieldMax;
+    op.abilityCool = o.abilityCool;
+    op.found = o.found;
     op.harnessLeft = o.harnessLeft;
     op.out = o.out;
     op.shots = o.shots;
@@ -927,6 +1506,7 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
       op.guns[g].reloading = gun.reloading;
       op.guns[g].reloadT = gun.reloadT;
       op.guns[g].cooldown = gun.cooldown;
+      op.guns[g].primed = o.primed && static_cast<i32>(g) == o.active;
     }
     for (usize p = 0; p < pickups_.size() && p < 32; ++p) {
       const bool taken = (o.pickupMask >> p) & 1u;
@@ -957,6 +1537,20 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     }
     ++objectiveIndex_;
   }
+  objectiveHint_ = snap.objectiveHint;
+  objectiveClock_ = snap.objectiveClock;
+  seqLastSung_ = snap.sungTap;
+  for (usize i = 0; i < cores_.size() && i < 32; ++i) {
+    const bool taken = (snap.coresTaken >> i) & 1u;
+    if (taken && !cores_[i].taken) emit({.kind = MissionEvent::Kind::CoreTaken, .at = cores_[i].pos});
+    cores_[i].taken = taken;
+  }
+  while (loot_.size() < snap.loot.size()) {
+    const WorldSnapshot::Loot& l = snap.loot[loot_.size()];
+    emit({.kind = MissionEvent::Kind::LootDropped, .weaponId = l.weaponId, .at = l.pos});
+    loot_.push_back({.weaponId = l.weaponId, .pos = l.pos});
+  }
+  for (usize i = 0; i < snap.loot.size(); ++i) loot_[i].takenMask = snap.loot[i].takenMask;
   if (snap.complete && !complete_) emit({.kind = MissionEvent::Kind::MissionComplete});
   if (snap.failed && !failed_) emit({.kind = MissionEvent::Kind::MissionFailed});
   complete_ = snap.complete;
@@ -972,9 +1566,21 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
   for (usize i = 0; i < snap.hostiles.size(); ++i) {
     const WorldSnapshot::Foe& f = snap.hostiles[i];
     Hostile& h = hostiles_[i];
-    if (h.type == nullptr && i < site_.hostiles.size()) h.type = content_.enemy(site_.hostiles[i].enemyId);
-    if (h.type == nullptr) continue;
-    if (f.hp < h.hp - 0.01f) {
+    if (h.type == nullptr || h.type->id != f.enemyId) {
+      // Arrived mid-mission (a reinforcement, the boss): as the server made it.
+      const EnemyType* type = content_.enemy(f.enemyId);
+      if (type == nullptr) continue;
+      h.spawn(*type, f.pos, f.boss);
+      if (f.boss) {
+        bossIndex_ = static_cast<i32>(i);
+        bossPending_ = false;
+        emit({.kind = MissionEvent::Kind::BossSpawned, .text = type->name, .at = f.pos});
+      }
+    }
+    h.maxHp = f.maxHp;
+    if (f.singT > h.singT + 0.3f) emit({.kind = MissionEvent::Kind::TapSang, .at = f.pos});
+    h.singT = f.singT;
+    if (f.hp < h.hp - 0.01f && f.state != HostileState::Gone) {
       h.hitFlash = 1.0f;
       // Whose round it was is not in the snapshot: every hit is heard.
       emit({.kind = MissionEvent::Kind::HostileHurt, .player = static_cast<u8>(local), .at = h.bodyCentre(),

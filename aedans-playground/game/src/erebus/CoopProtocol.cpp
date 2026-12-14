@@ -49,6 +49,19 @@ std::optional<u32> readCount(net::BitReader& in, u32 limit = kMaxListed) {
   return count;
 }
 
+void writeStrings(net::BitWriter& out, const std::vector<std::string>& list) {
+  writeCount(out, list.size());
+  for (usize i = 0; i < std::min<usize>(list.size(), kMaxListed); ++i) out.writeString(list[i], kMaxText);
+}
+// The list, or nothing if its count is past the limit.
+std::optional<std::vector<std::string>> readStrings(net::BitReader& in) {
+  const auto count = readCount(in);
+  if (!count) return std::nullopt;
+  std::vector<std::string> list;
+  for (u32 i = 0; i < *count && in.ok(); ++i) list.push_back(in.readString(kMaxText));
+  return list;
+}
+
 void writeCommand(net::BitWriter& out, const PlayerCommand& c) {
   out.writeF32(c.move.move.x);
   out.writeF32(c.move.move.y);
@@ -61,6 +74,7 @@ void writeCommand(net::BitWriter& out, const PlayerCommand& c) {
   out.writeBool(c.fire);
   out.writeBool(c.reload);
   out.writeBits(static_cast<u32>(c.select + 1), 2);  // -1..1 as 0..2
+  out.writeBool(c.ability);
 }
 PlayerCommand readCommand(net::BitReader& in) {
   PlayerCommand c;
@@ -75,6 +89,7 @@ PlayerCommand readCommand(net::BitReader& in) {
   c.fire = in.readBool();
   c.reload = in.readBool();
   c.select = static_cast<i8>(std::min<u64>(in.readBits(2), 2) - 1);
+  c.ability = in.readBool();
   return c;
 }
 
@@ -123,6 +138,10 @@ void writeOp(net::BitWriter& out, const WorldSnapshot::Op& o) {
   out.writeF32(o.hp);
   out.writeF32(o.maxHp);
   out.writeF32(o.downT);
+  out.writeF32(o.overshield);
+  out.writeF32(o.overshieldMax);
+  out.writeF32(o.abilityCool);
+  out.writeBool(o.primed);
   out.writeI32(o.harnessLeft);
   out.writeBool(o.out);
   out.writeI32(o.active);
@@ -137,13 +156,14 @@ void writeOp(net::BitWriter& out, const WorldSnapshot::Op& o) {
   }
   out.writeU32(o.shots);
   out.writeU32(o.pickupMask);
+  writeStrings(out, o.found);
   out.writeI32(o.kills);
   out.writeI32(o.xp);
   out.writeString(o.note, kMaxText);
   out.writeF32(o.noteTime);
   out.writeU32(o.lastCommand);
 }
-WorldSnapshot::Op readOp(net::BitReader& in) {
+std::optional<WorldSnapshot::Op> readOp(net::BitReader& in) {
   WorldSnapshot::Op o;
   o.slot = in.readU8();
   o.name = in.readString(kMaxText);
@@ -154,6 +174,10 @@ WorldSnapshot::Op readOp(net::BitReader& in) {
   o.hp = in.readF32();
   o.maxHp = in.readF32();
   o.downT = in.readF32();
+  o.overshield = in.readF32();
+  o.overshieldMax = in.readF32();
+  o.abilityCool = in.readF32();
+  o.primed = in.readBool();
   o.harnessLeft = in.readI32();
   o.out = in.readBool();
   o.active = in.readI32();
@@ -168,6 +192,9 @@ WorldSnapshot::Op readOp(net::BitReader& in) {
   }
   o.shots = in.readU32();
   o.pickupMask = in.readU32();
+  auto found = readStrings(in);
+  if (!found) return std::nullopt;
+  o.found = std::move(*found);
   o.kills = in.readI32();
   o.xp = in.readI32();
   o.note = in.readString(kMaxText);
@@ -209,6 +236,11 @@ std::vector<std::byte> encode(const Hello& message) {
   out.writeF32(l.maxHp);
   out.writeF32(l.damageReduction);
   out.writeI32(l.harness);
+  out.writeBits(static_cast<u32>(l.ability), 2);
+  out.writeString(l.abilityName, kMaxText);
+  out.writeF32(l.abilityCooldown);
+  out.writeI32(l.lootTierCap);
+  writeStrings(out, l.ownedWeapons);
   return out.take();
 }
 
@@ -252,19 +284,35 @@ std::vector<std::byte> encode(const Snapshot& message) {
   out.writeString(w.cutscene, kMaxText);
   out.writeI32(w.commsBeat);
   out.writeF32(w.commsShown);
+  out.writeString(w.objectiveHint, kMaxText);
+  out.writeF32(w.objectiveClock);
+  out.writeU32(w.coresTaken);
+  out.writeI32(w.sungTap);
+  writeCount(out, w.loot.size());
+  for (usize i = 0; i < std::min<usize>(w.loot.size(), kMaxListed); ++i) {
+    out.writeString(w.loot[i].weaponId, kMaxText);
+    writeVec3(out, w.loot[i].pos);
+    out.writeU32(w.loot[i].takenMask);
+  }
   const usize ops = std::min<usize>(w.operatives.size(), kMaxPlayers);
   out.writeVarU32(static_cast<u32>(ops));
   for (usize i = 0; i < ops; ++i) writeOp(out, w.operatives[i]);
   writeCount(out, w.hostiles.size());
   for (usize i = 0; i < std::min<usize>(w.hostiles.size(), kMaxListed); ++i) {
     const WorldSnapshot::Foe& f = w.hostiles[i];
+    // A Cyber that is gone is just its kind: the replica needs the slot, not the body.
+    out.writeString(f.enemyId, kMaxText);
+    out.writeBits(static_cast<u32>(f.state), kHostileStateBits);
+    if (f.state == HostileState::Gone) continue;
     writeVec3(out, f.pos);
     out.writeF32(f.yaw);
     out.writeF32(f.hp);
+    out.writeF32(f.maxHp);
     out.writeF32(f.deathT);
     out.writeF32(f.bob);
-    out.writeBits(static_cast<u32>(f.state), kHostileStateBits);
+    out.writeF32(f.singT);
     out.writeBool(f.asleep);
+    out.writeBool(f.boss);
   }
   writeCount(out, w.supplies.size());
   for (usize i = 0; i < std::min<usize>(w.supplies.size(), kMaxListed); ++i) {
@@ -300,6 +348,15 @@ std::optional<Hello> decodeHello(std::span<const std::byte> packet) {
   m.loadout.maxHp = in->readF32();
   m.loadout.damageReduction = in->readF32();
   m.loadout.harness = in->readI32();
+  const auto ability = static_cast<u32>(in->readBits(2));
+  if (ability > static_cast<u32>(AbilityKind::Phase)) return std::nullopt;
+  m.loadout.ability = static_cast<AbilityKind>(ability);
+  m.loadout.abilityName = in->readString(kMaxText);
+  m.loadout.abilityCooldown = in->readF32();
+  m.loadout.lootTierCap = in->readI32();
+  auto owned = readStrings(*in);
+  if (!owned) return std::nullopt;
+  m.loadout.ownedWeapons = std::move(*owned);
   if (!in->ok()) return std::nullopt;
   return m;
 }
@@ -355,26 +412,47 @@ std::optional<Snapshot> decodeSnapshot(std::span<const std::byte> packet) {
   w.cutscene = in->readString(kMaxText);
   w.commsBeat = in->readI32();
   w.commsShown = in->readF32();
+  w.objectiveHint = in->readString(kMaxText);
+  w.objectiveClock = in->readF32();
+  w.coresTaken = in->readU32();
+  w.sungTap = in->readI32();
+  const auto loot = readCount(*in);
+  if (!loot) return std::nullopt;
+  for (u32 i = 0; i < *loot && in->ok(); ++i) {
+    WorldSnapshot::Loot l;
+    l.weaponId = in->readString(kMaxText);
+    l.pos = readVec3(*in);
+    l.takenMask = in->readU32();
+    w.loot.push_back(std::move(l));
+  }
   const auto ops = readCount(*in, kMaxPlayers);
   if (!ops) return std::nullopt;
   for (u32 i = 0; i < *ops && in->ok(); ++i) {
-    w.operatives.push_back(readOp(*in));
+    auto op = readOp(*in);
+    if (!op) return std::nullopt;
+    w.operatives.push_back(std::move(*op));
     if (w.operatives.back().slot >= kMaxPlayers) return std::nullopt;
   }
   const auto foes = readCount(*in);
   if (!foes) return std::nullopt;
   for (u32 i = 0; i < *foes && in->ok(); ++i) {
     WorldSnapshot::Foe f;
-    f.pos = readVec3(*in);
-    f.yaw = in->readF32();
-    f.hp = in->readF32();
-    f.deathT = in->readF32();
-    f.bob = in->readF32();
+    f.enemyId = in->readString(kMaxText);
     const auto state = static_cast<u32>(in->readBits(kHostileStateBits));
     if (state > static_cast<u32>(HostileState::Gone)) return std::nullopt;
     f.state = static_cast<HostileState>(state);
-    f.asleep = in->readBool();
-    w.hostiles.push_back(f);
+    if (f.state != HostileState::Gone) {
+      f.pos = readVec3(*in);
+      f.yaw = in->readF32();
+      f.hp = in->readF32();
+      f.maxHp = in->readF32();
+      f.deathT = in->readF32();
+      f.bob = in->readF32();
+      f.singT = in->readF32();
+      f.asleep = in->readBool();
+      f.boss = in->readBool();
+    }
+    w.hostiles.push_back(std::move(f));
   }
   const auto supplies = readCount(*in);
   if (!supplies) return std::nullopt;

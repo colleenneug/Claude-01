@@ -31,8 +31,12 @@ namespace playground::game::erebus {
 // centred on the origin).
 [[nodiscard]] glm::mat4 partTransform(const Part& part);
 
-// Every part as a mesh instance of `unitBox`, appended to `out`.
-void appendSiteMeshes(const Site& site, render::MeshHandle unitBox, std::vector<render::MeshInstance>& out);
+// Every part as a mesh instance of `unitBox`, appended to `out`. A terrain
+// part (an arena's floor) is drawn as `terrain` instead, if given: a
+// render::terrainPlane as wide as the part, laid on its top face (the
+// Terrain surface reads its layer weight from that mesh's uv).
+void appendSiteMeshes(const Site& site, render::MeshHandle unitBox, std::vector<render::MeshInstance>& out,
+                      render::MeshHandle terrain = {});
 
 // A lamp for each lit part big enough to light a room (a face of at least
 // kMinLampArea square metres), brightest first, at most `maxLights`.

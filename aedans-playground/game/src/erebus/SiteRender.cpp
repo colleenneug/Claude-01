@@ -29,11 +29,15 @@ bool insideSolid(std::span<const Collider> colliders, glm::vec3 p) noexcept {
 }  // namespace
 
 render::Material partMaterial(const Part& part) {
-  render::Material m{.type = part.emissive ? render::MaterialType::Emissive : render::MaterialType::Armour,
+  const render::MaterialType type = part.emissive  ? render::MaterialType::Emissive
+                                    : part.terrain ? render::MaterialType::Terrain
+                                                   : render::MaterialType::Armour;
+  render::Material m{.type = type,
                      .baseColourFactor = glm::vec4(part.tint, 1.0f),
                      .metallicFactor = part.metallic,
                      .roughnessFactor = part.roughness};
   m.wear = part.wear;
+  m.anisotropy = part.anisotropy;
   if (part.emissive) m.emissiveFactor = part.tint * part.emissiveIntensity;  // DrawItem: emissive * intensity
   return m;
 }
@@ -43,9 +47,16 @@ glm::mat4 partTransform(const Part& part) {
   return glm::scale(glm::translate(glm::mat4(1.0f), centre), part.max - part.min);
 }
 
-void appendSiteMeshes(const Site& site, render::MeshHandle unitBox, std::vector<render::MeshInstance>& out) {
+void appendSiteMeshes(const Site& site, render::MeshHandle unitBox, std::vector<render::MeshInstance>& out,
+                      render::MeshHandle terrain) {
   out.reserve(out.size() + site.parts.size());
   for (const Part& part : site.parts) {
+    if (part.terrain && terrain.valid()) {
+      const glm::vec3 top{(part.min.x + part.max.x) * 0.5f, part.max.y, (part.min.z + part.max.z) * 0.5f};
+      out.push_back({.mesh = terrain, .material = partMaterial(part), .transform = glm::translate(glm::mat4(1.0f), top),
+                     .castsShadow = false});
+      continue;
+    }
     out.push_back({.mesh = unitBox, .material = partMaterial(part), .transform = partTransform(part),
                    .castsShadow = part.castShadow && !part.emissive});
   }

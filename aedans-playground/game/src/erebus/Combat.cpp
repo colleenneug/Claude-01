@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
@@ -127,6 +128,7 @@ glm::vec3 Hostile::bodyCentre() const noexcept { return pos + glm::vec3(0.0f, ty
 
 bool Hostile::update(f32 dt, glm::vec3 target, std::span<const Collider> boxes, f32 floorY) {
   hitFlash = std::max(0.0f, hitFlash - dt * 4.0f);
+  singT = std::max(0.0f, singT - dt);
   if (state == HostileState::Gone) return false;
 
   // A structure stands where it was built and never attacks.
@@ -294,7 +296,8 @@ Projectile Weapon::launchRound(glm::vec3 eye, glm::vec3 dir, u8 owner) const noe
                     .gravity = gravity,
                     .splash = splash,
                     .damage = damage,
-                    .owner = owner};
+                    .owner = owner,
+                    .primed = primed};
 }
 
 void Weapon::fire(glm::vec3 origin, glm::vec3 dir, std::span<const Collider> boxes, std::span<const Hostile> hostiles,
@@ -303,6 +306,7 @@ void Weapon::fire(glm::vec3 origin, glm::vec3 dir, std::span<const Collider> box
   if (!canFire()) return;
   cooldown = fireInterval;
   --ammoInMag;
+  const bool wasPrimed = std::exchange(primed, false);
   const u32 seed = shotSeed++;
 
   const f32 wallDist = rayBoxes(origin, dir, boxes);
@@ -346,18 +350,19 @@ void Weapon::fire(glm::vec3 origin, glm::vec3 dir, std::span<const Collider> box
     const usize take = pierce ? contacts.size() : std::min<usize>(1, contacts.size());
     for (usize c = 0; c < take; ++c) {
       const Contact& hit = contacts[c];
-      const f32 dmg = damage * (hit.head ? headshotMultiplier : 1.0f);
+      const bool head = hit.head || wasPrimed;
+      const f32 dmg = damage * (head ? headshotMultiplier : 1.0f);
       auto existing =
           std::find_if(out.begin(), out.end(), [&](const ShotResult& r) { return r.hostileIndex == hit.index; });
       if (existing == out.end()) {
         out.push_back({.hitHostile = true,
-                       .headshot = hit.head,
+                       .headshot = head,
                        .hostileIndex = hit.index,
                        .damage = dmg,
                        .point = origin + ray * hit.dist});
       } else {
         existing->damage += dmg;
-        existing->headshot = existing->headshot || hit.head;
+        existing->headshot = existing->headshot || head;
       }
     }
   }

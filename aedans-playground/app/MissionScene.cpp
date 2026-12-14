@@ -13,9 +13,9 @@
 #include "playground/render/Primitives.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
-#include <cctype>
 #include <initializer_list>
 
 #include <glm/ext/matrix_transform.hpp>
@@ -71,6 +71,7 @@ Result<std::unique_ptr<MissionScene>> MissionScene::create(render::Renderer& ren
 MissionScene::~MissionScene() {
   window_.setCursorCaptured(false);
   if (unitBox_.valid()) renderer_.destroyMesh(unitBox_);
+  if (terrain_.valid()) renderer_.destroyMesh(terrain_);
   if (sound_ != nullptr) {
     for (const audio::ClipId clip :
          {commsClip_, pickupClip_, chimeClip_, shotClip_, hitClip_, hurtClip_, blastClip_}) {
@@ -128,7 +129,18 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   auto box = renderer_.createMesh(render::box(1.0f, 1.0f, 1.0f), "erebus unit box");
   if (!box) return tl::unexpected(std::move(box.error()));
   unitBox_ = *box;
-  erebus::appendSiteMeshes(world_->site(), unitBox_, siteMeshes_);
+  // An arena's floor is ground, not a slab: Erebus Cradle's terrain plane,
+  // half a metre a square (Level::build).
+  for (const erebus::Part& part : site.parts) {
+    if (!part.terrain) continue;
+    const f32 size = part.max.x - part.min.x;
+    auto plane = renderer_.createMesh(render::terrainPlane(size, static_cast<u32>(std::max(8.0f, size * 0.5f)), 0.06f),
+                                      "erebus terrain");
+    if (!plane) return tl::unexpected(std::move(plane.error()));
+    terrain_ = *plane;
+    break;
+  }
+  erebus::appendSiteMeshes(site, unitBox_, siteMeshes_, terrain_);
   lamps_ = erebus::sitePointLights(world_->site(), kMaxLamps);
 
   motes_ = particles_.addEmitter(engine::particles::dustMotes(300, 12.0f));
@@ -230,6 +242,31 @@ void MissionScene::handleEvents(u64 tick) {
       case Kind::PlayerDowned:
         if (event.player == local_) ++downs_;
         break;
+      case Kind::AbilityUsed:
+        if (event.player == local_) {
+          ++abilitiesUsed_;
+          play(chimeClip_, 0.35f);
+        }
+        break;
+      case Kind::ShieldBroken:
+        if (event.player == local_) play(hurtClip_, 0.5f);
+        break;
+      case Kind::BossSpawned:
+        ++bosses_;
+        log::info(Category::Game, "the boss: {}", event.text);
+        play(blastClip_, 0.6f);
+        break;
+      case Kind::LootDropped:
+        ++lootDropped_;
+        play(pickupClip_, 0.3f);
+        break;
+      case Kind::CoreTaken:
+        ++coresTaken_;
+        play(pickupClip_, 0.5f);
+        break;
+      case Kind::TapSang: play(commsClip_, 0.4f); break;
+      case Kind::WrongNote: play(hurtClip_, 0.45f); break;
+      case Kind::HoldTick: play(hitClip_, 0.3f); break;
       case Kind::PlayerRevived:
       case Kind::PlayerOut:
       case Kind::Reloading:
@@ -290,7 +327,8 @@ erebus::PlayerCommand MissionScene::readCommand(const platform::InputState& inpu
           .pitch = glm::radians(pitchDegrees_),
           .fire = aiming && controls_.down(input, engine::actions::kFire),
           .reload = controls_.down(input, erebus::controls::kReload),
-          .select = select};
+          .select = select,
+          .ability = aiming && controls_.down(input, erebus::controls::kAbility)};
 }
 
 std::optional<std::string> MissionScene::takeInteraction() { return std::exchange(interaction_, std::nullopt); }
@@ -299,6 +337,10 @@ std::vector<std::string> MissionScene::weaponsFound() const {
   std::vector<std::string> found;
   for (const erebus::MissionWorld::Pickup& p : world_->pickups()) {
     if (p.takenBy(local_)) found.push_back(p.weaponId);
+  }
+  // And what the Cybers dropped (picked up, or swept up at the end).
+  for (const std::string& id : world_->operative(local_).found) {
+    if (std::find(found.begin(), found.end(), id) == found.end()) found.push_back(id);
   }
   return found;
 }
@@ -416,7 +458,10 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 /*alpha*/) const 
     body.roughnessFactor = 0.55f;
     const f32 width = t.radius * 1.7f * h.bossScale;
     box(base + glm::vec3(0.0f, height * 0.42f, 0.0f), {width, height * 0.84f, width * 0.7f}, h.yaw, body, true);
-    const f32 glow = h.asleep() ? 0.4f : (h.state == erebus::HostileState::Dying ? 0.6f : 3.0f);
+    // A tap singing its note burns bright for the moment it sings.
+    const f32 glow = h.singT > 0.0f ? 12.0f
+                     : h.asleep()   ? 0.4f
+                                    : (h.state == erebus::HostileState::Dying ? 0.6f : 3.0f);
     box(base + glm::vec3(0.0f, height * 0.92f, 0.0f), glm::vec3(width * 0.55f), h.yaw, emissive(t.glow, glow), false);
   }
   for (usize i = 0; i < world_->operatives().size(); ++i) {
@@ -436,6 +481,23 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 /*alpha*/) const 
     const f32 yaw = glm::radians(t.facingDegrees);
     box(t.position + glm::vec3(0.0f, 0.88f, 0.0f), {0.6f, 1.76f, 0.38f}, yaw, suit, true);
     box(t.position + glm::vec3(0.0f, 1.5f, 0.0f), {0.64f, 0.08f, 0.42f}, yaw, emissive(t.colour, 1.6f), false);
+  }
+  for (const erebus::MissionWorld::Core& c : world_->cores()) {
+    if (c.taken) continue;
+    const f32 spin = static_cast<f32>(world_->missionSeconds()) * 1.6f;
+    box(c.pos + glm::vec3(0.0f, std::sin(spin) * 0.08f, 0.0f), glm::vec3(0.34f, 0.5f, 0.34f), spin,
+        emissive({0.45f, 0.95f, 1.0f}, 3.0f), false);
+  }
+  for (const erebus::MissionWorld::Loot& l : world_->loot()) {
+    if (((l.takenMask >> local_) & 1u) != 0) continue;
+    box(l.pos + glm::vec3(0.0f, std::sin(l.bob) * 0.12f, 0.0f), kPickupSize, l.bob * 0.8f,
+        emissive({1.0f, 0.78f, 0.32f}, kPickupGlow), false);
+  }
+  // The objective's ground marker (a ring to hold, a box to reach) while it is the one.
+  for (const erebus::SiteMarker& m : world_->site().markers) {
+    if (!world_->markerLive(m)) continue;
+    const glm::vec3 centre = (m.min + m.max) * 0.5f;
+    box(centre, m.max - m.min, 0.0f, emissive(m.colour, 1.4f), false);
   }
   for (const erebus::MissionWorld::Supply& s : world_->supplies()) {
     const glm::vec3 tint = s.health ? glm::vec3(0.35f, 1.0f, 0.55f) : glm::vec3(1.0f, 0.78f, 0.32f);
@@ -520,17 +582,12 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     }
     return;
   }
-  if (const erebus::SiteObjective* objective = world_->objective()) {
-    hud::text(overlay, "OBJECTIVE", {28.0f, 106.0f}, 2.0f, {0.58f, 0.64f, 0.72f, 0.8f});
-    hud::textShadowed(overlay, objective->text, {28.0f, 126.0f}, 3.0f, glm::vec4(kHudAccent, 0.96f));
-    f32 y = 160.0f;
-    for (const std::string& line : hud::wrap(objective->hint, 2.0f, screen.x * 0.42f)) {
-      hud::textShadowed(overlay, line, {28.0f, y}, 2.0f, {0.72f, 0.78f, 0.86f, 0.85f});
-      y += 22.0f;
-    }
-  } else if (world_->complete()) {
+  drawObjective(overlay, screen);
+  if (world_->complete()) {
     hud::textCentred(overlay, "MISSION COMPLETE", centre.x, centre.y - 80.0f, 3.0f, glm::vec4(kHudAccent, 0.95f));
   }
+  drawWaypoint(overlay, screen);
+  drawBossBar(overlay, screen);
 
   if (const f32 a = world_->pickupNoteAlpha(local_); a > 0.001f) {
     hud::textCentred(overlay, world_->operative(local_).note, centre.x, centre.y + 34.0f, 2.0f, {0.95f, 0.8f, 0.35f, a});
@@ -541,6 +598,77 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     const char* prompt = "CLICK TO LOOK AROUND";
     hud::textCentred(overlay, prompt, centre.x, screen.y - 40.0f, 2.0f, {0.72f, 0.78f, 0.86f, 0.8f});
   }
+}
+
+// Top-left: what to do, and its live line (a count, a clock, a percentage).
+void MissionScene::drawObjective(render::OverlayList& overlay, glm::vec2 screen) const {
+  namespace hud = render::overlay;
+  const std::string text = world_->objectiveText();
+  if (text.empty()) return;
+  hud::text(overlay, "OBJECTIVE", {28.0f, 106.0f}, 2.0f, {0.58f, 0.64f, 0.72f, 0.8f});
+  hud::textShadowed(overlay, text, {28.0f, 126.0f}, 3.0f, glm::vec4(kHudAccent, 0.96f));
+  f32 y = 160.0f;
+  for (const std::string& line : hud::wrap(world_->objectiveHint(), 2.0f, screen.x * 0.42f)) {
+    hud::textShadowed(overlay, line, {28.0f, y}, 2.0f, {0.72f, 0.78f, 0.86f, 0.85f});
+    y += 22.0f;
+  }
+}
+
+glm::mat4 MissionScene::viewProjection(glm::vec2 screen) const {
+  const engine::CameraPose pose = playerPose(1.0f);
+  const engine::Camera camera{.projection = engine::Projection::Perspective,
+                              .position = pose.position,
+                              .target = pose.position + pose.forward(),
+                              .up = {0.0f, 1.0f, 0.0f},
+                              .fovY = glm::radians(pose.fovDegrees),
+                              .nearPlane = 0.05f,
+                              .farPlane = 600.0f};
+  return camera.viewProjection(screen);
+}
+
+// The arrow (Hud::draw's waypoint): a marker over the place on screen, its
+// label and distance; off screen or behind you, pinned to the edge on the
+// side you should turn to.
+void MissionScene::drawWaypoint(render::OverlayList& overlay, glm::vec2 screen) const {
+  namespace hud = render::overlay;
+  const std::optional<erebus::Waypoint> wp = world_->waypoint(local_);
+  if (!wp) return;
+  const glm::vec3 eye = world_->operative(local_).eye();
+  const glm::vec3 at = wp->place ? wp->at + glm::vec3(0.0f, 1.2f, 0.0f) : wp->at + glm::vec3(0.0f, 0.6f, 0.0f);
+  const glm::vec4 clip = viewProjection(screen) * glm::vec4(at, 1.0f);
+  glm::vec2 p;
+  bool onScreen = false;
+  if (clip.w > 0.05f) {
+    const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+    p = {(ndc.x * 0.5f + 0.5f) * screen.x, (ndc.y * 0.5f + 0.5f) * screen.y};
+    onScreen = std::abs(ndc.x) < 0.92f && std::abs(ndc.y) < 0.9f;
+  }
+  if (!onScreen) {
+    // Which way to turn: the target's side of where you face.
+    const glm::vec3 look = lookDirection();
+    const glm::vec3 to = at - eye;
+    const f32 side = look.x * to.z - look.z * to.x;  // > 0: to the right (yaw grows clockwise from above)
+    p = {side > 0.0f ? screen.x - 40.0f : 40.0f, screen.y * 0.5f};
+  }
+  const glm::vec4 colour = wp->place ? glm::vec4(kHudAccent, 0.95f) : glm::vec4(1.0f, 0.55f, 0.4f, 0.95f);
+  hud::rect(overlay, p - glm::vec2(6.0f), glm::vec2(12.0f), colour);
+  const f32 metres = glm::length(wp->at - eye);
+  hud::textCentred(overlay, std::format("{} {}M", wp->label, static_cast<i32>(std::lround(metres))), p.x, p.y + 12.0f,
+                   2.0f, colour);
+}
+
+// The boss's name and health across the top (Hud::draw's boss bar).
+void MissionScene::drawBossBar(render::OverlayList& overlay, glm::vec2 screen) const {
+  namespace hud = render::overlay;
+  const erebus::Hostile* boss = world_->boss();
+  if (boss == nullptr || !boss->blocksShots() || boss->type == nullptr) return;
+  const f32 width = std::min(560.0f, screen.x * 0.6f), left = (screen.x - width) * 0.5f, top = 64.0f;
+  const f32 frac = std::clamp(boss->hp / std::max(1.0f, boss->maxHp), 0.0f, 1.0f);
+  hud::rect(overlay, {left, top}, {width, 12.0f}, {0.0f, 0.0f, 0.0f, 0.5f});
+  hud::rect(overlay, {left + 2.0f, top + 2.0f}, {(width - 4.0f) * frac, 8.0f}, {1.0f, 0.35f, 0.28f, 0.95f});
+  std::string name = boss->type->name;
+  std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+  hud::textCentred(overlay, name, screen.x * 0.5f, top - 22.0f, 2.0f, {1.0f, 0.55f, 0.45f, 0.95f});
 }
 
 // Health and harness bottom-left, the gun bottom-right, a red edge when hit,
@@ -565,6 +693,18 @@ void MissionScene::drawCombatHud(render::OverlayList& overlay, glm::vec2 screen)
   hud::rect(overlay, {left + 2.0f, bottom + 2.0f}, {(width - 4.0f) * frac, 10.0f}, barColour);
   hud::text(overlay, std::format("INTEGRITY {}", static_cast<i32>(std::ceil(me.hp))), {left, bottom - 24.0f}, 2.0f,
             {0.72f, 0.78f, 0.86f, 0.9f});
+  if (me.overshield > 0.0f && me.overshieldMax > 0.0f) {
+    const f32 shield = std::clamp(me.overshield / me.overshieldMax, 0.0f, 1.0f);
+    hud::rect(overlay, {left + 2.0f, bottom - 4.0f}, {(width - 4.0f) * shield, 4.0f}, {0.55f, 0.85f, 1.0f, 0.95f});
+  }
+  // The field ability: its name, and READY or the seconds until it is.
+  if (!world_->site().station) {
+    const std::string ability = me.abilityCool > 0.0f
+                                    ? std::format("{}  {}", me.abilityName, static_cast<i32>(std::ceil(me.abilityCool)))
+                                    : std::format("Q  {}  READY", me.abilityName);
+    hud::text(overlay, ability, {left, bottom - 48.0f}, 2.0f,
+              me.abilityCool > 0.0f ? glm::vec4(0.5f, 0.55f, 0.62f, 0.8f) : glm::vec4(kHudAccent, 0.95f));
+  }
   for (i32 i = 0; i < me.harnessMax; ++i) {
     const bool full = i < me.harnessLeft;
     hud::rect(overlay, {left + static_cast<f32>(i) * 18.0f, bottom + 22.0f}, {12.0f, 12.0f},
@@ -619,11 +759,11 @@ void MissionScene::logSummary() {
   log::info(Category::Game,
             "mission scene: {} ran {:.1f} s over {} frames; objective {}/{}{}, {} trigger(s), {} pickup(s), "
             "{} chime(s), {} radio line(s), {} cutscene(s) ({} skipped); {} shot(s), {} kill(s), {} hit(s) taken, "
-            "{} down(s){}",
+            "{} down(s), {} abilit(ies), {} boss(es), {} core(s), {} drop(s){}",
             world_->mission().id, world_->missionSeconds(), frames_, std::min(world_->objectiveIndex(), objectives),
             objectives, world_->complete() ? " (complete)" : "", triggersFired_, pickupsTaken_, chimes_, commsLines_,
-            cutscenesPlayed_, cutscenesSkipped_, shotsFired_, kills_, hurts_, downs_,
-            world_->failed() ? " (failed)" : "");
+            cutscenesPlayed_, cutscenesSkipped_, shotsFired_, kills_, hurts_, downs_, abilitiesUsed_, bosses_,
+            coresTaken_, lootDropped_, world_->failed() ? " (failed)" : "");
 }
 
 }  // namespace playground::app

@@ -10,10 +10,23 @@ long-term plan is in `ROADMAP.md`; how to build, run and troubleshoot is in
   and to host **Erebus Cradle**, the OpenGL 4.1 game in `../cpp/` (about
   22,500 lines, with 36 missions and 125 weapons in `../cpp/content`).
 - **Where:** repository `colleenneug/Claude-01`, folder `aedans-playground/`,
-  branch `claude/relaxed-cray-5kc2fl`. There are 50 commits, from `d065ae6`
+  branch `claude/relaxed-cray-5kc2fl`. There are 51 commits, from `d065ae6`
   (2026-11-15) to this one. No pull request is open.
 
-**Latest: the Erebus Cradle port, Part 2** (`b00efe4` … this commit): the
+**Latest: the Erebus Cradle port, Part 3, stage 1** (this commit): every
+campaign mission and side contract after HOME is playable. Expeditions
+(rooms, doors, stages) and arenas (walls, cover, waves) are built from the
+mission files; every stage kind (clear, reach, hold, uplink, collect,
+destroy, champion, sequence, boss) works, with reinforcements, bosses,
+the three field abilities (Q/E) and weapon drops; the HUD has the
+objective's live line, a waypoint and a boss bar; co-op carries all of
+it (wire version 1002). New suite `erebus_levels_tests`: a scripted
+player finishes all 25 playable missions. Debug **47/47**
+(`xvfb-run -a ctest --preset debug`), 0 warnings. The rest of Part 3 (Space, the
+Cradle, the hub counters, radar, sounds, lag compensation, the final
+clean-rebuild pass) was **stopped at the user's request**; see §5.
+
+**Before that: the Erebus Cradle port, Part 2** (`b00efe4` … `25b057d`): the
 whole game flow (`--scene erebus`), combat, records, the Kourou hideout and
 hub, two-player co-op (`--server` / `--connect` with `--scene erebus`), and
 the Damaged Helmet removed. Debug **46/46** (`xvfb-run -a ctest --preset
@@ -566,6 +579,38 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   sites of missions after HOME, the upgrades / appraisal / shipyard
   counters, lag compensation (hits are judged on the server's present).
 
+### Erebus Cradle port, Part 3, stage 1: the other missions (this commit)
+- [x] **Levels** (`Site.h`): `buildMissionSite` picks the level for a
+  mission as the original's `Game::init` does: a hand-built site
+  (`layout`), an expedition (`buildExpedition`, a port of `Sites.cpp`:
+  areas, doors, cover, lamps, ammo and medkits, cores, ground markers,
+  each area's Cybers in their own group) or an arena (`buildArena`, a port
+  of `Level::build`; its cover uses a fixed generator instead of glibc's
+  `rand()`, so the layout is the same everywhere). Arena floors are drawn
+  with `render::terrainPlane`. Open worlds, the pit and the tuning are
+  refused by name.
+- [x] **Stages** (`MissionWorld`): clear, reach, hold, uplink (the clock
+  runs only while someone is in the ring), collect cores, destroy targets,
+  champion, sequence (the taps sing their order; a wrong one brings every
+  tap back), boss. Reinforcements from the area's walls, the boss when the
+  waves are down (arena) or when you walk into its room (expedition), and
+  the original's completion rules.
+- [x] **The field ability** (Q or E): AEGIS BARRIER (60 shield, taken
+  before health), SYSTEMS BREACH (stuns within 13 m), PHASE STEP (6.5 m
+  dash; the next shot counts as a headshot).
+- [x] **Loot**: `maybeDropWeapon`'s odds and pool (field weapons up to the
+  player's rank tier, none owned); picked up, or swept up at the end, and
+  banked into the record like a pickup.
+- [x] **HUD**: the objective's live line (counts, clock, percentages), a
+  waypoint arrow with the label and distance, the boss bar, shield and
+  ability cooldown. Every new thing travels in co-op snapshots.
+- Tests: `erebus_levels_tests` (7): all 25 playable missions build the
+  same way twice with the player in the open; the refused modes; a
+  scripted player finishes every one (all stage kinds and every boss);
+  an arena's waves then its boss; the uplink clock; the three abilities;
+  loot. `erebus_mission_tests`' refusal test now checks modes and unknown
+  layouts.
+
 ### Docs, tooling and handoffs
 - [x] `README.md`, `ROADMAP.md`, this file.
 - [x] 16 screenshots in `docs/` (`shadows-bloom`, `physics-scene`,
@@ -639,9 +684,9 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 | Menus / pause | ✅ / 🟡 | Slot select, new record, debrief, the hub's route and gear bench. No pause menu (the original has none in co-op either). |
 | Save games / profiles | ✅ | `Profile` and `ProfileStore`: three slots, byte-identical to the original's files. |
 | Content (`.cfg`) loading | ✅ | Every type: missions, weapons, enemies, doctrines, crew, ranks, armour, ships, planets; 0 warnings. |
-| AI | ✅ / 🟡 | `Hostile` (sleep, chase, attack, sidestep) as the original; the boss and flying enemies of later sites are not exercised yet. |
+| AI | ✅ | `Hostile` (sleep, chase, attack, sidestep) as the original; every enemy type, structures and bosses run in the 25 playable missions. |
 | Collision | ✅ | The HOME and Kourou sites' boxes are static Jolt bodies; players are Jolt characters with Erebus Cradle's movement, on the co-op server too. |
-| Audio content | 🟡 | The engine plays procedural or PCM sounds. File loading isn't wired up yet. Erebus Cradle already uses miniaudio. |
+| Audio content | 🟡 | The engine plays procedural or PCM sounds. The original has no sound files: its `Audio.cpp` synthesises every sound, and only a few of those recipes are ported (the rest reuse them). |
 | Co-op | ✅ / 🟡 | Two players on `net/` and `game/`: the server runs physics, weapons and hostiles; clients predict and reconcile. No lag compensation yet (shots are judged on the server's present; fine on a LAN). |
 | Localisation | ❌ | Not needed now. |
 
@@ -678,10 +723,22 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
    ~~Exit test: Mission 1 "HOME" playable start to finish, then the hub,
    then a two-client co-op session~~ (done, Part 2).
 
-   **Next (Part 3):** the other sites (one per mission track), so the
-   route's later missions run; Space (the star map) and the Cradle; the
-   upgrades, appraisal and shipyard counters; the radar; the original's
-   sound files; lag compensation for co-op over the internet.
+   ~~**Part 3, stage 1:** the other missions (expeditions, arenas, every
+   stage, bosses, abilities, loot)~~ (done).
+
+   **Not started (stopped at the user's request; pick up from here):**
+   2. Space (the star map, `cpp/src/Space.cpp`) and the Cradle station
+      (`Station.cpp`); after slot select a record with a ship goes to
+      Space, as `enterAfterSlot` in `cpp/src/main.cpp` does;
+   3. the hub's upgrades, appraisal and shipyard counters (`Hub.cpp`,
+      `Loadout.cpp`, `Crew.cpp`, `Bounty.cpp`);
+   4. the radar, the rest of `Audio.cpp`'s synthesised sounds, and lag
+      compensation for co-op over the internet;
+   5. the final pass: remove unused prototype code and shaders, an e2e
+      test of the whole flow (slot select → Space → station → hub →
+      mission), a clean rebuild of debug and release, this file.
+   The open worlds (`mode = world`), the pit (`pvp`) and the tuning are
+   not ported either.
 4. **Before shipping:**
    - a Windows/MSVC build and a physical-GPU run (fix whatever they find);
    - ~~remove the DamagedHelmet~~ (done);
@@ -695,5 +752,5 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 branch `claude/relaxed-cray-5kc2fl`, confirm `xvfb-run -a ctest --preset
 debug` passes (if configure cannot find a package, install the list in
 `README.md`; `xdotool` is needed for the e2e tests), then continue the Erebus
-Cradle port, Part 3 (the other sites, Space, the Cradle, the remaining
+Cradle port, Part 3 from stage 2 (Space, the Cradle, the remaining
 counters; see §5), or the user's next request."
