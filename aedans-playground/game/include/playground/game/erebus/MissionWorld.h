@@ -1,0 +1,425 @@
+#pragma once
+// =============================================================================
+//  playground/game/erebus/MissionWorld.h — one Erebus Cradle mission on a
+//  hand-built site, running: the player walking it, its triggers, its
+//  objectives, the weapons lying in it and the radio. No window and no GPU,
+//  so the tests can play it (app/MissionScene draws and plays sound for it).
+//
+//  Built from a MissionDef with a `layout` (Site.h):
+//    - every solid part is a static box (an ECS entity: Transform3D,
+//      RigidBody Static, Collider) in a Jolt physics world, plus the ground
+//      plane under everything (Erebus Cradle's floor that always holds you);
+//    - the player is an entity with a CharacterController (a Jolt capsule,
+//      0.4 m by 1.8 m, steps up to kStepHeight), moved each step by the
+//      PlayerMotor with Erebus Cradle's own gravity;
+//    - the rules are Game::updateSite / updatePickups / updateComms from
+//      ../cpp/src/Game.cpp: a trigger box fires once when you walk into it
+//      (and rolls the cutscene of the same name, if the mission has one);
+//      the current objective ends when its trigger has fired; a weapon is
+//      picked up within 1.8 m; comms lines go out one at a time after their
+//      delays, held on screen max(2.4, 0.055 x length) seconds, and the
+//      radio clock stops while a cutscene plays.
+//
+//  COMBAT (Combat.h): every site Cyber is spawned asleep until its room's
+//  trigger fires, then hunts the nearest player who is up. Left mouse fires
+//  what is in your hands (hitscan, or a launcher's round), R reloads, 1 and
+//  2 pick the sidearm or the primary. A kill drops a resupply (every third
+//  one health, the rest ammo). An objective that needs the place clear ends
+//  when every Cyber is gone.
+//
+//  HEALTH: your doctrine's and armour's, hits reduced by both (stacked
+//  multiplicatively). At zero you go down for 2.6 s and get up where you
+//  fell with 60%, if the harness has a charge left (three a mission); with
+//  none left you are out. The mission fails when every player is out.
+//
+//  PLAYERS: one or more (co-op). Player 0 is the one the single-player
+//  accessors (playerFeet(), heldWeapon(), ...) talk about. Each step takes
+//  one PlayerCommand per player.
+//
+//  CO-OP (erebus/Coop.h): the server runs the whole world and sends a
+//  WorldSnapshot ~30 times a second; a client runs a REPLICA (the same site
+//  and physics, its own player only) that predicts its own movement
+//  (predictLocal, the same motor and the same Jolt body as the server) and
+//  takes everything else from the snapshots (applySnapshot), turning what
+//  changed into the same MissionEvents a single-player world emits, so the
+//  scene that draws it does not know the difference.
+// =============================================================================
+
+#include "playground/core/Result.h"
+#include "playground/core/Types.h"
+#include "playground/ecs/World.h"
+#include "playground/engine/Actions.h"
+#include "playground/engine/Physics.h"
+#include "playground/game/erebus/Combat.h"
+#include "playground/game/erebus/Content.h"
+#include "playground/game/erebus/PlayerMotor.h"
+#include "playground/game/erebus/Site.h"
+#include "playground/physics/PhysicsWorld.h"
+#include "playground/platform/Input.h"
+
+#include <array>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace playground {
+class JobSystem;
+}
+
+namespace playground::game::erebus {
+
+// Erebus Cradle's keys as actions: Move (WASD and the arrows), Forward (W,
+// Up: what sprint needs), Jump (Space), Crouch (Ctrl or C), Sprint (Shift).
+namespace controls {
+inline constexpr std::string_view kMove = "Move";
+inline constexpr std::string_view kForward = "Forward";
+inline constexpr std::string_view kJump = "Jump";
+inline constexpr std::string_view kCrouch = "Crouch";
+inline constexpr std::string_view kSprint = "Sprint";
+inline constexpr std::string_view kReload = "Reload";
+inline constexpr std::string_view kSidearm = "Sidearm";
+inline constexpr std::string_view kPrimary = "Primary";
+}  // namespace controls
+[[nodiscard]] engine::ActionMap erebusControls();
+[[nodiscard]] MotorInput readControls(const engine::ActionMap& actions, const platform::InputState& input);
+
+struct Profile;  // Profile.h
+
+// One player's commands for one step.
+struct PlayerCommand {
+  MotorInput move;
+  f32 yaw = 0.0f;    // radians: 0 looks down +x, pi/2 down +z
+  f32 pitch = 0.0f;  // radians up from level
+  bool fire = false;    // the trigger, held
+  bool reload = false;  // pressed
+  i8 select = -1;       // pick a gun: 0 the sidearm, 1 the primary, -1 neither
+  // Co-op: no command of this player's arrived for this tick. The body waits
+  // where it is, as it was (motor untouched), and nothing is pressed, so a
+  // late packet costs a pause, not a step the client never predicted.
+  bool idle = false;
+};
+
+// What a player brings into a mission (Game::init's numbers).
+struct Loadout {
+  std::string name = "Operative";
+  std::string issuedWeapon = "maul_12";  // the doctrine's ("@issued" on a site)
+  std::string primary;                   // "" none (or a mission that starts unarmed)
+  std::string sidearm = "sidearm";
+  f32 maxHp = 100.0f;
+  f32 damageReduction = 0.0f;  // 0..1
+  i32 harness = 3;             // charges: get up where you fell
+};
+// From a record: its doctrine's health and weapon, its armour, what it has
+// equipped. A record with no doctrine gets the defaults above.
+[[nodiscard]] Loadout loadoutFor(const Profile& profile, const ContentLibrary& content);
+
+// What happened during a step, for whoever draws and plays sound.
+struct MissionEvent {
+  enum class Kind : u8 {
+    TriggerFired,     // text: the trigger's id
+    PlayCutscene,     // text: the scene to roll ("wake", a trigger's id, "complete")
+    ObjectiveDone,    // the chime (not for the first, met on landing)
+    WeaponPickedUp,   // player; text: the note; weaponId: what it was
+    SupplyTaken,      // player; text: "+12 AMMO" / "+25 INTEGRITY"
+    CommsLine,        // a radio line went out (commsSpeaker() / commsLine())
+    Shot,             // player fired; weaponId; at: the muzzle
+    Impact,           // a round struck: at; amount > 0: it struck a Cyber
+    HostileHurt,      // at; amount: the damage; text "head" for a headshot
+    HostileKilled,    // at; text: the enemy id; player: who
+    HostileAttack,    // at: the Cyber; text "ranged" or "melee"
+    PlayerHurt,       // player; amount: the damage after armour
+    PlayerDowned,     // player
+    PlayerRevived,    // player
+    PlayerOut,        // player: no harness charge left
+    Reloading,        // player
+    DryFire,          // player: the trigger on an empty gun
+    MissionComplete,
+    MissionFailed,
+  };
+  Kind kind;
+  std::string text;
+  std::string weaponId;
+  u8 player = 0;
+  glm::vec3 at{0.0f};
+  f32 amount = 0.0f;
+};
+
+// A player in the mission.
+struct Operative {
+  std::string name;
+  ecs::Entity body;
+  PlayerMotor motor;
+  glm::vec3 feet{0.0f}, previousFeet{0.0f};
+  f32 yaw = 0.0f, pitch = 0.0f;
+  f32 hp = 100.0f, maxHp = 100.0f, damageReduction = 0.0f;
+  i32 harnessLeft = 3, harnessMax = 3;
+  f32 downT = 0.0f;  // seconds left on the ground
+  glm::vec3 fellAt{0.0f};
+  bool out = false;  // down with no charge left: watching
+  std::array<Weapon, 2> guns{};       // 0: the sidearm slot, 1: the primary
+  std::array<bool, 2> filled{};
+  i32 active = -1;                    // the gun in hand (-1: unarmed)
+  u32 shots = 0;                      // trigger pulls, ever (a remote player's muzzle flash)
+  i32 kills = 0, xp = 0;
+  std::string note;                   // the pickup note while it shows
+  f32 noteTime = 0.0f;
+  f32 hurtFlash = 0.0f;               // 1 when hit, fading
+  f32 hitMarker = 0.0f;               // 1 when your round lands, fading
+  bool reloadWas = false;             // reload is a press, not a hold
+  bool fireWas = false;
+
+  [[nodiscard]] bool downed() const noexcept { return downT > 0.0f; }
+  [[nodiscard]] bool up() const noexcept { return !out && !downed() && hp > 0.0f; }
+  [[nodiscard]] bool armed() const noexcept { return active >= 0 && filled[static_cast<usize>(active)]; }
+  [[nodiscard]] const Weapon* weapon() const noexcept { return armed() ? &guns[static_cast<usize>(active)] : nullptr; }
+  [[nodiscard]] Weapon* weapon() noexcept { return armed() ? &guns[static_cast<usize>(active)] : nullptr; }
+  [[nodiscard]] glm::vec3 eye() const noexcept { return feet + glm::vec3(0.0f, motor.eyeHeight(), 0.0f); }
+  [[nodiscard]] glm::vec3 aim() const noexcept;  // unit, from yaw and pitch
+};
+
+// Everything a co-op client needs to see the world as the server has it.
+struct WorldSnapshot {
+  struct Gun {
+    std::string weaponId;  // "" empty slot
+    i32 mag = 0, reserve = 0;
+    bool reloading = false;
+    f32 reloadT = 0.0f, cooldown = 0.0f;
+  };
+  struct Op {
+    u8 slot = 0;
+    std::string name;
+    glm::vec3 feet{0.0f};
+    f32 yaw = 0.0f, pitch = 0.0f;
+    PlayerMotor::State motor;
+    f32 hp = 0.0f, maxHp = 100.0f, downT = 0.0f;
+    i32 harnessLeft = 0;
+    bool out = false;
+    i32 active = -1;
+    std::array<Gun, 2> guns{};
+    u32 shots = 0;
+    u32 pickupMask = 0;  // bit i: weapon drop i taken by this player
+    i32 kills = 0, xp = 0;
+    std::string note;
+    f32 noteTime = 0.0f;
+    u32 lastCommand = 0;  // the newest of its commands the server has applied
+  };
+  struct Foe {
+    glm::vec3 pos{0.0f};
+    f32 yaw = 0.0f, hp = 0.0f, deathT = 0.0f, bob = 0.0f;
+    HostileState state = HostileState::Idle;
+    bool asleep = false;
+  };
+  struct Supply {
+    glm::vec3 pos{0.0f};
+    bool health = false;
+  };
+  u32 tick = 0;
+  f64 missionTime = 0.0;
+  u32 objectiveIndex = 0;
+  u32 triggersFired = 0;  // bit i: site trigger i
+  bool complete = false, failed = false;
+  std::string cutscene;   // the scene playing ("" none)
+  i32 commsBeat = -1;     // into mission().comms: the line on the radio
+  f32 commsShown = 0.0f;
+  std::vector<Op> operatives;
+  std::vector<Foe> hostiles;
+  std::vector<Supply> supplies;
+  std::vector<glm::vec3> projectiles;
+};
+
+// A visit to a station as a "mission" with nothing to finish: its layout,
+// its light (Station::init's numbers) and no comms or scenes. Only
+// "kourou" is ported; anything else is the same hideout.
+[[nodiscard]] MissionDef stationVisit(std::string_view layout);
+
+class MissionWorld {
+ public:
+  // Builds the mission's site, physics and the players (one per loadout;
+  // none means one with the default loadout). Fails if the mission has no
+  // layout this port has (only "home" so far) or physics cannot start.
+  // `jobs` (optional) spreads the physics over worker threads; it must
+  // outlive the MissionWorld. `content` must outlive it too.
+  [[nodiscard]] static Result<std::unique_ptr<MissionWorld>> create(const MissionDef& mission,
+                                                                    const ContentLibrary& content,
+                                                                    JobSystem* jobs = nullptr,
+                                                                    std::span<const Loadout> players = {});
+  ~MissionWorld();
+  MissionWorld(const MissionWorld&) = delete;
+  MissionWorld& operator=(const MissionWorld&) = delete;
+
+  // Arrival: the "wake" scene and the deploy comms (Game::loadMission's end).
+  // Call once, before the first step.
+  void start();
+
+  // One fixed step: commands[i] drives player i (missing ones stand still).
+  // While a cutscene plays the world goes on, but nobody takes input,
+  // nothing lands on a player, nothing is picked up and the radio waits.
+  void step(f32 dt, std::span<const PlayerCommand> commands);
+  void step(f32 dt, const PlayerCommand& command) { step(dt, std::span<const PlayerCommand>(&command, 1)); }
+
+  // The cutscene the world is holding still for ("" none). It ends when its
+  // shots have run (plus a little), or when skipped.
+  [[nodiscard]] const std::string& cutscene() const noexcept { return cutscene_; }
+  [[nodiscard]] bool cutscenePlaying() const noexcept { return !cutscene_.empty(); }
+  void skipCutscene();
+
+  // What happened since the last call, in order.
+  [[nodiscard]] std::vector<MissionEvent> takeEvents();
+
+  [[nodiscard]] const MissionDef& mission() const noexcept { return mission_; }
+  [[nodiscard]] const ContentLibrary& content() const noexcept { return content_; }
+  [[nodiscard]] const Site& site() const noexcept { return site_; }
+  [[nodiscard]] std::span<const Collider> colliders() const noexcept { return colliders_; }
+  [[nodiscard]] f32 spawnYawRadians() const noexcept;
+
+  [[nodiscard]] std::span<const Operative> operatives() const noexcept { return players_; }
+  [[nodiscard]] const Operative& operative(usize i) const { return players_.at(i); }
+  // Player 0, for the single-player game and the tests.
+  [[nodiscard]] const PlayerMotor& motor() const noexcept { return players_.front().motor; }
+  [[nodiscard]] glm::vec3 playerFeet() const noexcept { return players_.front().feet; }
+  [[nodiscard]] glm::vec3 playerEye() const noexcept { return players_.front().eye(); }
+  [[nodiscard]] glm::vec3 previousPlayerFeet() const noexcept { return players_.front().previousFeet; }
+  // What is in player 0's hands ("" while unarmed).
+  [[nodiscard]] std::string heldWeapon() const;
+  [[nodiscard]] const std::string& pickupNote() const noexcept { return players_.front().note; }
+  // 0..1: how visible the pickup note is (it fades over its last 0.7 s).
+  [[nodiscard]] f32 pickupNoteAlpha(usize player = 0) const noexcept;
+
+  // The objective being worked on, or nothing once they are all done.
+  [[nodiscard]] const SiteObjective* objective() const noexcept;
+  [[nodiscard]] usize objectiveIndex() const noexcept { return objectiveIndex_; }
+  [[nodiscard]] bool complete() const noexcept { return complete_; }
+  [[nodiscard]] bool failed() const noexcept { return failed_; }
+  [[nodiscard]] bool triggerFired(std::string_view id) const noexcept;
+  // At a station: the terminal or crew counter player `player` is close
+  // enough to use (3.2 m, Station::kReach), or null.
+  [[nodiscard]] const SiteTerminal* terminalInReach(usize player = 0) const noexcept;
+
+  struct Pickup {
+    WeaponDrop drop;
+    std::string weaponId;  // "@issued" resolved
+    u32 takenMask = 0;     // bit i: player i has it (each player takes their own)
+    f32 bob = 0.0f;        // turns and bobs while it waits (radians)
+    [[nodiscard]] bool takenBy(usize player) const noexcept { return (takenMask >> player) & 1u; }
+  };
+  [[nodiscard]] const std::vector<Pickup>& pickups() const noexcept { return pickups_; }
+  struct Supply {
+    glm::vec3 pos{0.0f};
+    bool health = false;  // else ammo
+    bool taken = false;
+    f32 bob = 0.0f;
+  };
+  [[nodiscard]] const std::vector<Supply>& supplies() const noexcept { return supplies_; }
+
+  [[nodiscard]] std::span<const Hostile> hostiles() const noexcept { return hostiles_; }
+  [[nodiscard]] usize hostilesLeft() const noexcept;  // not Gone
+  [[nodiscard]] std::span<const Projectile> projectiles() const noexcept { return projectiles_; }
+
+  [[nodiscard]] const std::string& commsSpeaker() const noexcept { return commsSpeaker_; }
+  [[nodiscard]] const std::string& commsLine() const noexcept { return commsLine_; }
+  [[nodiscard]] usize commsQueued() const noexcept { return commsQueue_.size(); }
+  // 0..1: how visible the radio line is (0.35 s in, held, then 0.6 s out).
+  [[nodiscard]] f32 commsAlpha() const noexcept;
+
+  [[nodiscard]] f64 missionSeconds() const noexcept { return missionTime_; }
+  [[nodiscard]] usize staticBodyCount() const noexcept;
+
+  // ---- co-op
+  // The server's view, for the clients. `lastCommands[i]`: the newest
+  // command of player i applied.
+  [[nodiscard]] WorldSnapshot snapshot(u32 tick, std::span<const u32> lastCommands) const;
+  // A client's replica: everything from the snapshot except player
+  // `local`'s body, which predictLocal moves (set it with setLocalBody when
+  // reconciling). Emits the events a world running the rules would have.
+  void applySnapshot(const WorldSnapshot& snap, usize local);
+  // Turns this world into a client's replica of the server's: every player
+  // but `local` stops being a body (create it with local + 1 players).
+  void makeReplica(usize local);
+  [[nodiscard]] bool replica() const noexcept { return replica_; }
+  // Moves player `local` only: motor and physics, none of the rules.
+  void predictLocal(f32 dt, usize local, const PlayerCommand& command);
+  // Puts player `local`'s body somewhere, with that motor state.
+  void setLocalBody(usize local, glm::vec3 feet, const PlayerMotor::State& motor);
+  // Adds a player at the spawn (a client that joins late); returns its index.
+  usize addPlayer(const Loadout& loadout);
+  // A player whose client left: out of the fight (not drawn, not hunted, not
+  // waited for), until rejoin().
+  void setAbsent(usize player);
+  // A client in an absent player's place: standing, with this loadout's
+  // health, harness and guns (where the body is, it stays).
+  void rejoin(usize player, const Loadout& loadout);
+  // A replica's frame between snapshots: what fades fades (hit flashes, the
+  // radio box), what turns turns, and the other players and the Cybers
+  // glide to where the last snapshot put them instead of jumping there.
+  void stepReplica(f32 dt);
+
+  // Testing: puts player 0 somewhere at once (standing, still).
+  void teleport(glm::vec3 feet, usize player = 0);
+  // Testing: a Cyber's health (0 kills it).
+  void hurtHostile(usize index, f32 damage, usize byPlayer = 0);
+
+ private:
+  MissionWorld(const MissionDef& mission, const ContentLibrary& content, Site site)
+      : mission_(mission), content_(content), site_(std::move(site)) {}
+  [[nodiscard]] Status build(JobSystem* jobs, std::span<const Loadout> players);
+  void equip(Operative& op, std::string_view weaponId);
+  void fireComms(CommsTrigger trigger);
+  void startCutscene(const std::string& id);
+  void movePlayers(f32 dt, std::span<const PlayerCommand> commands);
+  void updateWeapons(f32 dt, std::span<const PlayerCommand> commands);
+  void updateProjectiles(f32 dt);
+  void updateHostiles(f32 dt);
+  void updateHealth(f32 dt);
+  void damageHostile(usize index, f32 damage, bool headshot, glm::vec3 at, usize byPlayer);
+  void revive(Operative& op);
+  void updateTriggers();
+  void updateObjectives();
+  void updatePickups(f32 dt);
+  void updateComms(f32 dt);
+  void readPlayers();  // feet and previousFeet from the bodies
+  void emit(MissionEvent event);
+
+  MissionDef mission_;
+  const ContentLibrary& content_;
+  Site site_;
+  std::vector<Collider> colliders_;
+  std::unique_ptr<physics::PhysicsWorld> physics_;
+  std::unique_ptr<engine::PhysicsSystem> physicsSystem_;
+  ecs::World world_;
+  std::vector<Operative> players_;
+  std::vector<ShotResult> shotBuffer_;
+
+  std::vector<bool> triggerFired_;
+  usize objectiveIndex_ = 0;
+  bool complete_ = false, failed_ = false;
+  bool replica_ = false;
+  usize local_ = 0;                        // a replica's own player
+  std::vector<glm::vec3> opTargets_, foeTargets_;  // a replica's: where the last snapshot put them
+  f64 missionTime_ = 0.0;
+  std::string cutscene_;
+  f32 cutsceneLeft_ = 0.0f;
+
+  std::vector<Pickup> pickups_;
+  std::vector<Supply> supplies_;
+  u32 killCount_ = 0;  // every third kill drops health
+  std::vector<Hostile> hostiles_;
+  std::vector<Projectile> projectiles_;
+
+  struct QueuedBeat {
+    i32 beat;  // into mission_.comms
+    f32 at;
+  };
+  std::vector<QueuedBeat> commsQueue_;
+  bool commsFired_[6] = {};
+  f32 commsClock_ = 0.0f;
+  f32 commsShown_ = 0.0f;
+  f32 commsHold_ = 0.0f;
+  i32 commsBeat_ = -1;
+  std::string commsSpeaker_, commsLine_;
+
+  std::vector<MissionEvent> events_;
+};
+
+}  // namespace playground::game::erebus
