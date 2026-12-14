@@ -1,0 +1,65 @@
+# Playing Erebus Cradle on Aedan's Playground
+
+## 1. Get it (once)
+
+In a terminal (PowerShell is fine), in the folder where the repository is
+(yours is `C:\vcpkg\Claude-01`):
+
+```
+git fetch origin
+git checkout claude/scifi-game-classes-c2ljc6
+git pull
+```
+
+## 2. Build it (once, and again after every update)
+
+You need Visual Studio 2022 ("Desktop development with C++"), the Vulkan SDK
+and vcpkg with `VCPKG_ROOT` set; `README.md` ("Getting it running on
+Windows") has the details. Then open **Developer PowerShell for VS 2022** and
+type:
+
+```
+cd C:\vcpkg\Claude-01\aedans-playground
+cmake --preset windows
+cmake --build --preset windows-release
+```
+
+The first time takes a while (vcpkg builds the libraries it needs).
+
+## 3. Play
+
+Double-click **`play_erebus.bat`** in the `aedans-playground` folder.
+
+Or from the terminal:
+
+```
+.\build\windows\app\Release\playground_app.exe --scene erebus
+```
+
+- **Online with friends on the same network:** `play_erebus.bat online`
+  (or press **O** on the save-slot screen before picking a slot). The game
+  looks for a game on your network; if there is none, it hosts one, and the
+  next player finds it.
+- **A server with no window:** `play_erebus.bat server`. Players then join
+  with `--scene erebus --connect THE-SERVER'S-IP`. More than one server:
+  add `--peer OTHER-IP:27015` to a server and it sends players on when full.
+- **Slow computer?** Press **F9** in a mission to change the graphics
+  quality (LOW / MEDIUM / HIGH), or start with `--quality low`.
+
+## 4. Keys
+
+| Where | Keys |
+|---|---|
+| Menus | arrows and **Enter**, **Escape** back, **Tab** switches tabs |
+| On foot | **W A S D** move, mouse looks, **click** shoots, **right mouse** aims (snipers zoom), **R** reload, **1 / 2** guns, **Space** jump, **Shift** sprint, **Ctrl** crouch / slide, **Q** ability, **E** use / talk |
+| In a mission | **Escape** asks to leave (Y leaves, N stays); radar top right |
+| In space | **W / S** thrust and brake, **A / D** strafe, **Space / Ctrl** up and down, **Shift** boost, mouse steers, **E** dock or land |
+| Online | **F2** social screen: **F** friend, **I** invite to squad, **A** accept, **J** join them, **L** leave squad |
+
+## 5. If something goes wrong
+
+- *"cannot find Vulkan"*: install the Vulkan SDK and restart the terminal.
+- *The game says a mission would not load*: send the log (the black window
+  text) to the next session.
+- Saves are in `build\windows\app\Release\saves` (three slots, and
+  `account.dat` with your gamer tag and friends).

@@ -10,10 +10,32 @@ long-term plan is in `ROADMAP.md`; how to build, run and troubleshoot is in
   and to host **Erebus Cradle**, the OpenGL 4.1 game in `../cpp/` (about
   22,500 lines, with 36 missions and 125 weapons in `../cpp/content`).
 - **Where:** repository `colleenneug/Claude-01`, folder `aedans-playground/`,
-  branch `claude/relaxed-cray-5kc2fl`. There are 51 commits, from `d065ae6`
+  branch `claude/scifi-game-classes-c2ljc6` (it holds everything on
+  `claude/relaxed-cray-5kc2fl` plus the rest of the port, below). There are 51 commits, from `d065ae6`
   (2026-11-15) to this one. No pull request is open.
 
-**Latest: the Erebus Cradle port, Part 3, stage 1** (this commit): every
+**Latest: the Erebus Cradle port is complete** (branch
+`claude/scifi-game-classes-c2ljc6`, `66df5f0` … this commit). On top of
+Part 3 stage 1 below: **space** (`SpaceFlight`, `SpaceScene`), **the Cradle**
+(`Stations.cpp`) and docking, landing and the airlock; **open-world planets**
+(`OpenWorld.cpp`, mode = world); the **first ship** at the campaign's end;
+**side missions** on the route; **the crew**: talk, bounty boards,
+upgrades (applied to loadouts), the Rook's appraisal and black market, the
+shipyard (`Posts.cpp`, `ErebusPosts.cpp`); **every sound** (`Sounds.cpp`,
+all 73 effects and 5 loops, `ErebusAudio`); **the gun in your hands** with
+each weapon's own look (`WeaponLooks.cpp`, `ViewModel.cpp`), aiming and
+sniper scopes; **radar**, the **leave-mission** screen, **graphics quality**
+(F9, `--quality`); and **online** (`Coop.cpp`, protocol 1005): copies of
+places of up to 12, squads, friends, gamer tags (`Account.cpp`), the social
+screen (F2), join friend, space with everyone's ships and drop beams, the
+Pit and the Sump (PvP) and the Tuning, LAN discovery and auto-hosting
+(`net/Discovery.cpp`, O on the slot screen or `--online`), several servers
+(`--peer`, `--find-peers`: a full server sends players on), leaving online
+missions, and lag compensation. New suites `erebus_space_tests`,
+`erebus_posts_tests`, `erebus_online_tests` (including a whole-journey test:
+HOME to space to a planet). How to play: `PLAYING_EREBUS.md`.
+
+**Before that: the Erebus Cradle port, Part 3, stage 1**: every
 campaign mission and side contract after HOME is playable. Expeditions
 (rooms, doors, stages) and arenas (walls, cover, waves) are built from the
 mission files; every stage kind (clear, reach, hold, uplink, collect,
@@ -680,14 +702,14 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
 ### Game layer
 | Item | Status | Notes |
 |---|---|---|
-| Game state machine | 🟡 | `ErebusGame` runs slot select, new record, mission, debrief, station and hub (one `Scene` holding a `MissionScene`). Space is not ported. |
+| Game state machine | ✅ | `ErebusGame` runs slot select, new record, mission, debrief, both stations, the crew's posts, space, and online (social screen). |
 | Menus / pause | ✅ / 🟡 | Slot select, new record, debrief, the hub's route and gear bench. No pause menu (the original has none in co-op either). |
 | Save games / profiles | ✅ | `Profile` and `ProfileStore`: three slots, byte-identical to the original's files. |
 | Content (`.cfg`) loading | ✅ | Every type: missions, weapons, enemies, doctrines, crew, ranks, armour, ships, planets; 0 warnings. |
 | AI | ✅ | `Hostile` (sleep, chase, attack, sidestep) as the original; every enemy type, structures and bosses run in the 25 playable missions. |
 | Collision | ✅ | The HOME and Kourou sites' boxes are static Jolt bodies; players are Jolt characters with Erebus Cradle's movement, on the co-op server too. |
-| Audio content | 🟡 | The engine plays procedural or PCM sounds. The original has no sound files: its `Audio.cpp` synthesises every sound, and only a few of those recipes are ported (the rest reuse them). |
-| Co-op | ✅ / 🟡 | Two players on `net/` and `game/`: the server runs physics, weapons and hostiles; clients predict and reconcile. No lag compensation yet (shots are judged on the server's present; fine on a LAN). |
+| Audio content | ✅ | All of `Audio.cpp`'s recipes (73 effects, 5 loops) in `game/erebus/Sounds.cpp`, played by `app/ErebusAudio`. |
+| Online | ✅ | Copies of places (12 each), squads, friends, PvP, the Tuning, space, LAN discovery and hosting, several servers, lag compensation. No authentication or encryption. |
 | Localisation | ❌ | Not needed now. |
 
 ---
@@ -726,19 +748,9 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
    ~~**Part 3, stage 1:** the other missions (expeditions, arenas, every
    stage, bosses, abilities, loot)~~ (done).
 
-   **Not started (stopped at the user's request; pick up from here):**
-   2. Space (the star map, `cpp/src/Space.cpp`) and the Cradle station
-      (`Station.cpp`); after slot select a record with a ship goes to
-      Space, as `enterAfterSlot` in `cpp/src/main.cpp` does;
-   3. the hub's upgrades, appraisal and shipyard counters (`Hub.cpp`,
-      `Loadout.cpp`, `Crew.cpp`, `Bounty.cpp`);
-   4. the radar, the rest of `Audio.cpp`'s synthesised sounds, and lag
-      compensation for co-op over the internet;
-   5. the final pass: remove unused prototype code and shaders, an e2e
-      test of the whole flow (slot select → Space → station → hub →
-      mission), a clean rebuild of debug and release, this file.
-   The open worlds (`mode = world`), the pit (`pvp`) and the tuning are
-   not ported either.
+   ~~**Part 3, the rest:** space, the Cradle, the counters, open worlds,
+   PvP and the Tuning, sounds, radar, online, lag compensation, the
+   whole-journey test~~ (done, branch `claude/scifi-game-classes-c2ljc6`).
 4. **Before shipping:**
    - a Windows/MSVC build and a physical-GPU run (fix whatever they find);
    - ~~remove the DamagedHelmet~~ (done);
@@ -749,8 +761,8 @@ Legend: ✅ have it, tested · 🟡 partial · ❌ missing · ⚠️ unverified.
    Tracy; editor undo.
 
 **To resume, tell the next session:** "Read `aedans-playground/HANDOFF.md` on
-branch `claude/relaxed-cray-5kc2fl`, confirm `xvfb-run -a ctest --preset
+branch `claude/scifi-game-classes-c2ljc6`, confirm `xvfb-run -a ctest --preset
 debug` passes (if configure cannot find a package, install the list in
-`README.md`; `xdotool` is needed for the e2e tests), then continue the Erebus
-Cradle port, Part 3 from stage 2 (Space, the Cradle, the remaining
-counters; see §5), or the user's next request."
+`README.md`; `xdotool` is needed for the e2e tests), then pick up §5 item 4
+(a Windows/MSVC build and a real-GPU run first), or the user's next
+request."

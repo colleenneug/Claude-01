@@ -972,10 +972,14 @@ ready (`[game    ] asset welcome.txt: Welcome to Aedan's Playground.`).
    ctest --preset windows-debug
    ```
 
-The Windows presets have not been run yet. If MSVC reports warnings that GCC
-and Clang did not, they stop the build (warnings are errors); add
-`-DPLAYGROUND_WARNINGS_AS_ERRORS=OFF` to the configure command to get past
-them, and report them so they can be fixed.
+The Windows presets have not been run yet, so the `windows` preset does not
+treat warnings as errors (`PLAYGROUND_WARNINGS_AS_ERRORS=OFF`): if MSVC warns
+about something GCC and Clang did not, the build still finishes; report the
+warnings so they can be fixed.
+
+**To play Erebus Cradle**, build `windows-release` and double-click
+`play_erebus.bat` (or `play_erebus.bat online`); `PLAYING_EREBUS.md` has the
+keys and the online options.
 
 ## Getting it running on Linux
 
