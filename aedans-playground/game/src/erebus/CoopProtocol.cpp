@@ -163,6 +163,8 @@ void writeOp(net::BitWriter& out, const WorldSnapshot::Op& o) {
   out.writeString(o.note, kMaxText);
   out.writeF32(o.noteTime);
   out.writeU32(o.lastCommand);
+  out.writeI32(o.notes);
+  out.writeU8(o.team);
 }
 std::optional<WorldSnapshot::Op> readOp(net::BitReader& in) {
   WorldSnapshot::Op o;
@@ -201,6 +203,8 @@ std::optional<WorldSnapshot::Op> readOp(net::BitReader& in) {
   o.note = in.readString(kMaxText);
   o.noteTime = in.readF32();
   o.lastCommand = in.readU32();
+  o.notes = in.readI32();
+  o.team = in.readU8();
   return o;
 }
 
@@ -217,7 +221,9 @@ std::optional<Kind> peekKind(std::span<const std::byte> packet) {
     case Kind::Place:
     case Kind::Commands:
     case Kind::Snapshot:
-    case Kind::Launch: return static_cast<Kind>(kind);
+    case Kind::Launch:
+    case Kind::Go:
+    case Kind::Online: return static_cast<Kind>(kind);
   }
   return std::nullopt;
 }
@@ -242,6 +248,10 @@ std::vector<std::byte> encode(const Hello& message) {
   out.writeF32(l.abilityCooldown);
   out.writeI32(l.lootTierCap);
   writeStrings(out, l.ownedWeapons);
+  out.writeString(message.tag, kMaxText);
+  out.writeU8(static_cast<u8>(message.start.where));
+  out.writeString(message.start.id, kMaxText);
+  out.writeString(message.start.fromBody, kMaxText);
   out.writeF32(l.reloadMul);
   out.writeF32(l.reserveMul);
   out.writeF32(l.spreadMul);
@@ -262,6 +272,10 @@ std::vector<std::byte> encode(const Place& message) {
   out.writeU32(message.serial);
   out.writeBool(message.station);
   out.writeString(message.id, kMaxText);
+  out.writeBool(message.space);
+  out.writeU8(message.slot);
+  out.writeU32(message.instance);
+  out.writeU8(message.team);
   return out.take();
 }
 
@@ -293,6 +307,9 @@ std::vector<std::byte> encode(const Snapshot& message) {
   out.writeF32(w.objectiveClock);
   out.writeU32(w.coresTaken);
   out.writeI32(w.sungTap);
+  out.writeI32(w.teamScore[0]);
+  out.writeI32(w.teamScore[1]);
+  out.writeString(w.winner, kMaxText);
   writeCount(out, w.loot.size());
   for (usize i = 0; i < std::min<usize>(w.loot.size(), kMaxListed); ++i) {
     out.writeString(w.loot[i].weaponId, kMaxText);
@@ -362,6 +379,12 @@ std::optional<Hello> decodeHello(std::span<const std::byte> packet) {
   auto owned = readStrings(*in);
   if (!owned) return std::nullopt;
   m.loadout.ownedWeapons = std::move(*owned);
+  m.tag = in->readString(kMaxText);
+  const u8 where = in->readU8();
+  if (where > static_cast<u8>(Go::Where::Space)) return std::nullopt;
+  m.start.where = static_cast<Go::Where>(where);
+  m.start.id = in->readString(kMaxText);
+  m.start.fromBody = in->readString(kMaxText);
   // A record's upgrades, held to what the content could ever give.
   auto mul = [&](f32 lo, f32 hi) {
     const f32 v = in->readF32();
@@ -393,7 +416,11 @@ std::optional<Place> decodePlace(std::span<const std::byte> packet) {
   m.serial = in->readU32();
   m.station = in->readBool();
   m.id = in->readString(kMaxText);
-  if (!in->ok() || m.id.empty()) return std::nullopt;
+  m.space = in->readBool();
+  m.slot = in->readU8();
+  m.instance = in->readU32();
+  m.team = in->readU8();
+  if (!in->ok() || m.id.empty() || m.slot >= kMaxPlayers || m.team > 1) return std::nullopt;
   return m;
 }
 
@@ -430,6 +457,9 @@ std::optional<Snapshot> decodeSnapshot(std::span<const std::byte> packet) {
   w.objectiveClock = in->readF32();
   w.coresTaken = in->readU32();
   w.sungTap = in->readI32();
+  w.teamScore[0] = in->readI32();
+  w.teamScore[1] = in->readI32();
+  w.winner = in->readString(kMaxText);
   const auto loot = readCount(*in);
   if (!loot) return std::nullopt;
   for (u32 i = 0; i < *loot && in->ok(); ++i) {
@@ -489,6 +519,202 @@ std::optional<Launch> decodeLaunch(std::span<const std::byte> packet) {
   Launch m;
   m.missionId = in->readString(kMaxText);
   if (!in->ok() || m.missionId.empty()) return std::nullopt;
+  return m;
+}
+
+// ------------------------------------------------------------------ online
+
+namespace {
+
+net::BitWriter beginOnline(OnlineKind kind) {
+  net::BitWriter out = begin(Kind::Online);
+  out.writeU8(static_cast<u8>(kind));
+  return out;
+}
+
+std::optional<net::BitReader> openOnline(std::span<const std::byte> packet, OnlineKind kind) {
+  auto in = open(packet, Kind::Online);
+  if (!in) return std::nullopt;
+  if (in->readU8() != static_cast<u8>(kind) || !in->ok()) return std::nullopt;
+  return in;
+}
+
+}  // namespace
+
+std::optional<OnlineKind> peekOnline(std::span<const std::byte> packet) {
+  auto in = open(packet, Kind::Online);
+  if (!in) return std::nullopt;
+  const u8 k = in->readU8();
+  if (!in->ok() || k < 1 || k > static_cast<u8>(OnlineKind::Notice)) return std::nullopt;
+  return static_cast<OnlineKind>(k);
+}
+
+std::vector<std::byte> encode(const Go& message) {
+  net::BitWriter out = begin(Kind::Go);
+  out.writeU8(static_cast<u8>(message.where));
+  out.writeString(message.id, kMaxText);
+  out.writeString(message.fromBody, kMaxText);
+  return out.take();
+}
+
+std::optional<Go> decodeGo(std::span<const std::byte> packet) {
+  auto in = open(packet, Kind::Go);
+  if (!in) return std::nullopt;
+  Go m;
+  const u8 where = in->readU8();
+  if (where > static_cast<u8>(Go::Where::Space)) return std::nullopt;
+  m.where = static_cast<Go::Where>(where);
+  m.id = in->readString(kMaxText);
+  m.fromBody = in->readString(kMaxText);
+  if (!in->ok() || (m.where != Go::Where::Space && m.id.empty())) return std::nullopt;
+  return m;
+}
+
+std::vector<std::byte> encode(const Friends& message) {
+  net::BitWriter out = beginOnline(OnlineKind::Friends);
+  writeStrings(out, message.tags);
+  return out.take();
+}
+
+std::optional<Friends> decodeFriends(std::span<const std::byte> packet) {
+  auto in = openOnline(packet, OnlineKind::Friends);
+  if (!in) return std::nullopt;
+  auto tags = readStrings(*in);
+  if (!tags || !in->ok()) return std::nullopt;
+  return Friends{.tags = std::move(*tags)};
+}
+
+std::vector<std::byte> encode(const SquadAction& message) {
+  net::BitWriter out = beginOnline(OnlineKind::Squad);
+  out.writeU8(static_cast<u8>(message.act));
+  out.writeString(message.tag, kMaxText);
+  return out.take();
+}
+
+std::optional<SquadAction> decodeSquadAction(std::span<const std::byte> packet) {
+  auto in = openOnline(packet, OnlineKind::Squad);
+  if (!in) return std::nullopt;
+  const u8 act = in->readU8();
+  if (act > static_cast<u8>(SquadAction::Act::JoinFriend)) return std::nullopt;
+  SquadAction m{.act = static_cast<SquadAction::Act>(act), .tag = in->readString(kMaxText)};
+  if (!in->ok()) return std::nullopt;
+  return m;
+}
+
+std::vector<std::byte> encode(const Ship& message) {
+  net::BitWriter out = beginOnline(OnlineKind::Ship);
+  writeVec3(out, message.pos);
+  out.writeF32(message.yaw);
+  out.writeString(message.shipId, kMaxText);
+  return out.take();
+}
+
+std::optional<Ship> decodeShip(std::span<const std::byte> packet) {
+  auto in = openOnline(packet, OnlineKind::Ship);
+  if (!in) return std::nullopt;
+  Ship m;
+  m.pos = readVec3(*in);
+  m.yaw = in->readF32();
+  m.shipId = in->readString(kMaxText);
+  if (!in->ok() || !std::isfinite(m.pos.x) || !std::isfinite(m.pos.y) || !std::isfinite(m.pos.z)) return std::nullopt;
+  return m;
+}
+
+std::vector<std::byte> encode(const Roster& message) {
+  net::BitWriter out = beginOnline(OnlineKind::Roster);
+  out.writeString(message.you, kMaxText);
+  out.writeU32(message.squad);
+  writeCount(out, message.players.size());
+  for (usize i = 0; i < std::min<usize>(message.players.size(), kMaxListed); ++i) {
+    const RosterEntry& e = message.players[i];
+    out.writeString(e.tag, kMaxText);
+    out.writeString(e.where, kMaxText);
+    out.writeU32(e.squad);
+    out.writeBool(e.inSpace);
+  }
+  writeStrings(out, message.invites);
+  return out.take();
+}
+
+std::optional<Roster> decodeRoster(std::span<const std::byte> packet) {
+  auto in = openOnline(packet, OnlineKind::Roster);
+  if (!in) return std::nullopt;
+  Roster m;
+  m.you = in->readString(kMaxText);
+  m.squad = in->readU32();
+  const auto count = readCount(*in);
+  if (!count) return std::nullopt;
+  for (u32 i = 0; i < *count; ++i) {
+    RosterEntry e;
+    e.tag = in->readString(kMaxText);
+    e.where = in->readString(kMaxText);
+    e.squad = in->readU32();
+    e.inSpace = in->readBool();
+    m.players.push_back(std::move(e));
+  }
+  auto invites = readStrings(*in);
+  if (!invites || !in->ok()) return std::nullopt;
+  m.invites = std::move(*invites);
+  return m;
+}
+
+std::vector<std::byte> encode(const Ships& message) {
+  net::BitWriter out = beginOnline(OnlineKind::Ships);
+  writeCount(out, message.ships.size());
+  for (usize i = 0; i < std::min<usize>(message.ships.size(), kMaxListed); ++i) {
+    const ShipSeen& s = message.ships[i];
+    out.writeString(s.tag, kMaxText);
+    out.writeString(s.shipId, kMaxText);
+    writeVec3(out, s.pos);
+    out.writeF32(s.yaw);
+  }
+  return out.take();
+}
+
+std::optional<Ships> decodeShips(std::span<const std::byte> packet) {
+  auto in = openOnline(packet, OnlineKind::Ships);
+  if (!in) return std::nullopt;
+  const auto count = readCount(*in);
+  if (!count) return std::nullopt;
+  Ships m;
+  for (u32 i = 0; i < *count; ++i) {
+    ShipSeen s;
+    s.tag = in->readString(kMaxText);
+    s.shipId = in->readString(kMaxText);
+    s.pos = readVec3(*in);
+    s.yaw = in->readF32();
+    m.ships.push_back(std::move(s));
+  }
+  if (!in->ok()) return std::nullopt;
+  return m;
+}
+
+std::vector<std::byte> encode(const Beam& message) {
+  net::BitWriter out = beginOnline(OnlineKind::Beam);
+  out.writeString(message.tag, kMaxText);
+  out.writeString(message.body, kMaxText);
+  return out.take();
+}
+
+std::optional<Beam> decodeBeam(std::span<const std::byte> packet) {
+  auto in = openOnline(packet, OnlineKind::Beam);
+  if (!in) return std::nullopt;
+  Beam m{.tag = in->readString(kMaxText), .body = in->readString(kMaxText)};
+  if (!in->ok()) return std::nullopt;
+  return m;
+}
+
+std::vector<std::byte> encode(const Notice& message) {
+  net::BitWriter out = beginOnline(OnlineKind::Notice);
+  out.writeString(message.text, kMaxText * 2);
+  return out.take();
+}
+
+std::optional<Notice> decodeNotice(std::span<const std::byte> packet) {
+  auto in = openOnline(packet, OnlineKind::Notice);
+  if (!in) return std::nullopt;
+  Notice m{.text = in->readString(kMaxText * 2)};
+  if (!in->ok()) return std::nullopt;
   return m;
 }
 

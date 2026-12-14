@@ -232,7 +232,8 @@ TEST_CASE("end to end co-op: the hideout, THE PAD, Mission 1 played by two over 
   waitUntilPlaying(*server, clients);
   REQUIRE(a->place().station);
   CHECK(a->place().id == "kourou");
-  CHECK(b->place() == a->place());
+  CHECK(b->place().id == a->place().id);
+  CHECK(b->place().instance == a->place().instance);  // the same copy of the hideout
   REQUIRE(server->world().operatives().size() == 2);
   CHECK(server->world().operative(a->slot()).name == "ADA");
   CHECK(server->world().operative(b->slot()).name == "BRAM");
@@ -252,7 +253,21 @@ TEST_CASE("end to end co-op: the hideout, THE PAD, Mission 1 played by two over 
   CHECK(glm::length(b->world()->operative(a->slot()).feet - atPad) < 0.05f);
   CHECK(server->world().terminalInReach(a->slot())->id == "pad");
 
-  // A launches Mission 1 from THE PAD; everyone goes.
+  // A asks B into a squad (by gamer tag, off the roster) and B accepts:
+  // a squad goes into missions together.
+  for (int i = 0; i < 400 && (a->roster().you.empty() || b->roster().you.empty()); ++i) tick(*server, clients);
+  REQUIRE_FALSE(a->roster().you.empty());
+  CHECK(a->roster().players.size() == 2);
+  a->squad(coop::SquadAction::Act::Invite, b->tag());
+  for (int i = 0; i < 400 && b->roster().invites.empty(); ++i) tick(*server, clients);
+  REQUIRE(b->roster().invites.size() == 1);
+  CHECK(b->roster().invites.front() == a->tag());
+  b->squad(coop::SquadAction::Act::Accept, a->tag());
+  for (int i = 0; i < 400 && (b->roster().squad == 0 || b->roster().squad != a->roster().squad); ++i) tick(*server, clients);
+  CHECK(b->roster().squad != 0);
+  CHECK(b->roster().squad == a->roster().squad);
+
+  // A launches Mission 1 from THE PAD; the squad goes.
   a->requestLaunch("tutorial_earth");
   for (int i = 0; i < 200 && !(a->placePending() && b->placePending()); ++i) tick(*server, clients);
   REQUIRE(a->placePending());

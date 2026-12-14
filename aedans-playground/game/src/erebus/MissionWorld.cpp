@@ -256,7 +256,7 @@ void MissionWorld::spawnWaves() {
     }
     return;
   }
-  if (site_.consumesWaves || site_.station) return;
+  if (site_.consumesWaves || site_.station || pvp()) return;
   for (const WaveSpawn& w : mission_.waves) {
     const EnemyType* type = content_.enemy(w.enemyId);
     if (type == nullptr) {
@@ -561,6 +561,7 @@ void MissionWorld::step(f32 dt, std::span<const PlayerCommand> commands) {
   }
   updateHostiles(dt);
   if (site_.openWorld) updateOpenWorld(dt);
+  if (tuning() && !complete_) updateTuning(dt);
   updateHealth(dt);
   updateTriggers();
   updateObjectives(dt);
@@ -768,6 +769,12 @@ void MissionWorld::updateWeapons(f32 dt, std::span<const PlayerCommand> commands
       }
       continue;
     }
+    if (pvp()) {
+      pvpShot(i, eye, dir, *w);
+      w->ammoInMag = std::max(0, w->ammoInMag - 1);
+      w->cooldown = w->fireInterval;
+      continue;
+    }
     w->fire(eye, dir, colliders_, hostiles_, shotBuffer_);
     for (const ShotResult& shot : shotBuffer_) {
       emit({.kind = MissionEvent::Kind::Impact, .at = shot.point, .amount = shot.hitHostile ? 1.0f : 0.0f});
@@ -806,6 +813,10 @@ void MissionWorld::damageHostile(usize index, f32 damage, bool headshot, glm::ve
     ++by->kills;
     by->xp += static_cast<i32>(std::lround(h.type->xp * by->xpMul));
     ++by->killsOf[h.type->id];
+    if (tuning()) {  // Game::creditNotes: a Cyber's song, by how big it is
+      const i32 n = h.maxHp >= 200.0f ? 3 : h.maxHp >= 100.0f ? 2 : 1;
+      by->notes = std::min(20, by->notes + n);
+    }
     if (headshot) ++by->headshots;
     if (const Weapon* gun = by->weapon(); gun != nullptr && gun->def != nullptr) ++by->killsWith[gun->def->shape];
   }
@@ -950,6 +961,11 @@ void MissionWorld::updateHealth(f32 dt) {
     if (op.downed()) {
       if ((op.downT -= dt) <= 0.0f) {
         op.downT = 0.0f;
+        if (pvp() || tuning()) {
+          pvpRespawn(i);
+          emit({.kind = MissionEvent::Kind::PlayerRevived, .player = static_cast<u8>(i)});
+          continue;
+        }
         revive(op);
         if (site_.openWorld) {
           op.hp = op.maxHp;
@@ -962,6 +978,29 @@ void MissionWorld::updateHealth(f32 dt) {
       continue;
     }
     if (op.hp > 0.0f) continue;
+    if (pvp() || tuning()) {
+      // Not a failure: three seconds down, then up again away from everyone.
+      // In the Pit whoever landed it scores; in the Tuning the notes go.
+      op.downT = 3.0f;
+      op.fellAt = op.feet;
+      ++op.downs;
+      if (op.notes > 0) {
+        op.note = std::format("{} NOTES LOST", op.notes);
+        op.noteTime = 2.5f;
+        op.notes = 0;
+      }
+      if (pvp() && op.lastAttacker >= 0 && static_cast<usize>(op.lastAttacker) < players_.size() &&
+          static_cast<usize>(op.lastAttacker) != i) {
+        Operative& killer = players_[static_cast<usize>(op.lastAttacker)];
+        ++killer.kills;
+        killer.xp += 25;
+        emit({.kind = MissionEvent::Kind::HostileKilled, .text = "strider", .player = static_cast<u8>(op.lastAttacker),
+              .at = op.feet});
+        if (killer.kills >= mission_.scoreLimit && winner_.empty()) endMatch(killer.name);
+      }
+      emit({.kind = MissionEvent::Kind::PlayerDowned, .player = static_cast<u8>(i)});
+      continue;
+    }
     if (site_.openWorld) {
       // No harness and no failing on a planet: down, then back up at the
       // landing zone nearest where you fell (Game::worldRespawn).
@@ -1277,7 +1316,7 @@ void MissionWorld::spawnBossIfReady() {
 // last one included), an arena when its waves are; either way the boss
 // must have come and fallen.
 void MissionWorld::checkComplete() {
-  if (complete_ || failed_ || site_.station || site_.openWorld || replica_) return;
+  if (complete_ || failed_ || site_.station || site_.openWorld || pvp() || tuning() || replica_) return;
   const bool wavesClear = std::none_of(hostiles_.begin(), hostiles_.begin() + static_cast<std::ptrdiff_t>(waveTotal_),
                                        [](const Hostile& h) { return h.alive(); });
   if (wavesClear) fireComms(CommsTrigger::WavesCleared);
@@ -1440,7 +1479,9 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
                      .commsShown = commsShown_,
                      .objectiveHint = objectiveHint_,
                      .objectiveClock = objectiveClock_,
-                     .sungTap = seqLastSung_};
+                     .sungTap = seqLastSung_,
+                     .teamScore = teamScore_,
+                     .winner = winner_};
   for (usize i = 0; i < triggerFired_.size() && i < 32; ++i) {
     if (triggerFired_[i]) snap.triggersFired |= 1u << i;
   }
@@ -1472,7 +1513,9 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
                         .xp = op.xp,
                         .note = op.note,
                         .noteTime = op.noteTime,
-                        .lastCommand = i < lastCommands.size() ? lastCommands[i] : 0};
+                        .lastCommand = i < lastCommands.size() ? lastCommands[i] : 0,
+                        .notes = op.notes,
+                        .team = op.team};
     for (usize g = 0; g < 2; ++g) {
       if (!op.filled[g] || op.guns[g].def == nullptr) continue;
       const Weapon& w = op.guns[g];
@@ -1554,6 +1597,8 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     op.note = o.note;
     op.noteTime = o.noteTime;
     op.active = o.active;
+    op.notes = o.notes;
+    op.team = o.team;
     for (usize g = 0; g < 2; ++g) {
       const WorldSnapshot::Gun& gun = o.guns[g];
       const WeaponDef* def = gun.weaponId.empty() ? nullptr : content_.weapon(gun.weaponId);
@@ -1599,6 +1644,12 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
   objectiveHint_ = snap.objectiveHint;
   objectiveClock_ = snap.objectiveClock;
   seqLastSung_ = snap.sungTap;
+  teamScore_ = snap.teamScore;
+  if (!snap.winner.empty() && winner_.empty()) {
+    winner_ = snap.winner;
+    complete_ = true;
+    emit({.kind = MissionEvent::Kind::MissionComplete, .text = winner_});
+  }
   for (usize i = 0; i < cores_.size() && i < 32; ++i) {
     const bool taken = (snap.coresTaken >> i) & 1u;
     if (taken && !cores_[i].taken) emit({.kind = MissionEvent::Kind::CoreTaken, .at = cores_[i].pos});
@@ -1781,6 +1832,155 @@ void MissionWorld::updateOpenWorld(f32 dt) {
   const usize who = (lcg(lootRng_) >> 8) % players_.size();
   if (players_[who].out) return;
   spawnWorldGroup(players_[who].feet, 40.0f, 75.0f);
+}
+
+}  // namespace playground::game::erebus
+
+namespace playground::game::erebus {
+
+// ------------------------------------------------------------ the Pit
+
+// Game::fireAtNet: the one ray against every other Strider (an upright
+// body 0.45 m round, 1.8 m tall; above 1.45 m is the head), stopped by the
+// first wall. A shotgun's pellets are one ray whose damage falls off.
+void MissionWorld::pvpShot(usize shooter, glm::vec3 eye, glm::vec3 dir, const Weapon& w) {
+  f32 wall = w.range;
+  for (const Collider& c : colliders_) {
+    f32 t0 = 0.0f, t1 = wall;
+    bool miss = false;
+    for (glm::length_t a = 0; a < 3 && !miss; ++a) {
+      if (std::abs(dir[a]) < 1e-6f) {
+        miss = eye[a] < c.min[a] || eye[a] > c.max[a];
+        continue;
+      }
+      f32 n = (c.min[a] - eye[a]) / dir[a], f = (c.max[a] - eye[a]) / dir[a];
+      if (n > f) std::swap(n, f);
+      t0 = std::max(t0, n);
+      t1 = std::min(t1, f);
+      miss = t0 > t1;
+    }
+    if (!miss && t0 > 0.0f) wall = std::min(wall, t0);
+  }
+  i32 best = -1;
+  f32 bestT = wall;
+  bool bestHead = false;
+  for (usize j = 0; j < players_.size(); ++j) {
+    const Operative& o = players_[j];
+    if (j == shooter || !o.up() || o.name.empty()) continue;
+    const glm::vec2 d{dir.x, dir.z}, p{o.feet.x - eye.x, o.feet.z - eye.z};
+    const f32 dd = glm::dot(d, d);
+    if (dd < 1e-8f) continue;
+    const f32 t = glm::dot(p, d) / dd;
+    if (t <= 0.0f || t >= bestT) continue;
+    const glm::vec3 at = eye + dir * t;
+    if (glm::length(glm::vec2(at.x - o.feet.x, at.z - o.feet.z)) > 0.45f) continue;
+    if (at.y < o.feet.y || at.y > o.feet.y + 1.8f) continue;
+    best = static_cast<i32>(j);
+    bestT = t;
+    bestHead = at.y > o.feet.y + 1.45f;
+  }
+  emit({.kind = MissionEvent::Kind::Impact, .at = eye + dir * bestT, .amount = best >= 0 ? 1.0f : 0.0f});
+  if (best < 0) return;
+  f32 dmg = w.damage;
+  if (w.pellets > 1) dmg *= static_cast<f32>(w.pellets) * std::clamp(9.0f / std::max(bestT, 1.0f), 0.15f, 1.0f);
+  if (bestHead || w.primed) dmg *= w.headshotMultiplier;
+  Operative& target = players_[static_cast<usize>(best)];
+  target.lastAttacker = static_cast<i32>(shooter);
+  players_[shooter].hitMarker = 1.0f;
+  if (bestHead) ++players_[shooter].headshots;
+  emit({.kind = MissionEvent::Kind::HostileHurt, .text = bestHead ? "head" : "", .player = static_cast<u8>(shooter),
+        .at = eye + dir * bestT, .amount = dmg});
+  hurtPlayer(static_cast<usize>(best), dmg, eye);
+}
+
+// Up again, as far from everyone else as eight tries can find
+// (Game::pvpRespawn), full, with a full magazine.
+void MissionWorld::pvpRespawn(usize player) {
+  Operative& op = players_[player];
+  const f32 ring = std::max(8.0f, mission_.arenaSize * 0.32f);
+  glm::vec3 best = op.feet;
+  f32 bestScore = -1.0f;
+  for (int k = 0; k < 8; ++k) {
+    const f32 a = nextRandom() * 6.2831853f;
+    const f32 r = ring * (0.45f + 0.55f * nextRandom());
+    glm::vec3 p{std::cos(a) * r, site_.floorY, std::sin(a) * r};
+    resolveBody(colliders_, site_.floorY, p, movement::kRadius, movement::kHeight);
+    f32 nearest = 1e9f;
+    for (usize j = 0; j < players_.size(); ++j) {
+      if (j != player && !players_[j].name.empty()) nearest = std::min(nearest, glm::length(players_[j].feet - p));
+    }
+    if (nearest > bestScore) {
+      bestScore = nearest;
+      best = p;
+    }
+  }
+  op.hp = op.maxHp;
+  op.overshield = 0.0f;
+  op.lastAttacker = -1;
+  op.downT = 0.0f;
+  teleport(best, player);
+  if (Weapon* w = op.weapon()) {
+    w->ammoInMag = w->magSize;
+    w->reloading = false;
+  }
+}
+
+void MissionWorld::endMatch(std::string winner) {
+  if (complete_) return;
+  winner_ = std::move(winner);
+  complete_ = true;
+  objectiveHint_.clear();
+  log::info(Category::Game, "{} \"{}\" won by {}", pvp() ? "match" : "tuning", mission_.id, winner_);
+  emit({.kind = MissionEvent::Kind::MissionComplete, .text = winner_});
+  fireComms(CommsTrigger::Complete);
+}
+
+// ------------------------------------------------------------ the Tuning
+
+glm::vec3 MissionWorld::ringSpawn(f32 fraction) {
+  const f32 a = nextRandom() * 6.2831853f;
+  const f32 r = site_.arenaHalf * 2.0f * fraction * (0.8f + 0.4f * nextRandom());
+  return {std::cos(a) * r, site_.floorY, std::sin(a) * r};
+}
+
+void MissionWorld::sendScreamers(i32 count) {
+  const EnemyType* t = content_.enemy("warden");
+  if (t == nullptr) t = content_.enemy("marauder");
+  if (t == nullptr || replica_) return;
+  for (i32 k = 0; k < count && k < 8; ++k) {
+    const usize i = addHostile(*t, ringSpawn(0.42f), "", "", false, 1.2f);
+    hostiles_[i].singT = 30.0f;  // they sing: the glow says these were sent
+  }
+  for (Operative& op : players_) {
+    op.note = std::format("{} SCREAMER{} INCOMING", count, count > 1 ? "S" : "");
+    op.noteTime = 3.5f;
+  }
+}
+
+void MissionWorld::updateTuning(f32 dt) {
+  if (replica_) return;  // the server banks
+  // The tap: walk into the middle with notes and they are banked.
+  for (Operative& op : players_) {
+    if (op.notes <= 0 || !op.up()) continue;
+    if (op.feet.x * op.feet.x + op.feet.z * op.feet.z > 3.2f * 3.2f) continue;
+    emit({.kind = MissionEvent::Kind::TapSang, .at = {0.0f, site_.floorY + 1.5f, 0.0f},
+          .amount = static_cast<f32>(op.notes % 6)});
+    op.note = std::format("BANKED {} NOTE{}", op.notes, op.notes > 1 ? "S" : "");
+    op.noteTime = 2.5f;
+    bankedPending_ += op.notes;
+    teamScore_[op.team & 1u] += op.notes;  // a server overwrites this with both sides' sum
+    op.notes = 0;
+  }
+  // Alone (no server adding sides up), the limit ends it here.
+  if (teamScore_[0] >= mission_.scoreLimit && winner_.empty()) endMatch("YOUR SIDE");
+  // The arena stays stocked: the waves' worth of Cybers, one at a time.
+  if (mission_.waves.empty() || (refillT_ -= dt) > 0.0f) return;
+  refillT_ = 2.5f;
+  i32 up = 0;
+  for (const Hostile& h : hostiles_) up += h.blocksShots() ? 1 : 0;
+  if (up >= static_cast<i32>(waveTotal_)) return;
+  const WaveSpawn& w = mission_.waves[(lcg(lootRng_) >> 8) % mission_.waves.size()];
+  if (const EnemyType* t = content_.enemy(w.enemyId)) addHostile(*t, ringSpawn(0.38f), "");
 }
 
 }  // namespace playground::game::erebus

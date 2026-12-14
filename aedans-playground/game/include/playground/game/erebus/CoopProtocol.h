@@ -48,20 +48,37 @@
 
 namespace playground::game::erebus::coop {
 
-inline constexpr u16 kVersion = 1003;  // not the 2D playfield's (protocol::kVersion)
+inline constexpr u16 kVersion = 1004;  // not the 2D playfield's (protocol::kVersion)
 inline constexpr u16 kDefaultPort = protocol::kDefaultPort;
 inline constexpr u32 kTickRate = protocol::kTickRate;  // 120
 inline constexpr u32 kSnapshotEveryTicks = 3;           // 40 snapshots a second
 inline constexpr u32 kMaxCommandsPerPacket = 8;         // 67 ms of redundancy
-inline constexpr u32 kMaxPlayers = 4;
+inline constexpr u32 kMaxPlayers = 12;        // in one copy of a place (an instance)
+inline constexpr u32 kMaxServerPlayers = 96;  // on one server, every place together
+inline constexpr u32 kTeamCap = 6;            // the Tuning: a side
 inline constexpr u32 kMaxListed = 256;  // Cybers, drops, rounds in flight: each at most this many
 inline constexpr u32 kMaxText = 96;     // names, notes, ids
 
-enum class Kind : u8 { Hello = 1, Welcome = 2, Reject = 3, Place = 10, Commands = 11, Snapshot = 12, Launch = 13 };
+enum class Kind : u8 {
+  Hello = 1, Welcome = 2, Reject = 3, Place = 10, Commands = 11, Snapshot = 12, Launch = 13,
+  Go = 14,      // client: take me (and my squad, into a mission) somewhere
+  Online = 15,  // everything social, behind a second byte (OnlineKind)
+};
+
+// Where a player asks to be.
+struct Go {
+  enum class Where : u8 { Station, Mission, Space };
+  Where where = Where::Station;
+  std::string id;        // the station's layout or the mission's id ("" in space)
+  std::string fromBody;  // a drop from orbit: the planet it was from (the way back up, and the beam)
+  friend bool operator==(const Go&, const Go&) = default;
+};
 
 struct Hello {
   u16 version = kVersion;
-  Loadout loadout;  // loadout.name: the player's name
+  Loadout loadout;   // loadout.name: the player's name
+  std::string tag;   // the gamer tag, NAME#1234 (the account's)
+  Go start;          // where the record says it is
 };
 
 struct Welcome {
@@ -73,8 +90,60 @@ struct Welcome {
 struct Place {
   u32 serial = 0;
   bool station = true;
-  std::string id;  // the mission's id, or the station's layout ("kourou")
+  std::string id;      // the mission's id, or the station's layout ("kourou"); "space" in space
+  bool space = false;  // in the ship: no world, just the others' ships
+  u8 slot = 0;         // your body in this place's world
+  u32 instance = 0;    // which copy of the place (every copy holds up to kMaxPlayers)
+  u8 team = 0;         // the Tuning: your side
   friend bool operator==(const Place&, const Place&) = default;
+};
+
+enum class OnlineKind : u8 { Friends = 1, Squad = 2, Ship = 3, Roster = 4, Ships = 5, Beam = 6, Notice = 7 };
+
+// client: the tags on your friends list (the account's).
+struct Friends {
+  std::vector<std::string> tags;
+};
+// client: a squad action on another player.
+struct SquadAction {
+  enum class Act : u8 { Invite, Accept, Leave, JoinFriend };
+  Act act = Act::Invite;
+  std::string tag;
+};
+// client, in space, 20 a second: where your ship is.
+struct Ship {
+  glm::vec3 pos{0.0f};
+  f32 yaw = 0.0f;
+  std::string shipId;
+};
+// server, once a second: who is on the server and where.
+struct RosterEntry {
+  std::string tag, where;
+  u32 squad = 0;     // 0: none
+  bool inSpace = false;
+};
+struct Roster {
+  std::string you;
+  u32 squad = 0;
+  std::vector<RosterEntry> players;
+  std::vector<std::string> invites;  // tags that asked you into their squad
+};
+// server, to everyone in space, 20 a second: the other ships.
+struct ShipSeen {
+  std::string tag, shipId;
+  glm::vec3 pos{0.0f};
+  f32 yaw = 0.0f;
+};
+struct Ships {
+  std::vector<ShipSeen> ships;
+};
+// server, to everyone in space: somebody dropped to a planet.
+struct Beam {
+  std::string tag, body;
+};
+// server: something to say ("ALEX#4417 WANTS YOU IN THEIR SQUAD").
+struct Notice {
+  std::string text;
 };
 
 struct Commands {
@@ -93,6 +162,24 @@ struct Launch {
 };
 
 [[nodiscard]] std::optional<Kind> peekKind(std::span<const std::byte> packet);
+[[nodiscard]] std::optional<OnlineKind> peekOnline(std::span<const std::byte> packet);
+
+[[nodiscard]] std::vector<std::byte> encode(const Go& message);
+[[nodiscard]] std::vector<std::byte> encode(const Friends& message);
+[[nodiscard]] std::vector<std::byte> encode(const SquadAction& message);
+[[nodiscard]] std::vector<std::byte> encode(const Ship& message);
+[[nodiscard]] std::vector<std::byte> encode(const Roster& message);
+[[nodiscard]] std::vector<std::byte> encode(const Ships& message);
+[[nodiscard]] std::vector<std::byte> encode(const Beam& message);
+[[nodiscard]] std::vector<std::byte> encode(const Notice& message);
+[[nodiscard]] std::optional<Go> decodeGo(std::span<const std::byte> packet);
+[[nodiscard]] std::optional<Friends> decodeFriends(std::span<const std::byte> packet);
+[[nodiscard]] std::optional<SquadAction> decodeSquadAction(std::span<const std::byte> packet);
+[[nodiscard]] std::optional<Ship> decodeShip(std::span<const std::byte> packet);
+[[nodiscard]] std::optional<Roster> decodeRoster(std::span<const std::byte> packet);
+[[nodiscard]] std::optional<Ships> decodeShips(std::span<const std::byte> packet);
+[[nodiscard]] std::optional<Beam> decodeBeam(std::span<const std::byte> packet);
+[[nodiscard]] std::optional<Notice> decodeNotice(std::span<const std::byte> packet);
 
 [[nodiscard]] std::vector<std::byte> encode(const Hello& message);
 [[nodiscard]] std::vector<std::byte> encode(const Welcome& message);

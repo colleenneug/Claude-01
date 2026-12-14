@@ -89,6 +89,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace playground {
@@ -228,6 +229,11 @@ struct Operative {
   // What the bounties count (Posts.h MissionTally), on the world that ran it.
   i32 headshots = 0, abilityUses = 0, downs = 0;
   std::map<std::string, i32> killsOf, killsWith;  // by enemy id; by weapon shape
+  // Online modes: the Pit's last player to hit you, and the Tuning's notes
+  // carried (dropped when you go down) and side.
+  i32 lastAttacker = -1;
+  i32 notes = 0;
+  u8 team = 0;
 
   [[nodiscard]] bool downed() const noexcept { return downT > 0.0f; }
   [[nodiscard]] bool up() const noexcept { return !out && !downed() && hp > 0.0f; }
@@ -266,6 +272,8 @@ struct WorldSnapshot {
     std::string note;
     f32 noteTime = 0.0f;
     u32 lastCommand = 0;  // the newest of its commands the server has applied
+    i32 notes = 0;        // the Tuning: carried
+    u8 team = 0;
   };
   struct Foe {
     std::string enemyId;  // reinforcements and the boss arrive mid-mission
@@ -296,6 +304,8 @@ struct WorldSnapshot {
   f32 objectiveClock = 0.0f;
   u32 coresTaken = 0;     // bit i: core i picked up
   i32 sungTap = -1;       // the tap the waypoint follows (-1 none)
+  std::array<i32, 2> teamScore{};  // the Tuning: banked per side
+  std::string winner;              // the Pit or the Tuning, once it is won
   std::vector<Loot> loot;
   std::vector<Op> operatives;
   std::vector<Foe> hostiles;
@@ -375,6 +385,25 @@ class MissionWorld {
   // What the HUD says: the objective (an arena's is the mission's own) and
   // the live line under it ("HOLD THE RING - 12 SECONDS", "CORES 1 OF 3").
   [[nodiscard]] std::string objectiveText() const;
+  // ---- the online modes (../cpp/src/Game.cpp pvp / tuning)
+  // The Pit and the Sump (mode = pvp): Striders against each other, no
+  // Cybers; a down is three seconds and back up away from everyone; first
+  // to the mission's score limit in downs wins.
+  [[nodiscard]] bool pvp() const noexcept { return mission_.mode == "pvp"; }
+  // The Tuning (mode = tuning): put Cybers down for their notes, bank them
+  // at the tap in the middle; first side to the limit wins. Each side runs
+  // its own copy of the arena: the server adds the two up (setTeamScores)
+  // and sends screamers across (sendScreamers).
+  [[nodiscard]] bool tuning() const noexcept { return mission_.mode == "tuning"; }
+  [[nodiscard]] std::array<i32, 2> teamScores() const noexcept { return teamScore_; }
+  void setTeamScores(std::array<i32, 2> scores) noexcept { teamScore_ = scores; }
+  // Notes banked since the last call (the server's to add to the side's score).
+  [[nodiscard]] i32 takeBanked() noexcept { return std::exchange(bankedPending_, 0); }
+  void sendScreamers(i32 count);
+  // Ends a match: the winner's name (a player, or a side).
+  void endMatch(std::string winner);
+  [[nodiscard]] const std::string& winner() const noexcept { return winner_; }
+  void setTeam(usize player, u8 team) { players_.at(player).team = team; }
   // An open world's: the region `feet` stand in (the mission's name between them).
   [[nodiscard]] std::string regionAt(glm::vec3 feet) const;
   [[nodiscard]] const std::string& objectiveHint() const noexcept { return objectiveHint_; }
@@ -497,6 +526,10 @@ class MissionWorld {
   usize addHostile(const EnemyType& type, glm::vec3 at, std::string group, std::string wakeOn = {},
                    bool boss = false, f32 hpMult = 1.0f);
   void spawnWaves();
+  void pvpShot(usize shooter, glm::vec3 eye, glm::vec3 dir, const Weapon& w);
+  void pvpRespawn(usize player);
+  void updateTuning(f32 dt);
+  [[nodiscard]] glm::vec3 ringSpawn(f32 fraction);
   // An open world's (OpenWorld.h).
   void spawnWorldGroup(glm::vec3 near, f32 minDist, f32 maxDist);
   void updateOpenWorld(f32 dt);
@@ -549,6 +582,10 @@ class MissionWorld {
   i32 bossIndex_ = -1;
   u32 lootRng_ = 0x2545F491u;
   f32 worldSpawnT_ = 0.0f;
+  std::array<i32, 2> teamScore_{};
+  i32 bankedPending_ = 0;
+  f32 refillT_ = 0.0f;
+  std::string winner_;
   bool lootAlways_ = false;
   std::vector<std::string> dropped_;  // loot already lying in this mission (one of each)
 

@@ -1080,7 +1080,7 @@ glm::vec3 arenaSpawnPoint(const Site& site, i32 index, i32 total, f32 radius) no
 }
 
 bool siteAvailable(const MissionDef& m) noexcept {
-  if (m.mode == "world") return true;
+  if (m.mode == "world" || m.mode == "pvp" || m.mode == "tuning") return true;
   if (!m.mode.empty()) return false;
   if (isExpedition(m) || m.layout.empty()) return true;
   return m.layout == "home" || m.layout == "kourou_block_d" || m.layout == "kourou" || m.layout == "cradle";
@@ -1088,6 +1088,21 @@ bool siteAvailable(const MissionDef& m) noexcept {
 
 std::optional<Site> buildMissionSite(const MissionDef& m) {
   if (std::optional<Site> extra = buildExtraSite(m)) return extra;  // Stations.h
+  if (m.mode == "pvp" || m.mode == "tuning") {
+    // The Pit, the Sump and the Tuning are arenas; the Tuning's has the tap
+    // in the middle, lit, where notes are banked.
+    Site s = buildArena(m);
+    if (m.mode == "tuning") {
+      s.parts.push_back({.min = {-1.2f, 0.0f, -1.2f}, .max = {1.2f, 0.25f, 1.2f}, .tint = {0.30f, 0.32f, 0.36f}});
+      s.parts.push_back({.min = {-0.35f, 0.25f, -0.35f}, .max = {0.35f, 2.6f, 0.35f}, .tint = {0.45f, 0.9f, 1.0f},
+                         .emissive = true, .emissiveIntensity = 2.6f, .solid = false, .castShadow = false});
+      s.parts.push_back({.min = {-3.2f, 0.0f, -3.2f}, .max = {3.2f, 0.04f, -3.1f}, .tint = {0.45f, 0.9f, 1.0f},
+                         .emissive = true, .emissiveIntensity = 1.8f, .solid = false, .castShadow = false});
+      s.parts.push_back({.min = {-3.2f, 0.0f, 3.1f}, .max = {3.2f, 0.04f, 3.2f}, .tint = {0.45f, 0.9f, 1.0f},
+                         .emissive = true, .emissiveIntensity = 1.8f, .solid = false, .castShadow = false});
+    }
+    return s;
+  }
   if (!m.mode.empty()) return std::nullopt;
   if (isExpedition(m)) return buildExpedition(m);
   if (!m.layout.empty()) return buildSite(m.layout);

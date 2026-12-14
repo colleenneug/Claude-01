@@ -5,6 +5,7 @@
 #include "playground/game/erebus/Coop.h"
 
 #include "playground/core/Log.h"
+#include "playground/game/erebus/Profile.h"
 #include "playground/game/erebus/Site.h"
 
 #include <algorithm>
@@ -53,22 +54,27 @@ void waitForGoodbyes(net::Host& host, u32 waitMs) {
 
 Result<std::unique_ptr<CoopServer>> CoopServer::start(const ContentLibrary& content, JobSystem* jobs,
                                                       const CoopServerDesc& desc) {
-  if (desc.maxPlayers < 1 || desc.maxPlayers > coop::kMaxPlayers) {
-    return fail(Errc::InvalidArgument, "co-op takes 1..{} players, not {}", coop::kMaxPlayers, desc.maxPlayers);
+  if (desc.maxPlayers < 1 || desc.maxPlayers > coop::kMaxServerPlayers) {
+    return fail(Errc::InvalidArgument, "a server takes 1..{} players, not {}", coop::kMaxServerPlayers, desc.maxPlayers);
   }
   auto host = net::Host::listen(desc.port, desc.maxPlayers + 2);  // room to say "full" to a few more
   if (!host) return tl::unexpected(std::move(host.error()));
   host->simulate(desc.network);
   std::unique_ptr<CoopServer> server(new CoopServer(content, jobs, std::move(*host), desc));
-  const bool station = desc.startMission.empty();
-  if (Status s = server->enterPlace(station, station ? kHub : desc.startMission); !s) return tl::unexpected(s.error());
-  log::info(Category::Net, "co-op server: protocol {}, UDP port {}, up to {} players, starting at {} \"{}\"",
-            coop::kVersion, server->port(), desc.maxPlayers, station ? "the station" : "the mission",
-            server->place_.id);
+  // Somewhere to be from the first tick (the place() of an empty server).
+  const coop::Go first = desc.startMission.empty() ? coop::Go{.where = coop::Go::Where::Station, .id = kHub}
+                                                   : coop::Go{.where = coop::Go::Where::Mission, .id = desc.startMission};
+  if (auto in = server->openInstance(first, 0, 0); !in) return tl::unexpected(in.error());
+  log::info(Category::Net, "online server \"{}\": protocol {}, UDP port {}, up to {} players, {} to a copy of a place",
+            desc.name, coop::kVersion, server->port(), desc.maxPlayers, coop::kMaxPlayers);
   return server;
 }
 
 CoopServer::~CoopServer() = default;
+
+usize CoopServer::Instance::players() const noexcept {
+  return static_cast<usize>(std::count_if(slots.begin(), slots.end(), [](const auto& s) { return s.has_value(); }));
+}
 
 usize CoopServer::playerCount() const noexcept {
   return static_cast<usize>(std::count_if(clients_.begin(), clients_.end(), [](const Client& c) { return c.welcomed; }));
@@ -79,60 +85,247 @@ CoopServer::Client* CoopServer::find(net::Peer peer) {
   return it == clients_.end() ? nullptr : &*it;
 }
 
-// A fresh world for everyone: one body per slot up to the highest held
-// (a slot nobody holds stands absent).
-Status CoopServer::enterPlace(bool station, const std::string& id) {
-  const std::optional<MissionDef> def = placeDef(content_, station, id);
-  if (!def) return fail(Errc::InvalidArgument, "no mission \"{}\"", id);
-  usize players = 1;
-  for (usize s = 0; s < slots_.size(); ++s) {
-    if (slots_[s]) players = s + 1;
+CoopServer::Client* CoopServer::findTag(std::string_view tag) {
+  const auto it = std::find_if(clients_.begin(), clients_.end(),
+                               [&](const Client& c) { return c.welcomed && c.tag == tag; });
+  return it == clients_.end() ? nullptr : &*it;
+}
+
+CoopServer::Instance* CoopServer::instance(u32 id) {
+  for (auto& in : instances_) {
+    if (in->id == id) return in.get();
   }
-  std::vector<Loadout> loadouts(players);
-  for (usize s = 0; s < players; ++s) loadouts[s] = slots_[s].value_or(Loadout{.name = ""});
-  auto world = MissionWorld::create(*def, content_, jobs_, loadouts);
+  return nullptr;
+}
+
+const coop::Place& CoopServer::place() const noexcept {
+  const Instance* best = instances_.front().get();
+  for (const auto& in : instances_) {
+    if (in->players() > best->players() || (in->players() == best->players() && in->id > best->id)) best = in.get();
+  }
+  return best->place;
+}
+
+const MissionWorld& CoopServer::world() const noexcept {
+  const Instance* best = instances_.front().get();
+  for (const auto& in : instances_) {
+    if (in->players() > best->players() || (in->players() == best->players() && in->id > best->id)) best = in.get();
+  }
+  return *best->world;
+}
+
+std::vector<CoopServer::InstanceInfo> CoopServer::instances() const {
+  std::vector<InstanceInfo> out;
+  for (const auto& in : instances_) out.push_back({.place = in->place, .world = in->world.get(), .players = in->players()});
+  return out;
+}
+
+// A fresh copy of a place, with nobody in it yet.
+Result<CoopServer::Instance*> CoopServer::openInstance(const coop::Go& go, u32 owner, u8 team) {
+  const bool station = go.where == coop::Go::Where::Station;
+  const std::optional<MissionDef> def = placeDef(content_, station, go.id);
+  if (!def) return fail(Errc::InvalidArgument, "no mission \"{}\"", go.id);
+  if (!station && !siteAvailable(*def)) return fail(Errc::Unsupported, "mission \"{}\"'s site is not ported", go.id);
+  auto world = MissionWorld::create(*def, content_, jobs_, std::vector<Loadout>(1, Loadout{.name = ""}));
   if (!world) return tl::unexpected(std::move(world.error()));
-  world_ = std::move(*world);
-  // A slot nobody holds is absent; but with nobody here at all, slot 0
-  // stands waiting for the first to join (a world with every player out
-  // has failed).
-  const bool anyone = std::any_of(slots_.begin(), slots_.end(), [](const auto& s) { return s.has_value(); });
-  for (usize s = 0; s < players; ++s) {
-    if (!slots_[s] && anyone) world_->setAbsent(s);
-    playedHere_[s] = slots_[s].has_value();
+  auto in = std::make_unique<Instance>();
+  in->id = nextInstance_++;
+  in->world = std::move(*world);
+  in->world->start();
+  in->place = {.serial = nextSerial_++, .station = station, .id = go.id, .instance = in->id, .team = team};
+  in->owner = owner;
+  in->team = team;
+  ++stats_.instancesOpened;
+  log::info(Category::Game, "online: opened {} \"{}\" copy {}{}", station ? "station" : "mission", go.id, in->id,
+            owner != 0 ? " (private)" : "");
+  instances_.push_back(std::move(in));
+  return instances_.back().get();
+}
+
+// The copy `client` should be put in: one with room (and the squad in it,
+// and the right side, for the Tuning), or a new one.
+Result<CoopServer::Instance*> CoopServer::instanceFor(const coop::Go& go, const Client& client) {
+  const bool station = go.where == coop::Go::Where::Station;
+  const MissionDef* m = station ? nullptr : content_.mission(go.id);
+  if (!station && m == nullptr) return fail(Errc::InvalidArgument, "no mission \"{}\"", go.id);
+  const bool tuning = m != nullptr && m->mode == "tuning";
+  const u32 owner = (m != nullptr && !m->shared) ? (client.squad != 0 ? client.squad : 0x80000000u | client.id) : 0;
+  // A squad mate already there: their copy, if it has room.
+  auto open = [&](const Instance& in) {
+    return in.place.station == station && in.place.id == go.id && in.owner == owner && !in.world->complete() &&
+           !in.world->failed() && in.players() < (tuning ? coop::kTeamCap : coop::kMaxPlayers);
+  };
+  if (client.squad != 0) {
+    for (const Client& c : clients_) {
+      if (c.id == client.id || c.squad != client.squad || c.instance == 0) continue;
+      for (auto& in : instances_) {
+        if (in->id == c.instance && open(*in)) return in.get();
+      }
+    }
   }
-  world_->start();
-  place_ = {.serial = place_.serial + 1, .station = station, .id = id};
-  endedFor_ = 0.0f;
-  ++stats_.placeChanges;
-  for (const Client& c : clients_) {
-    if (c.welcomed) sendPlace(c.peer);
+  if (tuning) {
+    // The side with fewer on it.
+    std::array<usize, 2> count{};
+    for (auto& in : instances_) {
+      if (in->place.id == go.id && !in->world->complete()) count[in->team & 1u] += in->players();
+    }
+    const u8 team = count[1] < count[0] ? 1 : 0;
+    for (auto& in : instances_) {
+      if (open(*in) && in->team == team) return in.get();
+    }
+    // Two linked copies, one per side.
+    auto a = openInstance(go, owner, 0);
+    if (!a) return a;
+    auto b = openInstance(go, owner, 1);
+    if (!b) return b;
+    (*a)->partner = (*b)->id;
+    (*b)->partner = (*a)->id;
+    tuningScore_ = {};
+    return team == 0 ? *a : *b;
   }
-  log::info(Category::Game, "co-op: everyone to {} \"{}\" (place {}), {} player(s)",
-            station ? "the station" : "the mission", id, place_.serial, playerCount());
+  // The fullest copy with room, so people meet.
+  Instance* best = nullptr;
+  for (auto& in : instances_) {
+    if (open(*in) && (best == nullptr || in->players() > best->players())) best = in.get();
+  }
+  if (best != nullptr) return best;
+  return openInstance(go, owner, 0);
+}
+
+void CoopServer::leaveInstance(Client& client) {
+  if (Instance* in = instance(client.instance)) {
+    in->slots[client.slot].reset();
+    if (client.slot < in->world->operatives().size()) in->world->setAbsent(client.slot);
+  }
+  client.instance = 0;
+}
+
+Status CoopServer::moveTo(Client& client, const coop::Go& go, bool withSquad) {
+  // Into a mission, the squad mates standing in the same place come too.
+  std::vector<Client*> going{&client};
+  if (withSquad && client.squad != 0 && go.where == coop::Go::Where::Mission) {
+    for (Client& c : clients_) {
+      if (&c != &client && c.welcomed && c.squad == client.squad && c.instance == client.instance &&
+          c.inSpace == client.inSpace && c.at.where != coop::Go::Where::Mission) {
+        going.push_back(&c);
+      }
+    }
+  }
+  if (go.where == coop::Go::Where::Space) {
+    for (Client* c : going) {
+      leaveInstance(*c);
+      c->inSpace = true;
+      c->at = go;
+      ++stats_.placeChanges;
+      sendPlace(*c);
+    }
+    log::info(Category::Game, "online: {} is in space", client.tag);
+    closeEmptyInstances();
+    return {};
+  }
+  for (Client* c : going) {
+    auto in = instanceFor(go, *c);
+    if (!in) return tl::unexpected(in.error());
+    Instance& dest = **in;
+    usize slot = dest.slots.size();
+    for (usize s = 0; s < dest.slots.size(); ++s) {
+      if (!dest.slots[s]) {
+        slot = s;
+        break;
+      }
+    }
+    if (slot >= dest.slots.size()) return fail(Errc::InvalidState, "\"{}\" is full", go.id);
+    // Where a mission sends them back to: the deck they launched off, or
+    // the ship over the planet they dropped to.
+    if (go.where == coop::Go::Where::Mission && c->at.where != coop::Go::Where::Mission) {
+      c->returnTo = c->inSpace || !go.fromBody.empty()
+                        ? coop::Go{.where = coop::Go::Where::Space, .fromBody = go.fromBody}
+                        : c->at;
+      if (c->inSpace || !go.fromBody.empty()) {
+        // Everyone in space sees the drop.
+        for (const Client& o : clients_) {
+          if (o.welcomed && o.inSpace && o.id != c->id) {
+            (void)host_.send(o.peer, reliable(coop::encode(coop::Beam{.tag = c->tag, .body = go.fromBody})));
+          }
+        }
+      }
+    }
+    leaveInstance(*c);
+    c->inSpace = false;
+    c->at = go;
+    c->instance = dest.id;
+    c->slot = static_cast<u8>(slot);
+    c->commands = CommandQueue{};
+    dest.slots[slot] = c->loadout;
+    if (slot >= dest.world->operatives().size()) {
+      while (dest.world->operatives().size() < slot) {
+        (void)dest.world->addPlayer(Loadout{.name = ""});
+        dest.world->setAbsent(dest.world->operatives().size() - 1);
+      }
+      (void)dest.world->addPlayer(c->loadout);
+    } else {
+      dest.world->rejoin(slot, c->loadout);
+    }
+    dest.playedHere[slot] = true;
+    dest.world->setTeam(slot, dest.team);
+    ++stats_.placeChanges;
+    sendPlace(*c);
+    log::info(Category::Game, "online: {} to {} \"{}\" copy {} as slot {}", c->tag, dest.place.station ? "station" : "mission",
+              go.id, dest.id, slot + 1);
+  }
+  closeEmptyInstances();
   return {};
 }
 
 Status CoopServer::launch(const std::string& missionId) {
-  if (!place_.station) return fail(Errc::InvalidState, "launch \"{}\": already in mission \"{}\"", missionId, place_.id);
   const MissionDef* m = content_.mission(missionId);
   if (m == nullptr) return fail(Errc::InvalidArgument, "launch: no mission \"{}\"", missionId);
-  if (!buildSite(m->layout)) return fail(Errc::Unsupported, "launch: mission \"{}\"'s site is not ported", missionId);
-  return enterPlace(false, missionId);
+  if (!siteAvailable(*m)) return fail(Errc::Unsupported, "launch: mission \"{}\"'s site is not ported", missionId);
+  for (Client& c : clients_) {
+    if (!c.welcomed || c.at.where == coop::Go::Where::Mission) continue;
+    if (Status s = moveTo(c, {.where = coop::Go::Where::Mission, .id = missionId}, false); !s) return s;
+  }
+  return {};
 }
 
-void CoopServer::sendPlace(net::Peer peer) {
-  if (Status s = host_.send(peer, reliable(coop::encode(place_))); !s) {
-    log::warn(Category::Net, "co-op: place not sent to peer {}: {}", peer.id, s.error().message);
+void CoopServer::closeEmptyInstances() {
+  // Never the last one: place() and world() always have somewhere.
+  std::erase_if(instances_, [&](const std::unique_ptr<Instance>& in) {
+    if (in->players() > 0 || instances_.size() <= 1) return false;
+    if (in->partner != 0) {
+      if (const Instance* p = instance(in->partner); p != nullptr && p->players() > 0) return false;
+    }
+    log::info(Category::Game, "online: closed \"{}\" copy {}", in->place.id, in->id);
+    return true;
+  });
+}
+
+void CoopServer::sendPlace(const Client& client) {
+  coop::Place p;
+  if (client.inSpace) {
+    p = {.serial = nextSerial_++, .station = false, .id = "space", .space = true};
+  } else if (const Instance* in = instance(client.instance)) {
+    p = in->place;
+    p.slot = client.slot;
+    p.team = in->team;
+  } else {
+    return;
   }
+  if (Status s = host_.send(client.peer, reliable(coop::encode(p))); !s) {
+    log::warn(Category::Net, "online: place not sent to {}: {}", client.tag, s.error().message);
+  }
+}
+
+void CoopServer::sendNotice(const Client& client, std::string text) {
+  (void)host_.send(client.peer, reliable(coop::encode(coop::Notice{.text = std::move(text)})));
 }
 
 void CoopServer::pumpNetwork(u32 timeoutMs) {
   for (const net::Event& e : host_.service(timeoutMs)) {
     switch (e.type) {
       case net::EventType::Connected:
-        clients_.push_back(Client{.peer = e.peer});
-        log::info(Category::Net, "co-op: peer {} connected, waiting for Hello", e.peer.id);
+        clients_.push_back(Client{.peer = e.peer, .id = nextClient_++});
+        log::info(Category::Net, "online: peer {} connected, waiting for Hello", e.peer.id);
         break;
       case net::EventType::Disconnected: dropClient(e.peer); break;
       case net::EventType::Received: onReceived(e.peer, e.packet); break;
@@ -145,18 +338,11 @@ void CoopServer::dropClient(net::Peer peer) {
   if (c == nullptr) return;
   if (c->welcomed) {
     ++stats_.left;
-    log::info(Category::Net, "co-op: {} (slot {}) left", slots_[c->slot] ? slots_[c->slot]->name : "?", c->slot + 1);
-    slots_[c->slot].reset();
-    world_->setAbsent(c->slot);
+    log::info(Category::Net, "online: {} left", c->tag);
+    leaveInstance(*c);
   }
   std::erase_if(clients_, [&](const Client& x) { return x.peer == peer; });
-  // Nobody left: back to the start, fresh, for whoever comes next.
-  if (playerCount() == 0) {
-    const bool station = desc_.startMission.empty();
-    if (Status s = enterPlace(station, station ? kHub : desc_.startMission); !s) {
-      log::error(Category::Game, "co-op: could not go back to the start: {}", s.error().message);
-    }
-  }
+  closeEmptyInstances();
 }
 
 void CoopServer::onReceived(net::Peer peer, const net::Packet& packet) {
@@ -167,6 +353,10 @@ void CoopServer::onReceived(net::Peer peer, const net::Packet& packet) {
     ++stats_.malformed;
     return;
   }
+  if (*kind != coop::Kind::Hello && !c->welcomed) {
+    ++stats_.malformed;
+    return;
+  }
   switch (*kind) {
     case coop::Kind::Hello:
       if (auto hello = coop::decodeHello(packet.bytes()); hello && !c->welcomed) onHello(*c, *hello);
@@ -174,7 +364,7 @@ void CoopServer::onReceived(net::Peer peer, const net::Packet& packet) {
       return;
     case coop::Kind::Commands: {
       auto m = coop::decodeCommands(packet.bytes());
-      if (!m || !c->welcomed) {
+      if (!m) {
         ++stats_.malformed;
         return;
       }
@@ -187,14 +377,26 @@ void CoopServer::onReceived(net::Peer peer, const net::Packet& packet) {
     }
     case coop::Kind::Launch: {
       auto m = coop::decodeLaunch(packet.bytes());
-      if (!m || !c->welcomed) {
+      if (!m) {
         ++stats_.malformed;
         return;
       }
-      log::info(Category::Game, "co-op: slot {} asks to launch \"{}\"", c->slot + 1, m->missionId);
-      if (Status s = launch(m->missionId); !s) log::info(Category::Game, "co-op: launch refused: {}", s.error().message);
+      log::info(Category::Game, "online: {} launches \"{}\"", c->tag, m->missionId);
+      if (Status s = moveTo(*c, {.where = coop::Go::Where::Mission, .id = m->missionId}); !s) {
+        sendNotice(*c, "COULD NOT LAUNCH: " + s.error().message);
+      }
       return;
     }
+    case coop::Kind::Go: {
+      auto m = coop::decodeGo(packet.bytes());
+      if (!m) {
+        ++stats_.malformed;
+        return;
+      }
+      if (Status s = moveTo(*c, *m); !s) sendNotice(*c, "COULD NOT GO THERE: " + s.error().message);
+      return;
+    }
+    case coop::Kind::Online: onOnline(*c, packet); return;
     case coop::Kind::Welcome:
     case coop::Kind::Reject:
     case coop::Kind::Place:
@@ -202,101 +404,247 @@ void CoopServer::onReceived(net::Peer peer, const net::Packet& packet) {
   }
 }
 
+// Friends, squads, ships.
+void CoopServer::onOnline(Client& client, const net::Packet& packet) {
+  const std::optional<coop::OnlineKind> kind = coop::peekOnline(packet.bytes());
+  if (!kind) {
+    ++stats_.malformed;
+    return;
+  }
+  switch (*kind) {
+    case coop::OnlineKind::Friends:
+      if (auto m = coop::decodeFriends(packet.bytes())) client.friends = std::move(m->tags);
+      return;
+    case coop::OnlineKind::Ship:
+      if (auto m = coop::decodeShip(packet.bytes()); m && client.inSpace) client.ship = *m;
+      return;
+    case coop::OnlineKind::Squad: {
+      auto m = coop::decodeSquadAction(packet.bytes());
+      if (!m) {
+        ++stats_.malformed;
+        return;
+      }
+      Client* other = findTag(m->tag);
+      switch (m->act) {
+        case coop::SquadAction::Act::Invite:
+          if (other == nullptr || other == &client) return;
+          if (!Profile::contains(other->invites, client.tag)) other->invites.push_back(client.tag);
+          sendNotice(*other, std::format("{} WANTS YOU IN THEIR SQUAD - OPEN THE SOCIAL SCREEN (F2) TO ACCEPT", client.tag));
+          sendNotice(client, std::format("SQUAD INVITE SENT TO {}", other->tag));
+          return;
+        case coop::SquadAction::Act::Accept: {
+          if (other == nullptr || !Profile::contains(client.invites, other->tag)) return;
+          std::erase(client.invites, other->tag);
+          if (other->squad == 0) other->squad = nextSquad_++;
+          client.squad = other->squad;
+          for (const Client& c : clients_) {
+            if (c.welcomed && c.squad == client.squad) sendNotice(c, std::format("{} JOINED THE SQUAD", client.tag));
+          }
+          return;
+        }
+        case coop::SquadAction::Act::Leave:
+          for (const Client& c : clients_) {
+            if (c.welcomed && c.squad == client.squad && c.id != client.id && client.squad != 0) {
+              sendNotice(c, std::format("{} LEFT THE SQUAD", client.tag));
+            }
+          }
+          client.squad = 0;
+          return;
+        case coop::SquadAction::Act::JoinFriend: {
+          if (other == nullptr || other == &client) {
+            sendNotice(client, "THEY ARE NOT ON THIS SERVER");
+            return;
+          }
+          coop::Go to = other->at;
+          if (other->inSpace) to = {.where = coop::Go::Where::Space};
+          // Into their copy: their squad's rule puts you there if you are in it.
+          if (client.squad == 0 || client.squad != other->squad) {
+            if (other->squad == 0) other->squad = nextSquad_++;
+            client.squad = other->squad;
+          }
+          if (Status s = moveTo(client, to, false); !s) sendNotice(client, "COULD NOT JOIN: " + s.error().message);
+          return;
+        }
+      }
+      return;
+    }
+    case coop::OnlineKind::Roster:
+    case coop::OnlineKind::Ships:
+    case coop::OnlineKind::Beam:
+    case coop::OnlineKind::Notice: ++stats_.malformed; return;
+  }
+}
+
 void CoopServer::onHello(Client& client, const coop::Hello& hello) {
   if (hello.version != coop::kVersion) {
     ++stats_.rejected;
-    log::warn(Category::Net, "co-op: peer {} speaks protocol {}, not {}: rejected", client.peer.id, hello.version,
+    log::warn(Category::Net, "online: peer {} speaks protocol {}, not {}: rejected", client.peer.id, hello.version,
               coop::kVersion);
     (void)host_.send(client.peer, reliable(protocol::encode(protocol::Reject{
                                       .reason = protocol::RejectReason::VersionMismatch, .serverVersion = coop::kVersion})));
     host_.disconnectAfterSending(client.peer);
     return;
   }
-  // The lowest slot nobody holds.
-  usize slot = slots_.size();
-  for (usize s = 0; s < desc_.maxPlayers; ++s) {
-    if (!slots_[s]) {
-      slot = s;
-      break;
-    }
-  }
-  if (slot >= desc_.maxPlayers) {
+  if (playerCount() >= desc_.maxPlayers) {
     ++stats_.rejected;
-    log::warn(Category::Net, "co-op: \"{}\" turned away: {} players already", hello.loadout.name, desc_.maxPlayers);
+    log::warn(Category::Net, "online: \"{}\" turned away: {} players already", hello.loadout.name, desc_.maxPlayers);
     (void)host_.send(client.peer, reliable(protocol::encode(protocol::Reject{
                                       .reason = protocol::RejectReason::ServerFull, .serverVersion = coop::kVersion})));
     host_.disconnectAfterSending(client.peer);
     return;
   }
-  Loadout loadout = hello.loadout;
-  if (loadout.name.empty()) loadout.name = std::format("OPERATIVE {}", slot + 1);
-  slots_[slot] = loadout;
-  client.slot = static_cast<u8>(slot);
+  client.loadout = hello.loadout;
+  if (client.loadout.name.empty()) client.loadout.name = std::format("OPERATIVE {}", client.id);
+  // A tag is unique on the server: a second of the same gets a number.
+  client.tag = hello.tag.empty() ? std::format("{}#{:04}", client.loadout.name, client.id % 10000) : hello.tag;
+  for (u32 n = 2; findTag(client.tag) != nullptr; ++n) client.tag = std::format("{}({})", hello.tag, n);
   client.welcomed = true;
   ++stats_.joined;
-  // A body for them: a new one at the spawn, or the one they left. In the
-  // middle of a mission a body left behind stays out until the hideout.
-  if (slot >= world_->operatives().size()) {
-    (void)world_->addPlayer(loadout);
-  } else if (place_.station || !playedHere_[slot]) {
-    world_->rejoin(slot, loadout);
+  log::info(Category::Net, "online: {} (\"{}\") joined ({} player(s))", client.tag, client.loadout.name, playerCount());
+  (void)host_.send(client.peer, reliable(coop::encode(coop::Welcome{.slot = 0, .serverTick = tick_})));
+  coop::Go start = hello.start;
+  if (start.where != coop::Go::Where::Space && start.id.empty()) {
+    start = desc_.startMission.empty() ? coop::Go{.where = coop::Go::Where::Station, .id = kHub}
+                                       : coop::Go{.where = coop::Go::Where::Mission, .id = desc_.startMission};
   }
-  playedHere_[slot] = true;
-  log::info(Category::Net, "co-op: \"{}\" joined as slot {} ({} player(s))", loadout.name, slot + 1, playerCount());
-  (void)host_.send(client.peer, reliable(coop::encode(coop::Welcome{.slot = client.slot, .serverTick = tick_})));
-  sendPlace(client.peer);
+  if (Status s = moveTo(client, start, false); !s) {
+    log::warn(Category::Game, "online: {} could not start at \"{}\": {}; the hideout instead", client.tag, start.id,
+              s.error().message);
+    (void)moveTo(client, {.where = coop::Go::Where::Station, .id = kHub}, false);
+  }
 }
 
-void CoopServer::step() {
-  ++tick_;
+void CoopServer::stepInstance(Instance& in) {
   // Each player's next command, or an idle tick.
-  std::vector<PlayerCommand> commands(world_->operatives().size(), PlayerCommand{.idle = true});
-  std::vector<u32> applied(world_->operatives().size(), 0);
-  bool everyoneSkips = playerCount() > 0;
+  std::vector<PlayerCommand> commands(in.world->operatives().size(), PlayerCommand{.idle = true});
+  std::vector<u32> applied(in.world->operatives().size(), 0);
+  bool everyoneSkips = in.players() > 0;
   for (Client& c : clients_) {
-    if (!c.welcomed || c.slot >= commands.size()) continue;
+    if (!c.welcomed || c.instance != in.id || c.slot >= commands.size()) continue;
     c.commands.tick([&](u32, const PlayerCommand& command) { commands[c.slot] = command; });
     applied[c.slot] = c.commands.lastApplied();
     everyoneSkips = everyoneSkips && c.skip;
   }
-  if (world_->cutscenePlaying() && everyoneSkips) {
-    log::info(Category::Game, "co-op: every player skipped \"{}\"", world_->cutscene());
-    world_->skipCutscene();
-  }
-  world_->step(kCoopStepSeconds, commands);
-  logEvents();
+  if (in.world->cutscenePlaying() && everyoneSkips) in.world->skipCutscene();
+  in.world->step(kCoopStepSeconds, commands);
+  logEvents(in);
 
-  if (tick_ % coop::kSnapshotEveryTicks == 0 && playerCount() > 0) {
+  if (tick_ % coop::kSnapshotEveryTicks == 0 && in.players() > 0) {
     const std::vector<std::byte> bytes =
-        coop::encode(coop::Snapshot{.placeSerial = place_.serial, .world = world_->snapshot(tick_, applied)});
+        coop::encode(coop::Snapshot{.placeSerial = in.place.serial, .world = in.world->snapshot(tick_, applied)});
     for (const Client& c : clients_) {
-      if (!c.welcomed) continue;
+      if (!c.welcomed || c.instance != in.id) continue;
       if (Status s = host_.send(c.peer, unreliable(bytes)); s) {
         ++stats_.snapshotsSent;
         stats_.snapshotBytes += bytes.size();
       }
     }
   }
+}
 
-  // The mission's end: everyone back to the hideout.
-  if (!place_.station && playerCount() > 0 && (world_->failed() || (world_->complete() && !world_->cutscenePlaying()))) {
-    endedFor_ += kCoopStepSeconds;
-    if (endedFor_ >= (world_->failed() ? kAfterFailed : kAfterComplete)) {
-      if (world_->failed()) ++stats_.missionsFailed;
-      else ++stats_.missionsCompleted;
-      if (Status s = enterPlace(true, kHub); !s) log::error(Category::Game, "co-op: {}", s.error().message);
+// The Tuning's two copies: banked notes add up for the side; five or more
+// at once wakes screamers in the other side's copy (fifteen: four); the
+// first side to the limit wins in both.
+void CoopServer::stepTuning() {
+  for (auto& in : instances_) {
+    if (in->partner == 0 || !in->world->tuning() || in->world->complete()) continue;
+    const i32 banked = in->world->takeBanked();
+    if (banked <= 0) continue;
+    Instance* other = instance(in->partner);
+    tuningScore_[in->team & 1u] += banked;
+    const i32 screamers = banked >= 15 ? 4 : banked >= 5 ? 1 : 0;
+    if (screamers > 0 && other != nullptr) other->world->sendScreamers(screamers);
+    const i32 limit = in->world->mission().scoreLimit;
+    for (Instance* x : {in.get(), other}) {
+      if (x == nullptr) continue;
+      x->world->setTeamScores(tuningScore_);
+      if (tuningScore_[in->team & 1u] >= limit) x->world->endMatch(in->team == 0 ? "THE BLUE SIDE" : "THE GOLD SIDE");
     }
   }
+}
+
+void CoopServer::step() {
+  ++tick_;
+  for (auto& in : instances_) stepInstance(*in);
+  stepTuning();
+  // A mission's end: its players back where they came from.
+  for (auto& inPtr : instances_) {
+    Instance& in = *inPtr;
+    if (in.place.station || in.players() == 0) continue;
+    const bool ended = in.world->failed() || (in.world->complete() && !in.world->cutscenePlaying());
+    if (!ended) continue;
+    in.endedFor += kCoopStepSeconds;
+    if (in.endedFor < (in.world->failed() ? kAfterFailed : kAfterComplete) + (in.world->winner().empty() ? 0.0f : 4.0f)) {
+      continue;
+    }
+    if (in.world->failed()) ++stats_.missionsFailed;
+    else ++stats_.missionsCompleted;
+    for (Client& c : clients_) {
+      if (!c.welcomed || c.instance != in.id) continue;
+      coop::Go back = c.returnTo;
+      if (back.where == coop::Go::Where::Mission || (back.where == coop::Go::Where::Station && back.id.empty())) {
+        back = {.where = coop::Go::Where::Station, .id = kHub};
+      }
+      if (Status s = moveTo(c, back, false); !s) log::error(Category::Game, "online: {}", s.error().message);
+    }
+  }
+  closeEmptyInstances();
+  if (tick_ % coop::kTickRate == 0) sendRosters();
+  if (tick_ % 6 == 0) sendShips();
   host_.flush();
 }
 
-void CoopServer::logEvents() {
-  for (const MissionEvent& e : world_->takeEvents()) {
+void CoopServer::sendRosters() {
+  coop::Roster base;
+  for (const Client& c : clients_) {
+    if (!c.welcomed) continue;
+    std::string where = c.inSpace ? std::string("IN SPACE") : c.at.id;
+    if (!c.inSpace) {
+      if (c.at.where == coop::Go::Where::Station) {
+        where = c.at.id == "cradle" ? "THE CRADLE" : c.at.id == "kourou" ? "KOUROU" : c.at.id;
+      } else if (const MissionDef* m = content_.mission(c.at.id)) {
+        where = m->name;
+      }
+    }
+    base.players.push_back({.tag = c.tag, .where = where, .squad = c.squad, .inSpace = c.inSpace});
+  }
+  for (const Client& c : clients_) {
+    if (!c.welcomed) continue;
+    coop::Roster r = base;
+    r.you = c.tag;
+    r.squad = c.squad;
+    r.invites = c.invites;
+    (void)host_.send(c.peer, reliable(coop::encode(r)));
+  }
+}
+
+void CoopServer::sendShips() {
+  coop::Ships all;
+  for (const Client& c : clients_) {
+    if (c.welcomed && c.inSpace) {
+      all.ships.push_back({.tag = c.tag, .shipId = c.ship.shipId, .pos = c.ship.pos, .yaw = c.ship.yaw});
+    }
+  }
+  if (all.ships.size() < 2) return;
+  for (const Client& c : clients_) {
+    if (!c.welcomed || !c.inSpace) continue;
+    coop::Ships others;
+    for (const coop::ShipSeen& s : all.ships) {
+      if (s.tag != c.tag) others.ships.push_back(s);
+    }
+    (void)host_.send(c.peer, unreliable(coop::encode(others)));
+  }
+}
+
+void CoopServer::logEvents(Instance& in) {
+  for (const MissionEvent& e : in.world->takeEvents()) {
     switch (e.kind) {
-      case MissionEvent::Kind::ObjectiveDone: log::info(Category::Game, "co-op: objective done: {}", e.text); break;
-      case MissionEvent::Kind::MissionComplete: log::info(Category::Game, "co-op: mission \"{}\" complete", place_.id); break;
-      case MissionEvent::Kind::MissionFailed: log::info(Category::Game, "co-op: mission \"{}\" failed", place_.id); break;
-      case MissionEvent::Kind::PlayerOut: log::info(Category::Game, "co-op: slot {} is out", e.player + 1); break;
+      case MissionEvent::Kind::ObjectiveDone: log::info(Category::Game, "online: objective done: {}", e.text); break;
+      case MissionEvent::Kind::MissionComplete:
+        log::info(Category::Game, "online: \"{}\" copy {} complete{}", in.place.id, in.id,
+                  e.text.empty() ? std::string() : " - won by " + e.text);
+        break;
+      case MissionEvent::Kind::MissionFailed: log::info(Category::Game, "online: \"{}\" copy {} failed", in.place.id, in.id); break;
       default: break;
     }
   }
@@ -345,9 +693,12 @@ void CoopClient::pumpNetwork() {
   for (const net::Event& e : host_.service(0)) {
     switch (e.type) {
       case net::EventType::Connected:
-        if (Status s = host_.send(server_, reliable(coop::encode(coop::Hello{.loadout = desc_.loadout}))); !s) {
+        if (Status s = host_.send(server_, reliable(coop::encode(coop::Hello{
+                                               .loadout = desc_.loadout, .tag = desc_.tag, .start = desc_.start})));
+            !s) {
           log::error(Category::Net, "co-op: Hello not sent: {}", s.error().message);
         }
+        if (!desc_.friends.empty()) setFriends(desc_.friends);
         break;
       case net::EventType::Disconnected:
         if (state_ != CoopState::Rejected) {
@@ -414,14 +765,78 @@ void CoopClient::onReceived(const net::Packet& packet) {
       newest_ = std::move(*m);
       return;
     }
+    case coop::Kind::Online: onOnline(packet); return;
     case coop::Kind::Hello:
     case coop::Kind::Commands:
+    case coop::Kind::Go:
     case coop::Kind::Launch: ++stats_.malformed; return;  // a client's words, not the server's
   }
 }
 
+void CoopClient::onOnline(const net::Packet& packet) {
+  const std::optional<coop::OnlineKind> kind = coop::peekOnline(packet.bytes());
+  if (!kind) {
+    ++stats_.malformed;
+    return;
+  }
+  switch (*kind) {
+    case coop::OnlineKind::Roster:
+      if (auto m = coop::decodeRoster(packet.bytes())) roster_ = std::move(*m);
+      return;
+    case coop::OnlineKind::Ships:
+      if (auto m = coop::decodeShips(packet.bytes())) ships_ = std::move(m->ships);
+      return;
+    case coop::OnlineKind::Beam:
+      if (auto m = coop::decodeBeam(packet.bytes())) beams_.push_back(std::move(*m));
+      return;
+    case coop::OnlineKind::Notice:
+      if (auto m = coop::decodeNotice(packet.bytes())) {
+        log::info(Category::Net, "online: {}", m->text);
+        notices_.push_back(std::move(m->text));
+      }
+      return;
+    case coop::OnlineKind::Friends:
+    case coop::OnlineKind::Squad:
+    case coop::OnlineKind::Ship: ++stats_.malformed; return;
+  }
+}
+
+void CoopClient::requestGo(const coop::Go& go) {
+  if (state_ == CoopState::Connecting || state_ == CoopState::Rejected || state_ == CoopState::Disconnected) return;
+  if (Status s = host_.send(server_, reliable(coop::encode(go))); !s) {
+    log::warn(Category::Net, "online: go request not sent: {}", s.error().message);
+  }
+  host_.flush();
+}
+
+void CoopClient::sendShip(const coop::Ship& ship) {
+  if (!place_.space || ticks_ - lastShipTick_ < 6) return;
+  lastShipTick_ = ticks_;
+  (void)host_.send(server_, unreliable(coop::encode(ship)));
+}
+
+void CoopClient::setFriends(std::vector<std::string> tags) {
+  desc_.friends = std::move(tags);
+  if (state_ == CoopState::Connecting && !server_.valid()) return;
+  (void)host_.send(server_, reliable(coop::encode(coop::Friends{.tags = desc_.friends})));
+}
+
+void CoopClient::squad(coop::SquadAction::Act act, const std::string& tag) {
+  (void)host_.send(server_, reliable(coop::encode(coop::SquadAction{.act = act, .tag = tag})));
+  host_.flush();
+}
+
 // The replica of a place: the same site and physics, our body only.
 void CoopClient::buildPlace(const coop::Place& place) {
+  if (place.space) {  // in the ship: nothing to build
+    pending_.reset();
+    pendingPlace_ = place;
+    pendingReady_ = true;
+    log::info(Category::Game, "online: out in space");
+    if (world_ == nullptr && state_ != CoopState::Playing) adoptPlace();
+    return;
+  }
+  const u8 slot = place.slot;  // ours there (slot_ stays the current place's until adoptPlace)
   const std::optional<MissionDef> def = placeDef(content_, place.station, place.id);
   if (!def) {
     state_ = CoopState::Disconnected;
@@ -430,8 +845,8 @@ void CoopClient::buildPlace(const coop::Place& place) {
     host_.disconnect(server_);
     return;
   }
-  std::vector<Loadout> loadouts(slot_ + 1u, Loadout{.name = ""});
-  loadouts[slot_] = desc_.loadout;
+  std::vector<Loadout> loadouts(slot + 1u, Loadout{.name = ""});
+  loadouts[slot] = desc_.loadout;
   auto world = MissionWorld::create(*def, content_, jobs_, loadouts);
   if (!world) {
     state_ = CoopState::Disconnected;
@@ -440,19 +855,26 @@ void CoopClient::buildPlace(const coop::Place& place) {
     host_.disconnect(server_);
     return;
   }
-  (*world)->makeReplica(slot_);
+  (*world)->makeReplica(slot);
   pending_ = std::move(*world);
   pendingPlace_ = place;
+  pendingReady_ = true;
   log::info(Category::Game, "co-op: the server moved everyone to {} \"{}\" (place {})",
             place.station ? "the station" : "the mission", place.id, place.serial);
-  if (world_ == nullptr) adoptPlace();  // the first place: nothing to hand over
+  if (world_ == nullptr && state_ != CoopState::Playing) adoptPlace();  // the first place: nothing to hand over
 }
 
 void CoopClient::adoptPlace() {
-  if (pending_ == nullptr) return;
+  if (!pendingReady_) return;
+  pendingReady_ = false;
   world_ = std::move(pending_);
   place_ = pendingPlace_;
   if (newest_ && newest_->placeSerial != place_.serial) newest_.reset();
+  if (world_ == nullptr) {  // space
+    state_ = CoopState::Playing;
+    return;
+  }
+  slot_ = place_.slot;
   const Operative& me = world_->operative(slot_);
   serverBody_ = {.feet = me.feet, .motor = me.motor.state()};
   prediction_.reset(serverBody_);
@@ -477,6 +899,7 @@ void CoopClient::applyNewestSnapshot() {
 }
 
 void CoopClient::step(const PlayerCommand& command, bool skip) {
+  ++ticks_;
   pumpNetwork();
   if (state_ != CoopState::Playing || world_ == nullptr) {
     host_.flush();
