@@ -157,6 +157,7 @@ class CoopServer {
     CommandQueue commands;
     u32 newestSkipSeq = 0;
     bool skip = false;
+    u32 viewTick = 0;  // the server tick of the world they last saw (lag compensation)
   };
 
   CoopServer(const ContentLibrary& content, JobSystem* jobs, net::Host host, const CoopServerDesc& desc)

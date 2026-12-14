@@ -283,6 +283,7 @@ std::vector<std::byte> encode(const Commands& message) {
   net::BitWriter out = begin(Kind::Commands);
   out.writeU32(message.newestSeq);
   out.writeBool(message.skip);
+  out.writeU32(message.viewTick);
   // The newest few: the packet's job is to carry what is not acknowledged yet.
   const usize count = std::min<usize>(message.commands.size(), kMaxCommandsPerPacket);
   out.writeVarU32(static_cast<u32>(count));
@@ -430,6 +431,7 @@ std::optional<Commands> decodeCommands(std::span<const std::byte> packet) {
   Commands m;
   m.newestSeq = in->readU32();
   m.skip = in->readBool();
+  m.viewTick = in->readU32();
   const auto count = readCount(*in, kMaxCommandsPerPacket);
   if (!count || *count == 0) return std::nullopt;
   m.commands.reserve(*count);

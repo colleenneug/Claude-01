@@ -84,6 +84,7 @@
 #include "playground/platform/Input.h"
 
 #include <array>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -349,6 +350,11 @@ class MissionWorld {
   // While a cutscene plays the world goes on, but nobody takes input,
   // nothing lands on a player, nothing is picked up and the radio waits.
   void step(f32 dt, std::span<const PlayerCommand> commands);
+  // Lag compensation (a server's): keep where every Cyber was for the last
+  // `ticks` steps, and resolve `player`'s shots this step against where they
+  // stood `ticksBack` steps ago, as that player saw them.
+  void keepHistory(u32 ticks) { historyLimit_ = ticks; }
+  void setRewind(usize player, u32 ticksBack);
   void step(f32 dt, const PlayerCommand& command) { step(dt, std::span<const PlayerCommand>(&command, 1)); }
 
   // The cutscene the world is holding still for ("" none). It ends when its
@@ -527,6 +533,10 @@ class MissionWorld {
                    bool boss = false, f32 hpMult = 1.0f);
   void spawnWaves();
   void pvpShot(usize shooter, glm::vec3 eye, glm::vec3 dir, const Weapon& w);
+  // Moves every Cyber to where it was `ticksBack` steps ago (lag
+  // compensation); returns where they are now, to put them back.
+  [[nodiscard]] std::vector<glm::vec3> rewindHostiles(u32 ticksBack);
+  void restoreHostiles(const std::vector<glm::vec3>& now);
   void pvpRespawn(usize player);
   void updateTuning(f32 dt);
   [[nodiscard]] glm::vec3 ringSpawn(f32 fraction);
@@ -582,6 +592,9 @@ class MissionWorld {
   i32 bossIndex_ = -1;
   u32 lootRng_ = 0x2545F491u;
   f32 worldSpawnT_ = 0.0f;
+  u32 historyLimit_ = 0;
+  std::deque<std::vector<glm::vec3>> history_;  // newest last: each step's Cyber positions
+  std::vector<u32> rewind_;                     // per player, this step
   std::array<i32, 2> teamScore_{};
   i32 bankedPending_ = 0;
   f32 refillT_ = 0.0f;

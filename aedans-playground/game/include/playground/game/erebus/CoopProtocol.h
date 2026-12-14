@@ -48,7 +48,8 @@
 
 namespace playground::game::erebus::coop {
 
-inline constexpr u16 kVersion = 1004;  // not the 2D playfield's (protocol::kVersion)
+inline constexpr u16 kVersion = 1005;
+inline constexpr u32 kMaxRewindTicks = 36;  // lag compensation looks back at most 300 ms  // not the 2D playfield's (protocol::kVersion)
 inline constexpr u16 kDefaultPort = protocol::kDefaultPort;
 inline constexpr u16 kDiscoveryPort = protocol::kDefaultPort + 1;  // LAN discovery (net/Discovery.h), every server
 inline constexpr u32 kTickRate = protocol::kTickRate;  // 120
@@ -157,6 +158,7 @@ struct Commands {
   u32 newestSeq = 0;                     // commands.back() is this one
   std::vector<PlayerCommand> commands;  // oldest first; 1..kMaxCommandsPerPacket
   bool skip = false;                     // holding skip on the cutscene
+  u32 viewTick = 0;                      // the server tick of the world the player is looking at (lag compensation)
 };
 
 struct Snapshot {

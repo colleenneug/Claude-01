@@ -560,6 +560,12 @@ void MissionWorld::step(f32 dt, std::span<const PlayerCommand> commands) {
     updateProjectiles(dt);
   }
   updateHostiles(dt);
+  if (historyLimit_ > 0) {
+    std::vector<glm::vec3> at(hostiles_.size());
+    for (usize h = 0; h < hostiles_.size(); ++h) at[h] = hostiles_[h].pos;
+    history_.push_back(std::move(at));
+    while (history_.size() > historyLimit_) history_.pop_front();
+  }
   if (site_.openWorld) updateOpenWorld(dt);
   if (tuning() && !complete_) updateTuning(dt);
   updateHealth(dt);
@@ -775,7 +781,11 @@ void MissionWorld::updateWeapons(f32 dt, std::span<const PlayerCommand> commands
       w->cooldown = w->fireInterval;
       continue;
     }
+    // Lag compensation: the round meets the Cybers where this player saw them.
+    const u32 back = i < rewind_.size() ? rewind_[i] : 0;
+    const std::vector<glm::vec3> now = back > 0 ? rewindHostiles(back) : std::vector<glm::vec3>{};
     w->fire(eye, dir, colliders_, hostiles_, shotBuffer_);
+    if (back > 0) restoreHostiles(now);
     for (const ShotResult& shot : shotBuffer_) {
       emit({.kind = MissionEvent::Kind::Impact, .at = shot.point, .amount = shot.hitHostile ? 1.0f : 0.0f});
       if (shot.hitHostile) {
@@ -1981,6 +1991,34 @@ void MissionWorld::updateTuning(f32 dt) {
   if (up >= static_cast<i32>(waveTotal_)) return;
   const WaveSpawn& w = mission_.waves[(lcg(lootRng_) >> 8) % mission_.waves.size()];
   if (const EnemyType* t = content_.enemy(w.enemyId)) addHostile(*t, ringSpawn(0.38f), "");
+}
+
+}  // namespace playground::game::erebus
+
+namespace playground::game::erebus {
+
+// ------------------------------------------------------- lag compensation
+
+void MissionWorld::setRewind(usize player, u32 ticksBack) {
+  if (rewind_.size() < players_.size()) rewind_.resize(players_.size(), 0);
+  if (player < rewind_.size()) rewind_[player] = std::min(ticksBack, historyLimit_);
+}
+
+std::vector<glm::vec3> MissionWorld::rewindHostiles(u32 ticksBack) {
+  std::vector<glm::vec3> now(hostiles_.size());
+  for (usize h = 0; h < hostiles_.size(); ++h) now[h] = hostiles_[h].pos;
+  if (history_.empty()) return now;
+  const usize back = std::min<usize>(ticksBack, history_.size());
+  const std::vector<glm::vec3>& then = history_[history_.size() - back];
+  for (usize h = 0; h < hostiles_.size() && h < then.size(); ++h) {
+    // A Cyber that was not there yet, or has died since, is not moved.
+    if (hostiles_[h].blocksShots()) hostiles_[h].pos = then[h];
+  }
+  return now;
+}
+
+void MissionWorld::restoreHostiles(const std::vector<glm::vec3>& now) {
+  for (usize h = 0; h < hostiles_.size() && h < now.size(); ++h) hostiles_[h].pos = now[h];
 }
 
 }  // namespace playground::game::erebus

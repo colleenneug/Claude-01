@@ -256,3 +256,69 @@ TEST_CASE("the Tuning: a Cyber's notes, banked at the tap; alone, the limit ends
   (*other)->sendScreamers(4);
   CHECK((*other)->hostiles().size() == before + 4);
 }
+
+TEST_CASE("lag compensation: a shot meets the Cyber where the player saw it, not where it has gone") {
+  const MissionDef* m = library().mission("kourou_salt_pan");
+  REQUIRE(m != nullptr);
+  auto makeWorld = [&] {
+    auto w = MissionWorld::create(*m, library());
+    REQUIRE(w.has_value());
+    (*w)->keepHistory(coop::kMaxRewindTicks);
+    (*w)->start();
+    (*w)->skipCutscene();
+    return std::move(*w);
+  };
+  auto lagged = makeWorld();
+  auto plain = makeWorld();
+  // Stand near the first Cyber so they all come on.
+  for (MissionWorld* w : {lagged.get(), plain.get()}) {
+    const glm::vec3 near = w->hostiles()[0].pos;
+    w->teleport({near.x * 0.6f, 0.0f, near.z * 0.6f});
+  }
+  // Both run the same: the Cybers come on.
+  usize target = 0;
+  glm::vec3 then{0.0f};
+  bool moved = false;
+  for (int round = 0; round < 40 && !moved; ++round) {
+    for (int t = 0; t < 30; ++t) {
+      lagged->step(1.0f / 120.0f, PlayerCommand{});
+      plain->step(1.0f / 120.0f, PlayerCommand{});
+    }
+    std::vector<glm::vec3> before;
+    for (const Hostile& h : lagged->hostiles()) before.push_back(h.pos);
+    for (int t = 0; t < 36; ++t) {
+      lagged->step(1.0f / 120.0f, PlayerCommand{});
+      plain->step(1.0f / 120.0f, PlayerCommand{});
+    }
+    // The one that has walked furthest since.
+    f32 best = 0.0f;
+    for (usize h = 0; h < lagged->hostiles().size() && h < before.size(); ++h) {
+      if (!lagged->hostiles()[h].blocksShots()) continue;
+      const f32 d = glm::length(lagged->hostiles()[h].pos - before[h]);
+      if (d > best) {
+        best = d;
+        target = h;
+        then = before[h];
+      }
+    }
+    moved = best > 1.0f;
+  }
+  REQUIRE(moved);  // it has walked well clear of where it stood 36 ticks ago
+  REQUIRE(lagged->operative(0).weapon() != nullptr);
+  const f32 hp = lagged->hostiles()[target].hp;
+  const f32 height = lagged->hostiles()[target].type->height;
+  auto aimAt = [&](const MissionWorld& w) {
+    const glm::vec3 to = then + glm::vec3(0.0f, height * 0.5f, 0.0f) - w.operative(0).eye();
+    return PlayerCommand{.yaw = std::atan2(to.z, to.x), .pitch = std::asin(glm::normalize(to).y), .fire = true};
+  };
+  // Shot at where it was, 36 ticks ago: with the rewind, a hit...
+  lagged->setRewind(0, 36);
+  const PlayerCommand a = aimAt(*lagged);
+  lagged->step(1.0f / 120.0f, a);
+  CHECK(lagged->hostiles()[target].hp < hp);
+  // ...without it, a miss on empty ground.
+  const f32 plainHp = plain->hostiles()[target].hp;
+  const PlayerCommand b = aimAt(*plain);
+  plain->step(1.0f / 120.0f, b);
+  CHECK(plain->hostiles()[target].hp == doctest::Approx(plainHp));
+}

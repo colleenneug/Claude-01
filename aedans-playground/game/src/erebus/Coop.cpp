@@ -151,6 +151,7 @@ Result<CoopServer::Instance*> CoopServer::openInstance(const coop::Go& go, u32 o
   auto in = std::make_unique<Instance>();
   in->id = nextInstance_++;
   in->world = std::move(*world);
+  in->world->keepHistory(coop::kMaxRewindTicks);
   in->world->start();
   in->place = {.serial = nextSerial_++, .station = station, .id = go.id, .instance = in->id, .team = team};
   in->owner = owner;
@@ -396,6 +397,7 @@ void CoopServer::onReceived(net::Peer peer, const net::Packet& packet) {
       if (m->newestSeq >= c->newestSkipSeq) {  // an older packet's vote is out of date
         c->newestSkipSeq = m->newestSeq;
         c->skip = m->skip;
+        c->viewTick = m->viewTick;
       }
       return;
     }
@@ -556,6 +558,10 @@ void CoopServer::stepInstance(Instance& in) {
     if (!c.welcomed || c.instance != in.id || c.slot >= commands.size()) continue;
     c.commands.tick([&](u32, const PlayerCommand& command) { commands[c.slot] = command; });
     applied[c.slot] = c.commands.lastApplied();
+    // What they were looking at: the snapshot they had, and the replica's
+    // easing towards it (a few ticks more).
+    const u32 behind = c.viewTick > 0 && c.viewTick <= tick_ ? tick_ - c.viewTick + 3 : 0;
+    in.world->setRewind(c.slot, std::min(behind, coop::kMaxRewindTicks));
     everyoneSkips = everyoneSkips && c.skip;
   }
   if (in.world->cutscenePlaying() && everyoneSkips) in.world->skipCutscene();
@@ -967,7 +973,7 @@ void CoopClient::sendCommands(bool skip) {
   const u32 first = std::max(prediction_.lastAcked() + 1, seq_ >= coop::kMaxCommandsPerPacket
                                                               ? seq_ - coop::kMaxCommandsPerPacket + 1
                                                               : 1u);
-  coop::Commands message{.newestSeq = seq_, .commands = prediction_.inputsSince(first), .skip = skip};
+  coop::Commands message{.newestSeq = seq_, .commands = prediction_.inputsSince(first), .skip = skip, .viewTick = appliedTick_};
   if (message.commands.empty()) return;
   if (Status s = host_.send(server_, unreliable(coop::encode(message))); !s) {
     log::debug(Category::Net, "co-op: commands not sent: {}", s.error().message);
