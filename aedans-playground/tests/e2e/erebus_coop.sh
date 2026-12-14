@@ -65,12 +65,13 @@ done
 killsA=$(echo "$summaryA" | sed -n 's/.*, \([0-9]*\) kill(s)$/\1/p')
 killsB=$(echo "$summaryB" | sed -n 's/.*, \([0-9]*\) kill(s)$/\1/p')
 [ -n "$killsA" ] && [ -n "$killsB" ] && [ $((killsA + killsB)) -eq 12 ] || { echo "FAIL: kills $killsA + $killsB, expected 12"; exit 1; }
-grep -q 'joined as slot 1' "$LOG.server.log" || { echo "FAIL: nobody joined as slot 1"; exit 1; }
-grep -q 'joined as slot 2' "$LOG.server.log" || { echo "FAIL: nobody joined as slot 2"; exit 1; }
-grep -q 'asks to launch "tutorial_earth"' "$LOG.server.log" || { echo "FAIL: no launch from THE PAD"; exit 1; }
-grep -q 'everyone to the mission "tutorial_earth"' "$LOG.server.log" || { echo "FAIL: the squad never went to Mission 1"; exit 1; }
-grep -q 'mission "tutorial_earth" complete' "$LOG.server.log" || { echo "FAIL: the server never saw Mission 1 complete"; exit 1; }
-grep -q 'everyone to the station "kourou" (place 3)' "$LOG.server.log" || { echo "FAIL: the squad was not brought back to the hideout"; exit 1; }
+grep -q 'as slot 1' "$LOG.server.log" || { echo "FAIL: nobody joined as slot 1"; exit 1; }
+grep -q 'as slot 2' "$LOG.server.log" || { echo "FAIL: nobody joined as slot 2"; exit 1; }
+grep -q 'launches "tutorial_earth"' "$LOG.server.log" || { echo "FAIL: no launch from THE PAD"; exit 1; }
+[ "$(grep -c 'to mission "tutorial_earth" copy' "$LOG.server.log")" -ge 2 ] || { echo "FAIL: the two never went to Mission 1"; exit 1; }
+[ "$(grep -o 'to mission "tutorial_earth" copy [0-9]*' "$LOG.server.log" | sort -u | wc -l)" -eq 1 ] || { echo "FAIL: the two played different copies of Mission 1"; exit 1; }
+grep -qE '"tutorial_earth" copy [0-9]+ complete' "$LOG.server.log" || { echo "FAIL: the server never saw Mission 1 complete"; exit 1; }
+[ "$(grep -c 'to station "kourou" copy' "$LOG.server.log")" -ge 4 ] || { echo "FAIL: the two were not brought back to the hideout"; exit 1; }
 grep -q '1 mission(s) completed, 0 failed' "$LOG.server.log" || { echo "FAIL: the server's count is off"; exit 1; }
 grep -q '2 joined, 2 left, 0 rejected, 0 malformed' "$LOG.server.log" || { echo "FAIL: joins and leaves are off"; exit 1; }
 grep -q 'co-op server stopping: interrupted' "$LOG.server.log" || { echo "FAIL: Ctrl+C did not stop the server"; exit 1; }

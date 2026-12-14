@@ -36,7 +36,7 @@ port=$(sed -n 's/.*listening on UDP port \([0-9]*\).*/\1/p' "$LOG.server.log" | 
 env -u DISPLAY -u WAYLAND_DISPLAY "$APP" --connect "127.0.0.1:$port" --scene erebus --headless \
   --log-file "$LOG.bot.log" >"$LOG.bot.out" 2>&1 &
 bot=$!
-for t in $(seq 1 80); do grep -q 'joined as slot 1' "$LOG.server.log" 2>/dev/null && break; sleep 0.25; done
+for t in $(seq 1 80); do grep -q 'as slot 1' "$LOG.server.log" 2>/dev/null && break; sleep 0.25; done
 
 # A record of our own, as the game saves them.
 mkdir -p "$LOG.saves"
@@ -58,7 +58,7 @@ summary=$(grep 'erebus co-op:' "$LOG.client.log" | sed 's/.*erebus co-op: //')
 echo "client exit $client; server exit $serverCode; client: $summary"
 [ "$client" -eq 0 ] || { echo "FAIL: the game exited $client"; tail -20 "$LOG.client.log"; exit 1; }
 [ "$serverCode" -eq 0 ] || { echo "FAIL: the server exited $serverCode"; tail -20 "$LOG.server.log"; exit 1; }
-grep -q 'co-op: welcomed as slot 2' "$LOG.client.log" || { echo "FAIL: not welcomed as slot 2"; exit 1; }
+grep -q 'co-op: welcomed as slot' "$LOG.client.log" || { echo "FAIL: not welcomed"; exit 1; }
 grep -q 'the server moved everyone to the mission "tutorial_earth"' "$LOG.client.log" || { echo "FAIL: not put in Mission 1"; exit 1; }
 grep -qE 'mission scene: (tutorial_earth|station_kourou) ran' "$LOG.client.log" || { echo "FAIL: no place was drawn"; exit 1; }
 if grep -q 'mission "tutorial_earth" complete: ' "$LOG.client.log"; then
@@ -68,5 +68,5 @@ fi
 snapshots=$(echo "$summary" | sed -n 's/.*, \([0-9]*\) snapshots.*/\1/p')
 [ -n "$snapshots" ] && [ "$snapshots" -ge 50 ] || { echo "FAIL: $snapshots snapshots, expected at least 50"; exit 1; }
 grep -q 'clean exit' "$LOG.client.log" || { echo "FAIL: no clean exit"; exit 1; }
-grep -q '"Tester" joined as slot 2' "$LOG.server.log" || { echo "FAIL: the server did not see the record join"; exit 1; }
+grep -q '("Tester") joined' "$LOG.server.log" || { echo "FAIL: the server did not see the record join"; exit 1; }
 echo "PASS"

@@ -33,7 +33,9 @@ Pit and the Sump (PvP) and the Tuning, LAN discovery and auto-hosting
 (`--peer`, `--find-peers`: a full server sends players on), leaving online
 missions, and lag compensation. New suites `erebus_space_tests`,
 `erebus_posts_tests`, `erebus_online_tests` (including a whole-journey test:
-HOME to space to a planet). How to play: `PLAYING_EREBUS.md`.
+HOME to space to a planet). How to play: `PLAYING_EREBUS.md`. Verified:
+a clean rebuild (debug, 0 warnings) and `xvfb-run -a ctest --preset debug
+-j1`, **50/50**. Not yet built with MSVC or run on a real GPU.
 
 **Before that: the Erebus Cradle port, Part 3, stage 1**: every
 campaign mission and side contract after HOME is playable. Expeditions
