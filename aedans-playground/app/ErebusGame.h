@@ -175,6 +175,7 @@ class ErebusGame final : public Scene {
   usize talkIndex_ = 0;
   std::vector<std::string> heardOut_;    // everyone listened to all the way through
   std::vector<std::string> bountiesReady_;  // came good on the last mission
+  bool leftEarly_ = false;                  // the last mission was left by choice
 
   std::optional<ClientOptions> coopAddress_;
   std::unique_ptr<game::erebus::CoopClient> coop_;  // place_ draws its world: ~ErebusGame drops place_ first

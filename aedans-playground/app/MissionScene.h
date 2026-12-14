@@ -30,6 +30,8 @@
 // =============================================================================
 
 #include "Scene.h"
+#include "Quality.h"
+#include "ViewModel.h"
 
 #include "playground/game/erebus/Sounds.h"
 
@@ -90,6 +92,8 @@ class MissionScene final : public Scene {
 
   // Over: complete and its closing scene done, or failed and the news read.
   [[nodiscard]] bool finished() const noexcept;
+  // Left by choice (Escape, then Y): not cleared, but what was done is kept.
+  [[nodiscard]] bool leftEarly() const noexcept { return left_; }
   [[nodiscard]] const game::erebus::MissionWorld& world() const noexcept { return *world_; }
   // Which of the world's players is you (0, or a co-op client's slot).
   [[nodiscard]] usize localPlayer() const noexcept { return local_; }
@@ -162,6 +166,19 @@ class MissionScene final : public Scene {
   };
   std::vector<Spark> sparks_;
   f32 muzzle_ = 0.0f;       // the flash at your gun, fading
+  ViewModelMeshes viewModel_;
+  f32 aim_ = 0.0f;          // 0 hip .. 1 down the sights (the right mouse button)
+  f32 recoil_ = 0.0f, bobT_ = 0.0f;
+  glm::vec2 sway_{0.0f};
+  f32 lastYaw_ = 0.0f, lastPitch_ = 0.0f;
+  [[nodiscard]] f32 fieldOfView() const noexcept;  // narrower down the sights, far narrower through a scope
+  [[nodiscard]] bool scoped() const noexcept;
+  // Escape in a mission: "LEAVE THE MISSION?" (main.cpp's leave confirm).
+  bool leaveConfirm_ = false, left_ = false;
+  [[nodiscard]] bool canLeave() const noexcept;
+  f32 qualityNoteT_ = 0.0f;
+  void drawRadar(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawLeaveConfirm(render::OverlayList& overlay, glm::vec2 screen) const;
   f32 endedFor_ = 0.0f;     // seconds since the mission failed
 
   // For the summary line.

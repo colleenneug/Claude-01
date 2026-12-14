@@ -57,6 +57,7 @@ Result<std::unique_ptr<MissionScene>> MissionScene::create(render::Renderer& ren
 MissionScene::~MissionScene() {
   window_.setCursorCaptured(false);
   if (unitBox_.valid()) renderer_.destroyMesh(unitBox_);
+  viewModel_.destroy(renderer_);
   if (terrain_.valid()) renderer_.destroyMesh(terrain_);
   if (audio_ != nullptr) audio_->stopLoops();
 }
@@ -110,6 +111,7 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   auto box = renderer_.createMesh(render::box(1.0f, 1.0f, 1.0f), "erebus unit box");
   if (!box) return tl::unexpected(std::move(box.error()));
   unitBox_ = *box;
+  if (Status s = viewModel_.create(renderer_); !s) return s;
   // An arena's floor is ground, not a slab: Erebus Cradle's terrain plane,
   // half a metre a square (Level::build).
   for (const erebus::Part& part : site.parts) {
@@ -241,7 +243,12 @@ void MissionScene::handleEvents(u64 tick) {
         break;
       case Kind::Shot:
         ++shotsFired_;
-        if (event.player == local_) muzzle_ = 1.0f;
+        if (event.player == local_) {
+          muzzle_ = 1.0f;
+          if (const erebus::WeaponDef* w = content_->weapon(event.weaponId)) {
+            recoil_ = std::min(1.0f, recoil_ + 0.35f + w->damage * static_cast<f32>(w->pellets) * 0.0016f);
+          }
+        }
         if (const erebus::WeaponDef* w = content_->weapon(event.weaponId)) {
           if (event.player == local_) sfx(erebus::fireSound(w->shape), 0.8f);
           else sfxAt(erebus::fireSound(w->shape), event.at, 0.7f);
@@ -358,6 +365,25 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
     world_->step(dt, readCommand(input));
   }
   muzzle_ = std::max(0.0f, muzzle_ - dt * 12.0f);
+  {
+    // Down the sights while the right button is held (main.cpp: eased at 10/s);
+    // the gun lags a turn and settles (Game::update's sway), bobs a stride.
+    const erebus::Operative& me = world_->operative(local_);
+    const bool aiming = window_.cursorCaptured() && input.down(platform::MouseButton::Right) && !cutscene_.active() &&
+                        me.up() && me.weapon() != nullptr;
+    aim_ += ((aiming ? 1.0f : 0.0f) - aim_) * std::min(1.0f, dt * 10.0f);
+    recoil_ = std::max(0.0f, recoil_ - dt * 4.5f);
+    const glm::vec3 v = me.motor.velocity();
+    const f32 planar = glm::length(glm::vec2(v.x, v.z));
+    if (me.motor.grounded()) bobT_ += dt * planar * 1.5f;
+    constexpr f32 kLag = 0.0016f;
+    sway_.x += -(yawDegrees_ - lastYaw_) * kLag;
+    sway_.y += -(pitchDegrees_ - lastPitch_) * kLag;
+    sway_ -= sway_ * std::min(1.0f, dt * 9.0f);
+    sway_ = glm::clamp(sway_, glm::vec2(-0.06f), glm::vec2(0.06f));
+    lastYaw_ = yawDegrees_;
+    lastPitch_ = pitchDegrees_;
+  }
   for (Spark& s : sparks_) s.life -= dt;
   std::erase_if(sparks_, [](const Spark& s) { return s.life <= 0.0f; });
   if (world_->failed()) endedFor_ += dt;
@@ -401,16 +427,50 @@ std::vector<std::string> MissionScene::weaponsFound() const {
 
 bool MissionScene::finished() const noexcept {
   return (world_->complete() && !world_->cutscenePlaying() && !cutscene_.active()) ||
-         (world_->failed() && endedFor_ > 4.0f);
+         (world_->failed() && endedFor_ > 4.0f) || left_;
 }
 
-void MissionScene::update(const FrameTime& /*time*/, const platform::InputState& input) {
-  // Click to take the mouse, Escape to give it back (a cutscene's Escape is a skip).
+bool MissionScene::canLeave() const noexcept {
+  return coop_ == nullptr && !world_->site().station && !world_->complete() && !world_->failed() &&
+         !cutscene_.active();
+}
+
+void MissionScene::update(const FrameTime& time, const platform::InputState& input) {
+  qualityNoteT_ = std::max(0.0f, qualityNoteT_ - static_cast<f32>(time.deltaSeconds));
+  if (input.pressed(platform::Key::F9)) {
+    cycleQuality();
+    qualityNoteT_ = 2.0f;
+    log::info(Category::Game, "graphics quality: {}", qualityName(quality()));
+  }
+  // The question is up: Y leaves, N or Escape goes back in. The world does
+  // not stop while it is asked.
+  if (leaveConfirm_) {
+    if (!canLeave()) {
+      leaveConfirm_ = false;
+    } else if (input.pressed(platform::Key::Y)) {
+      leaveConfirm_ = false;
+      left_ = true;
+      sfx(erebus::Sfx::UiBack);
+      log::info(Category::Game, "left the mission \"{}\"", world_->mission().id);
+    } else if (input.pressed(platform::Key::N) || input.pressed(platform::Key::Escape)) {
+      leaveConfirm_ = false;
+      window_.setCursorCaptured(true);
+      haveLastMouse_ = false;
+      sfx(erebus::Sfx::UiSelect);
+    }
+    return;
+  }
+  // Click to take the mouse; Escape asks to leave a mission (anywhere else
+  // it gives the mouse back). A cutscene's Escape is a skip.
   if (!window_.cursorCaptured() && input.pressed(platform::MouseButton::Left)) {
     window_.setCursorCaptured(true);
     haveLastMouse_ = false;
   } else if (window_.cursorCaptured() && !cutscene_.active() && input.pressed(platform::Key::Escape)) {
     window_.setCursorCaptured(false);
+    if (canLeave()) {
+      leaveConfirm_ = true;
+      sfx(erebus::Sfx::UiMove);
+    }
   }
   if (world_->site().station && controls_.pressed(input, "Use")) {
     if (const erebus::SiteTerminal* t = world_->terminalInReach(local_)) interaction_ = t->id;
@@ -425,7 +485,7 @@ void MissionScene::update(const FrameTime& /*time*/, const platform::InputState&
   haveLastMouse_ = window_.cursorCaptured();
 }
 
-bool MissionScene::consumesEscape() const { return cutscene_.active() || window_.cursorCaptured(); }
+bool MissionScene::consumesEscape() const { return cutscene_.active() || window_.cursorCaptured() || leaveConfirm_; }
 
 glm::vec3 MissionScene::lookDirection() const noexcept {
   const f32 yaw = glm::radians(yawDegrees_), pitch = glm::radians(pitchDegrees_);
@@ -438,7 +498,20 @@ engine::CameraPose MissionScene::playerPose(f32 alpha) const {
   const erebus::Operative& me = world_->operative(local_);
   const glm::vec3 feet = glm::mix(me.previousFeet, me.feet, alpha);
   const glm::vec3 eye = feet + glm::vec3(0.0f, me.motor.eyeHeight(), 0.0f);
-  return {.position = eye, .rotation = engine::lookRotation(eye, eye + lookDirection()), .fovDegrees = kFovDegrees};
+  return {.position = eye, .rotation = engine::lookRotation(eye, eye + lookDirection()), .fovDegrees = fieldOfView()};
+}
+
+// main.cpp: iron sights narrow the view to 42 degrees; a scope by its zoom.
+f32 MissionScene::fieldOfView() const noexcept {
+  const erebus::Weapon* w = world_->operative(local_).weapon();
+  const f32 zoom = w != nullptr && w->def != nullptr ? w->def->zoom : 0.0f;
+  const f32 ads = zoom > 1.0f ? kFovDegrees / zoom : 42.0f;
+  return kFovDegrees + (ads - kFovDegrees) * aim_;
+}
+
+bool MissionScene::scoped() const noexcept {
+  const erebus::Weapon* w = world_->operative(local_).weapon();
+  return aim_ > 0.85f && w != nullptr && w->def != nullptr && w->def->zoom > 1.0f;
 }
 
 void MissionScene::extract(render::FrameData& frame, f64 alpha) {
@@ -464,14 +537,40 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
                .baseHeight = -1.0f, .startDistance = 0.0f, .endDistance = 0.0f, .sunInscatter = 0.9f};
   frame.toneMap = render::ToneMap::Aces;
   frame.exposure = 1.2f;
-  frame.bloom = {.enabled = true, .threshold = 1.2f, .knee = 0.6f, .strength = 0.15f};
-  frame.shadows = {.enabled = true, .cascades = 3, .maxDistance = 60.0f};
+  const Quality q = quality();
+  frame.bloom = {.enabled = q != Quality::Low, .threshold = 1.2f, .knee = 0.6f, .strength = 0.15f};
+  frame.shadows = {.enabled = q != Quality::Low, .cascades = q == Quality::High ? 3u : 2u,
+                   .maxDistance = q == Quality::High ? 60.0f : 35.0f};
   // The cutscenes get a soft background; in play everything stays sharp.
   frame.depthOfField = {.enabled = cutscene_.active(), .focusDistance = 6.0f, .focusRange = 14.0f};
-  frame.pointLights.insert(frame.pointLights.end(), lamps_.begin(), lamps_.end());
-  particles_.extract(frame.particles);
+  const usize lampCap = q == Quality::Low ? 8 : q == Quality::Medium ? 24 : lamps_.size();
+  frame.pointLights.insert(frame.pointLights.end(), lamps_.begin(),
+                           lamps_.begin() + static_cast<std::ptrdiff_t>(std::min(lampCap, lamps_.size())));
+  if (q != Quality::Low) particles_.extract(frame.particles);
 
   frame.meshes.insert(frame.meshes.end(), siteMeshes_.begin(), siteMeshes_.end());
+
+  // The gun in your hands (not in a cutscene, not on the ground, not
+  // through a scope, which is all you see then).
+  if (const erebus::Operative& me = world_->operative(local_);
+      !cutscene_.active() && me.up() && !scoped() && me.weapon() != nullptr && me.weapon()->def != nullptr) {
+    const erebus::Weapon& gun = *me.weapon();
+    ViewModelPose vm;
+    vm.eye = pose.position;
+    vm.forward = pose.forward();
+    vm.right = glm::normalize(glm::cross(vm.forward, glm::vec3(0.0f, 1.0f, 0.0f)));
+    vm.up = glm::cross(vm.right, vm.forward);
+    vm.aim = aim_;
+    vm.bob = bobT_;
+    const glm::vec3 v = me.motor.velocity();
+    vm.bobAmount = glm::length(glm::vec2(v.x, v.z)) / 6.0f;
+    vm.sway = sway_;
+    vm.recoil = recoil_;
+    vm.reload = gun.reloading && gun.reloadTime > 0.0f ? 1.0f - std::clamp(gun.reloadT / gun.reloadTime, 0.0f, 1.0f) : -1.0f;
+    vm.muzzleFlash = muzzle_;
+    vm.primed = gun.primed;
+    appendViewModel(frame.meshes, viewModel_, *gun.def, vm);
+  }
   render::Material glow{.type = render::MaterialType::Emissive, .baseColourFactor = glm::vec4(kPickupTint, 1.0f)};
   glow.emissiveFactor = kPickupTint * kPickupGlow;
   for (const erebus::MissionWorld::Pickup& p : world_->pickups()) {
@@ -616,8 +715,39 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
                      glm::vec4(kHudAccent, 0.9f));
   }
   const glm::vec2 centre = screen * 0.5f;
+  if (scoped()) {
+    // Through the scope: black round a round-ish window, fine cross-hairs
+    // across it, a red dot in the middle.
+    const f32 r = screen.y * 0.46f;
+    const glm::vec4 black{0.0f, 0.0f, 0.0f, 1.0f};
+    hud::rect(overlay, {0.0f, 0.0f}, {centre.x - r, screen.y}, black);
+    hud::rect(overlay, {centre.x + r, 0.0f}, {screen.x - centre.x - r, screen.y}, black);
+    constexpr int kSteps = 24;  // the window's corners, cut in steps
+    for (int i = 0; i < kSteps; ++i) {
+      const f32 y0 = static_cast<f32>(i) / kSteps * r;
+      const f32 dy = r - y0;
+      const f32 half = std::sqrt(std::max(0.0f, r * r - dy * dy));
+      const f32 h = r / kSteps + 1.0f;
+      hud::rect(overlay, {centre.x - r, centre.y - r + y0}, {r - half, h}, black);
+      hud::rect(overlay, {centre.x + half, centre.y - r + y0}, {r - half, h}, black);
+      hud::rect(overlay, {centre.x - r, centre.y + r - y0 - h}, {r - half, h}, black);
+      hud::rect(overlay, {centre.x + half, centre.y + r - y0 - h}, {r - half, h}, black);
+    }
+    const glm::vec4 line{0.0f, 0.0f, 0.0f, 0.85f};
+    hud::rect(overlay, {centre.x - r, centre.y - 1.0f}, {r * 2.0f, 2.0f}, line);
+    hud::rect(overlay, {centre.x - 1.0f, centre.y - r}, {2.0f, r * 2.0f}, line);
+    hud::rect(overlay, centre - glm::vec2(2.0f), glm::vec2(4.0f), {1.0f, 0.2f, 0.15f, 1.0f});
+  }
   drawSquad(overlay, screen);
-  hud::crosshair(overlay, centre, glm::vec4(kHudAccent, 0.9f), world_->operative(local_).hitMarker > 0.0f);
+  drawRadar(overlay, screen);
+  if (qualityNoteT_ > 0.0f) {
+    hud::textCentred(overlay, std::format("GRAPHICS QUALITY  {}  (F9)", qualityName(quality())), centre.x,
+                     screen.y * 0.3f, 2.0f, glm::vec4(kHudAccent, std::min(1.0f, qualityNoteT_)));
+  }
+  if (leaveConfirm_) drawLeaveConfirm(overlay, screen);
+  if (!scoped()) {
+    hud::crosshair(overlay, centre, glm::vec4(kHudAccent, 0.9f), world_->operative(local_).hitMarker > 0.0f);
+  }
   const std::string& heading = world_->site().station ? world_->site().title : world_->mission().name;
   hud::textCentred(overlay, heading, centre.x, 14.0f, 2.0f, glm::vec4(kHudAccent, 0.9f));
 
@@ -789,6 +919,73 @@ void MissionScene::drawCombatHud(render::OverlayList& overlay, glm::vec2 screen)
 }
 
 // Co-op: the rest of the squad, top right: name, and health or DOWN / OUT.
+// Top right: what is about, within 50 m, the way you face up the screen.
+// Cybers red (dim while asleep), the squad green, where to go gold.
+void MissionScene::drawRadar(render::OverlayList& overlay, glm::vec2 screen) const {
+  namespace hud = render::overlay;
+  if (world_->site().station || cutscene_.active() || scoped()) return;
+  constexpr f32 kRange = 50.0f;
+  const f32 size = std::clamp(screen.y * 0.18f, 110.0f, 180.0f);
+  const glm::vec2 corner{screen.x - size - 18.0f, 40.0f};
+  const glm::vec2 mid = corner + glm::vec2(size * 0.5f);
+  hud::rect(overlay, corner, glm::vec2(size), {0.02f, 0.04f, 0.06f, 0.55f});
+  hud::rect(overlay, corner, {size, 2.0f}, glm::vec4(kHudAccent, 0.6f));
+  hud::rect(overlay, {mid.x - 0.5f, corner.y}, {1.0f, size}, glm::vec4(kHudAccent, 0.12f));
+  hud::rect(overlay, {corner.x, mid.y - 0.5f}, {size, 1.0f}, glm::vec4(kHudAccent, 0.12f));
+  const erebus::Operative& me = world_->operative(local_);
+  const f32 yaw = glm::radians(yawDegrees_);
+  const glm::vec2 fwd{std::cos(yaw), std::sin(yaw)}, right{-std::sin(yaw), std::cos(yaw)};
+  const f32 scale = size * 0.5f / kRange;
+  auto place = [&](glm::vec3 at, bool clampToEdge, glm::vec2& out) {
+    const glm::vec2 d{at.x - me.feet.x, at.z - me.feet.z};
+    glm::vec2 p{glm::dot(d, right), -glm::dot(d, fwd)};
+    const f32 len = glm::length(p);
+    if (len > kRange) {
+      if (!clampToEdge) return false;
+      p *= kRange / len;
+    }
+    out = mid + p * scale;
+    return true;
+  };
+  glm::vec2 p;
+  for (const erebus::Hostile& h : world_->hostiles()) {
+    if (!h.blocksShots() || h.type == nullptr || h.type->structure) continue;
+    if (!place(h.pos, false, p)) continue;
+    const f32 s = h.isBoss ? 7.0f : 4.0f;
+    hud::rect(overlay, p - glm::vec2(s * 0.5f), glm::vec2(s), h.asleep() ? glm::vec4(0.7f, 0.3f, 0.3f, 0.5f)
+                                                                         : glm::vec4(1.0f, 0.3f, 0.25f, 0.95f));
+  }
+  for (usize i = 0; i < world_->operatives().size(); ++i) {
+    if (i == local_ || world_->operative(i).out) continue;
+    if (place(world_->operative(i).feet, true, p)) hud::rect(overlay, p - glm::vec2(2.5f), glm::vec2(5.0f), {0.49f, 1.0f, 0.61f, 0.95f});
+  }
+  if (const std::optional<erebus::Waypoint> w = world_->waypoint(local_); w && w->place) {
+    if (place(w->at, true, p)) hud::rect(overlay, p - glm::vec2(3.0f), glm::vec2(6.0f), {1.0f, 0.82f, 0.30f, 0.95f});
+  }
+  hud::rect(overlay, mid - glm::vec2(2.0f), glm::vec2(4.0f), glm::vec4(kHudAccent, 1.0f));
+  hud::rect(overlay, {mid.x - 1.0f, mid.y - 9.0f}, {2.0f, 6.0f}, glm::vec4(kHudAccent, 1.0f));
+}
+
+void MissionScene::drawLeaveConfirm(render::OverlayList& overlay, glm::vec2 screen) const {
+  namespace hud = render::overlay;
+  const glm::vec4 gold{1.0f, 0.82f, 0.30f, 0.98f}, dim{0.72f, 0.78f, 0.86f, 0.95f};
+  const f32 cx = screen.x * 0.5f, cy = screen.y * 0.5f, w = std::min(760.0f, screen.x - 64.0f), h = 200.0f;
+  hud::rect(overlay, {cx - w * 0.5f, cy - h * 0.5f}, {w, h}, {0.03f, 0.04f, 0.06f, 0.9f});
+  hud::rect(overlay, {cx - w * 0.5f, cy - h * 0.5f}, {w, 3.0f}, gold);
+  const bool restarts = world_->mission().id == "tutorial_earth";
+  hud::textCentred(overlay, restarts ? "START HOME AGAIN?" : "LEAVE THE MISSION?", cx, cy - h * 0.5f + 24.0f, 3.0f, gold);
+  const std::string why = restarts ? "THERE IS NOWHERE TO GO BACK TO YET - THIS IS THE FIRST MORNING. LEAVING STARTS "
+                                     "YOUR ESCAPE FROM THE TOP."
+                                   : "YOU KEEP THE EXPERIENCE, BOUNTY PROGRESS AND ANY WEAPONS YOU FOUND. IT IS NOT "
+                                     "CLEARED, AND IT STAYS OPEN TO FLY AGAIN.";
+  f32 y = cy - h * 0.5f + 72.0f;
+  for (const std::string& l : hud::wrap(why, 1.7f, w - 60.0f)) {
+    hud::textCentred(overlay, l, cx, y, 1.7f, dim);
+    y += 22.0f;
+  }
+  hud::textCentred(overlay, "Y  LEAVE        N OR ESC  STAY", cx, cy + h * 0.5f - 36.0f, 2.0f, gold);
+}
+
 void MissionScene::drawSquad(render::OverlayList& overlay, glm::vec2 screen) const {
   namespace hud = render::overlay;
   if (coop_ == nullptr) return;

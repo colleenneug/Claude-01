@@ -36,6 +36,7 @@
 #include "SpriteScene.h"
 #include "SurfaceScene.h"
 #include "SpaceScene.h"
+#include "Quality.h"
 
 #include "playground/audio/AudioEngine.h"
 #include "playground/core/JobSystem.h"
@@ -176,6 +177,12 @@ Result<Options> parseOptions(std::span<char*> args) {
       auto value = nextValue();
       if (!value) return tl::unexpected(std::move(value.error()));
       options.autopilot = std::string(*value);
+    } else if (arg == "--quality") {
+      auto value = nextValue();
+      if (!value) return tl::unexpected(std::move(value.error()));
+      if (!app::parseQuality(*value, app::quality())) {
+        return fail(Errc::InvalidArgument, "--quality takes low, medium or high, not \"{}\"", *value);
+      }
     } else if (arg == "--auto-engage") {
       options.autoEngage = true;
     } else if (arg == "--mission") {

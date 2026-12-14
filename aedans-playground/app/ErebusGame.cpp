@@ -268,6 +268,7 @@ void ErebusGame::finishMission() {
   const erebus::MissionWorld& world = place_->world();
   const erebus::Operative& me = world.operative(0);
   const std::vector<std::string> found = place_->weaponsFound();
+  leftEarly_ = place_->leftEarly();
   result_ = erebus::settleMission(profile_, *content_, world.mission(), world.complete(), me.xp, me.kills, found);
   bankBounties(world, 0);
   if (!result_.promotedTo.empty()) ui(erebus::Sfx::Promotion);
@@ -568,8 +569,8 @@ void ErebusGame::drawDebrief(render::OverlayList& overlay, glm::vec2 screen) con
   const f32 cx = screen.x * 0.5f, width = std::min(560.0f, screen.x - 48.0f), left = cx - width * 0.5f;
   const erebus::MissionDef* m = content_->mission(result_.missionId);
   panel(overlay, {left, 120.0f}, {width, 320.0f});
-  hud::textCentred(overlay, result_.completed ? "MISSION COMPLETE" : "MISSION FAILED", cx, 140.0f, 4.0f,
-                   result_.completed ? kGood : kBad);
+  hud::textCentred(overlay, result_.completed ? "MISSION COMPLETE" : leftEarly_ ? "LEFT THE MISSION" : "MISSION FAILED",
+                   cx, 140.0f, 4.0f, result_.completed ? kGood : leftEarly_ ? kWarn : kBad);
   if (m != nullptr) hud::textCentred(overlay, m->name, cx, 190.0f, 3.0f, kAccent);
   f32 y = 240.0f;
   auto line = [&](const std::string& text, glm::vec4 colour) {
