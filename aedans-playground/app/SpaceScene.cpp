@@ -338,44 +338,55 @@ void SpaceScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
                        {1.0f, 0.85f, 0.45f, 0.95f});
     }
   }
-  const glm::vec4 bright{0.92f, 0.96f, 1.0f, 0.98f};
-  const glm::vec4 dim{0.72f, 0.78f, 0.86f, 0.9f};
-  const glm::vec4 go{0.55f, 0.95f, 0.65f, 0.98f};
-  const glm::vec4 amber{1.0f, 0.7f, 0.3f, 0.95f};
-  const f32 cx = screen.x * 0.5f;
+  // Hud::drawSpace: a ring of ticks for a reticle, the nearest destination
+  // over the top, the engage prompt in a dark box, the throttle bottom-left
+  // and the controls along the bottom.
+  const glm::vec3 accentColour{0.85f, 0.95f, 1.0f};
+  const glm::vec4 dim{0.58f, 0.66f, 0.76f, 0.9f};
+  const glm::vec4 accent(accentColour, 0.95f);
+  const glm::vec4 live{0.45f, 0.95f, 0.6f, 0.98f};
+  const f32 cx = screen.x * 0.5f, cy = screen.y * 0.5f;
+  for (int i = 0; i < 4; ++i) {
+    const f32 a = static_cast<f32>(i) * 1.5708f;
+    hud::rect(overlay, {cx + std::cos(a) * 22.0f - 1.5f, cy + std::sin(a) * 22.0f - 1.5f}, {3.0f, 3.0f},
+              glm::vec4(accentColour, 0.5f));
+  }
+  hud::rect(overlay, {cx - 1.0f, cy - 1.0f}, {2.0f, 2.0f}, accent);
+
+  const f32 bx = 40.0f, by = screen.y - 76.0f, bw = 220.0f, bh = 12.0f;
+  hud::text(overlay, "THRUST", {bx, by - 18.0f}, 1.8f, dim);
+  hud::rect(overlay, {bx, by}, {bw, bh}, {0.10f, 0.12f, 0.15f, 0.8f});
+  const f32 frac = std::clamp(flight_.speed() / std::max(1.0f, flight_.maxSpeed()), 0.0f, 1.0f);
+  hud::rect(overlay, {bx, by}, {bw * frac, bh}, accent);
+  hud::text(overlay, std::format("{} U/S", static_cast<int>(std::lround(flight_.speed()))), {bx + bw + 12.0f, by - 2.0f},
+            2.0f, accent);
+
   if (flight_.nearestBody() >= 0) {
     const erebus::SpaceFlight::Body& b = flight_.bodies()[static_cast<usize>(flight_.nearestBody())];
-    hud::textCentred(overlay, b.name, cx, 18.0f * scale, scale * 1.6f, bright);
-    hud::textCentred(overlay, std::format("{} UNITS", static_cast<int>(flight_.nearestDistance())), cx, 32.0f * scale,
-                     scale, dim);
+    std::string name = b.name;
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    hud::textCentred(overlay, name, cx, 40.0f, 2.6f, accent);
+    hud::textCentred(overlay, std::format("{} UNITS", static_cast<int>(std::lround(flight_.nearestDistance()))), cx, 74.0f,
+                     2.0f, dim);
     if (const erebus::SpaceFlight::Body* target = flight_.engageTarget()) {
-      std::string line;
-      glm::vec4 col = go;
       if (!flight_.withinReach(*target)) {
-        line = "BEYOND THIS SHIP'S REACH";
-        col = amber;
-      } else if (target->isStation) {
-        line = "PRESS E TO DOCK AT " + target->name;
-      } else if (!target->hub.empty()) {
-        line = "PRESS E TO LAND - " + target->name;
-      } else if (!target->missionId.empty()) {
-        line = "PRESS E TO LAND ON " + target->name;
+        // Said, rather than the prompt simply not appearing.
+        const std::string verb = "OUT OF REACH FOR THIS SHIP";
+        const f32 w = hud::textWidth(verb, 2.6f);
+        hud::rect(overlay, {cx - w * 0.5f - 18.0f, cy + 92.0f}, {w + 36.0f, 70.0f}, {0.0f, 0.0f, 0.0f, 0.55f});
+        hud::textCentred(overlay, verb, cx, cy + 104.0f, 2.6f, {0.98f, 0.55f, 0.40f, 0.98f});
+        hud::textCentred(overlay, "A SHIP WITH MORE REACH GETS THERE", cx, cy + 136.0f, 1.7f, dim);
+      } else {
+        const std::string verb = target->isStation ? "PRESS E TO DOCK AT THE CRADLE" : "PRESS E TO LAND";
+        const f32 w = hud::textWidth(verb, 2.6f);
+        hud::rect(overlay, {cx - w * 0.5f - 18.0f, cy + 92.0f}, {w + 36.0f, 44.0f}, {0.0f, 0.0f, 0.0f, 0.5f});
+        hud::textCentred(overlay, verb, cx, cy + 104.0f, 2.6f, live);
       }
-      if (!line.empty()) hud::textCentred(overlay, line, cx, screen.y * 0.62f, scale * 1.4f, col);
     }
   }
-  if (refusalT_ > 0.0f) hud::textCentred(overlay, refusal_, cx, screen.y * 0.68f, scale, amber);
-  // Throttle along the bottom: speed against the ship's top.
-  const f32 frac = std::clamp(flight_.speed() / std::max(1.0f, flight_.maxSpeed()), 0.0f, 1.0f);
-  const glm::vec2 bar{12.0f * scale, screen.y - 22.0f * scale};
-  hud::text(overlay, "THRUST", {bar.x, bar.y - 10.0f * scale}, scale, dim);
-  hud::rect(overlay, bar, {74.0f * scale, 3.0f * scale}, {0.1f, 0.12f, 0.14f, 0.85f});
-  hud::rect(overlay, bar, {74.0f * scale * frac, 3.0f * scale}, {0.45f, 0.8f, 1.0f, 0.95f});
-  hud::text(overlay, std::format("{} U/S", static_cast<int>(flight_.speed())), {bar.x + 80.0f * scale, bar.y - 2.0f * scale},
-            scale, bright);
+  if (refusalT_ > 0.0f) hud::textCentred(overlay, refusal_, cx, cy + 170.0f, 1.8f, {1.0f, 0.7f, 0.3f, 0.95f});
   hud::textCentred(overlay, "W S THRUST   A D STRAFE   SPACE / CTRL UP DOWN   SHIFT BOOST   MOUSE STEER", cx,
-                   screen.y - 12.0f * scale, scale * 0.8f, {dim.r, dim.g, dim.b, 0.7f});
-  hud::crosshair(overlay, screen * 0.5f, {0.92f, 0.94f, 0.96f, 0.6f});
+                   screen.y - 42.0f, 1.8f, dim);
 }
 
 void SpaceScene::logSummary() {
