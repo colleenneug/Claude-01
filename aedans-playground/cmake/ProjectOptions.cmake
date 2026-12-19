@@ -38,7 +38,9 @@ function(playground_configure_target target)
       /permissive-   # standard conformance
       /utf-8         # source and execution charset; spdlog/fmt require it
       /Zc:__cplusplus)
-    target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    # _CRT_SECURE_NO_WARNINGS: MSVC calls getenv/strncpy "unsafe" (C4996); our
+    # uses are bounded, and the portable code stays the same on every platform.
+    target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     if(PLAYGROUND_WARNINGS_AS_ERRORS)
       target_compile_options(${target} PRIVATE /WX)
     endif()
