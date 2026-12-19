@@ -89,6 +89,11 @@ target_compile_definitions(playground_gltf INTERFACE TINYGLTF_NO_STB_IMAGE TINYG
 # libenet-dev ships only a header and a library, found directly.
 find_package(unofficial-enet CONFIG QUIET)
 add_library(playground_enet INTERFACE)
+# ENet on Windows sits on Winsock and the multimedia timer: a static ENet
+# (vcpkg's) needs them linked by whoever links it.
+if(WIN32)
+  target_link_libraries(playground_enet INTERFACE ws2_32 winmm)
+endif()
 if(TARGET unofficial::enet::enet)
   target_link_libraries(playground_enet INTERFACE unofficial::enet::enet)
 else()

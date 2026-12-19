@@ -53,12 +53,19 @@ Result<std::unique_ptr<UiOverlay>> UiOverlay::create(const gpu::Context& context
   info.DescriptorPoolSize = 16;
   info.MinImageCount = std::max(imageCount, 2u);
   info.ImageCount = std::max(imageCount, 2u);
-  info.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
   info.UseDynamicRendering = true;
-  info.PipelineRenderingCreateInfo = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-                                      .colorAttachmentCount = 1,
-                                      .pColorAttachmentFormats = &overlay->colourFormat_,
-                                      .depthAttachmentFormat = overlay->depthFormat_};  // the pass has one; unused
+  // Where the pipeline's settings live depends on the ImGui version: on the
+  // init info itself up to 1.92.3 (the vendored 1.91.9b), in PipelineInfoMain
+  // after (vcpkg's 1.93). Either way, the same three settings.
+  auto& pipeline = [](auto& i) -> auto& {
+    if constexpr (requires { i.PipelineInfoMain; }) return i.PipelineInfoMain;
+    else return i;
+  }(info);
+  pipeline.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+  pipeline.PipelineRenderingCreateInfo = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+                                          .colorAttachmentCount = 1,
+                                          .pColorAttachmentFormats = &overlay->colourFormat_,
+                                          .depthAttachmentFormat = overlay->depthFormat_};  // the pass has one; unused
   info.CheckVkResultFn = checkResult;
   if (!ImGui_ImplVulkan_Init(&info)) return fail(Errc::GpuFailure, "UI overlay: ImGui_ImplVulkan_Init failed");
   if (isSrgb(colourFormat)) styleToLinear();
@@ -73,14 +80,14 @@ void UiOverlay::setImageCount(u32 imageCount) { ImGui_ImplVulkan_SetMinImageCoun
 
 u32 UiOverlay::pendingDrawLists() noexcept {
   const ImDrawData* data = ImGui::GetCurrentContext() != nullptr ? ImGui::GetDrawData() : nullptr;
-  return data != nullptr && data->Valid ? static_cast<u32>(data->CmdListsCount) : 0u;
+  return data != nullptr && data->Valid ? static_cast<u32>(data->CmdLists.Size) : 0u;
 }
 
 u32 UiOverlay::record(VkCommandBuffer commands) const {
   ImDrawData* data = ImGui::GetDrawData();
-  if (data == nullptr || !data->Valid || data->CmdListsCount == 0) return 0;
+  if (data == nullptr || !data->Valid || data->CmdLists.Size == 0) return 0;
   ImGui_ImplVulkan_RenderDrawData(data, commands);
-  return static_cast<u32>(data->CmdListsCount);
+  return static_cast<u32>(data->CmdLists.Size);
 }
 
 }  // namespace playground::render
