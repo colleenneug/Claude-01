@@ -196,6 +196,21 @@ SurfaceSample shadeTerrain(vec3 p, vec3 n, vec3 tint, float blend) {
   return s;
 }
 
+// ------------------------------------------------------------------ simple
+// The cheap stand-in for rock and terrain on slow GPUs (frame.environment.w):
+// one noise lookup on the plane the surface mostly faces, a flat normal. The
+// full versions below take hundreds of noise lookups per pixel for the bumps.
+SurfaceSample shadeSimple(vec3 p, vec3 n, vec3 tint, float roughness) {
+  vec3 a = abs(n);
+  vec2 uv = a.x > a.y && a.x > a.z ? p.yz : (a.y > a.z ? p.xz : p.xy);
+  SurfaceSample s;
+  s.albedo = tint * (0.8 + fbm(uv * 0.6) * 0.5);
+  s.normal = n;
+  s.roughness = clamp(roughness, 0.6, 1.0);
+  s.metallic = 0.0;
+  return s;
+}
+
 // -------------------------------------------------------------------- rock
 SurfaceSample shadeRock(vec3 p, vec3 n, vec3 tint, float baseRoughness) {
   vec3 w = triplanarWeights(n);

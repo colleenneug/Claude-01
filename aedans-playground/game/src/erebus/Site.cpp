@@ -708,14 +708,13 @@ Site buildExpedition(const MissionDef& m) {
   const f32 baseL = std::clamp(m.arenaSize * 0.42f, 38.0f, 64.0f);
   const auto count = static_cast<usize>(areaCount);
   std::vector<f32> L(count), C(count);
-  std::vector<glm::vec3> dir(count), centre(count);
+  std::vector<glm::vec3> dir(count), centre(count, glm::vec3(0.0f));  // centre[0]: the origin
   for (usize i = 0; i < count; ++i) {
     L[i] = baseL * rng.range(0.88f, 1.12f);
     if (plan[i].kind == "boss") L[i] = baseL * 1.25f;
     C[i] = rng.range(22.0f, 34.0f);
     dir[i] = (i % 2 == 0) ? glm::vec3(0, 0, 1) : (i % 4 == 1 ? glm::vec3(1, 0, 0) : glm::vec3(-1, 0, 0));
   }
-  centre[0] = glm::vec3(0.0f);
   for (usize i = 0; i + 1 < count; ++i) centre[i + 1] = centre[i] + dir[i] * (L[i] * 0.5f + C[i] + L[i + 1] * 0.5f);
   const glm::vec3 shift = centre[count - 1];
   for (glm::vec3& c : centre) c -= shift;

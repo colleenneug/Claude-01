@@ -296,9 +296,9 @@ void Application::recordFrameStats(const FrameTime& time, const FixedStepPlan& p
 
   if (config_.statsIntervalSeconds > 0.0 && stats_.seconds >= config_.statsIntervalSeconds) {
     const f64 averageMs = 1000.0 * stats_.seconds / static_cast<f64>(stats_.frames);
-    log::debug(Category::Engine,
-               "{} frames in {:.2f} s: average {:.2f} ms ({:.1f} fps), min {:.2f} ms, max {:.2f} ms; {} simulation "
-               "steps ({:.1f} per second)",
+    log::info(Category::Engine,
+              "{} frames in {:.2f} s: average {:.2f} ms ({:.1f} fps), min {:.2f} ms, max {:.2f} ms; {} simulation "
+              "steps ({:.1f} per second)",
                stats_.frames, stats_.seconds, averageMs, 1000.0 / averageMs, 1000.0 * stats_.minDelta,
                1000.0 * stats_.maxDelta, stats_.fixedSteps, static_cast<f64>(stats_.fixedSteps) / stats_.seconds);
     if (stats_.droppedSeconds > 0.0) {

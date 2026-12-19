@@ -35,8 +35,9 @@ constexpr u32 kDofFragSpirv[] = {
 struct PostPush {
   glm::vec4 a{0.0f};
   glm::vec4 b{0.0f};
+  glm::vec4 c{0.0f};  // the composite: x the scene's share of the HDR image (FrameData::renderScale)
 };
-static_assert(sizeof(PostPush) == 32);
+static_assert(sizeof(PostPush) == 48);
 
 bool isSrgb(VkFormat format) noexcept {
   return format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_R8G8B8A8_SRGB;
@@ -432,7 +433,7 @@ void PostProcess::recordDepthOfField(VkCommandBuffer commands, const DepthOfFiel
 }
 
 void PostProcess::recordComposite(VkCommandBuffer commands, f32 exposure, ToneMap toneMap, const BloomSettings& bloom,
-                                  const DepthOfFieldSettings& depthOfField) const {
+                                  const DepthOfFieldSettings& depthOfField, f32 renderScale) const {
   vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, composite_.get());
   vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_.get(), 0, 1, &compositeSet_, 0, nullptr);
   const f32 mode = toneMap == ToneMap::Aces ? 1.0f : (toneMap == ToneMap::PbrNeutral ? 2.0f : 0.0f);
@@ -441,6 +442,7 @@ void PostProcess::recordComposite(VkCommandBuffer commands, f32 exposure, ToneMa
       .a = {exposure, mode, std::clamp(bloom.strength, 0.0f, 1.0f), bloom.enabled ? 1.0f : 0.0f},
       .b = {1.0f / static_cast<f32>(std::max(bloomLevels(), 1u)), dofStrength,
             std::max(depthOfField.focusDistance, 0.0f), std::max(depthOfField.focusRange, 0.001f)},
+      .c = {std::clamp(renderScale, 0.25f, 1.0f), 0.0f, 0.0f, 0.0f},
   };
   vkCmdPushConstants(commands, layout_.get(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
   vkCmdDraw(commands, 3, 1, 0, 0);

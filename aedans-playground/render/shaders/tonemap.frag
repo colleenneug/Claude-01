@@ -71,7 +71,17 @@ vec3 encodeSrgb(vec3 linear) {
 }
 
 void main() {
-  vec4 scene = texelFetch(source, ivec2(gl_FragCoord.xy), 0);
+  // The scene, pixel for pixel; or, drawn smaller into the image's top-left
+  // corner (renderScale < 1), stretched back over the whole screen. The
+  // clamp keeps the filter off the unused rest of the image.
+  vec4 scene;
+  if (push.c.x < 0.999) {
+    vec2 size = vec2(textureSize(source, 0));
+    vec2 texel = clamp(gl_FragCoord.xy * push.c.x, vec2(0.5), size * push.c.x - 0.5);
+    scene = textureLod(source, texel / size, 0.0);
+  } else {
+    scene = texelFetch(source, ivec2(gl_FragCoord.xy), 0);
+  }
   vec3 colour = safeHdr(scene.rgb);
   vec2 uv = gl_FragCoord.xy / vec2(textureSize(source, 0));
   if (push.b.y > 0.0) {

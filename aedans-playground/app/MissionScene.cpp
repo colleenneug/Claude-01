@@ -545,6 +545,8 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   frame.exposure = 1.2f;
   const Quality q = quality();
   frame.bloom = {.enabled = q != Quality::Low, .threshold = 1.2f, .knee = 0.6f, .strength = 0.15f};
+  frame.simpleSurfaces = q == Quality::Low;  // no per-pixel bumps: the slowest GPUs spend most of a frame on them
+  frame.renderScale = q == Quality::Low ? kLowRenderScale : 1.0f;
   frame.shadows = {.enabled = q != Quality::Low, .cascades = q == Quality::High ? 3u : 2u,
                    .maxDistance = q == Quality::High ? 60.0f : 35.0f};
   // The cutscenes get a soft background; in play everything stays sharp.

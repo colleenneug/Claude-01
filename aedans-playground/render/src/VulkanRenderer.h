@@ -190,6 +190,7 @@ class VulkanRenderer final : public Renderer {
     ShadowSettings shadows;        // its bias settings
     BloomSettings bloom;
     DepthOfFieldSettings depthOfField;
+    f32 renderScale = 1.0f;        // FrameData::renderScale, clamped
     gpu::Buffer pointLights;       // PointLightGpu[kMaxPointLights] (set 0, binding 1), persistently mapped
     gpu::Buffer particles;         // ParticleGpu[], persistently mapped, found by address
     u32 particleCount = 0;

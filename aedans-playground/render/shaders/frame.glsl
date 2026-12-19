@@ -18,7 +18,8 @@ layout(set = 0, binding = 0) uniform Frame {
   vec4 sunDirection;             // xyz: the way the light travels (normalised)
   vec4 sunColour;                // rgb: colour x intensity
   vec4 ambient;                  // rgb: a flat fill light
-  vec4 environment;              // x intensity on meshes, y last specular mip, z point light count
+  vec4 environment;              // x intensity on meshes, y last specular mip, z point light count,
+                                 // w simple procedural surfaces (1: slow GPUs)
   vec4 shadow;                   // x on (1) / off (0), y cascade count, z strength, w one texel (uv)
   vec4 cascadeSplits;            // xyz depth where cascades 0, 1, 2 end, w blend width (metres)
   vec4 cascadeOffset;            // xyz normal offset per cascade (world units)

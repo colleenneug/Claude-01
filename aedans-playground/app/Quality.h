@@ -1,7 +1,8 @@
 #pragma once
 // =============================================================================
 //  Quality.h — Erebus Cradle's graphics quality (the original's quality
-//  tiers): LOW (no shadows, no bloom, few lamps, no dust), MEDIUM (two
+//  tiers): LOW (no shadows, no bloom, few lamps, no dust, plain stone, the
+//  scene drawn at 2/3 size), MEDIUM (two
 //  shadow cascades, nearer), HIGH (everything). F9 cycles it in any scene;
 //  --quality low|medium|high picks it at start.
 // =============================================================================
@@ -13,6 +14,10 @@
 namespace playground::app {
 
 enum class Quality : u8 { Low, Medium, High };
+
+// LOW draws the 3D scene at this fraction of the window's size (under half
+// the pixels) and stretches it to fit; the HUD stays sharp.
+inline constexpr f32 kLowRenderScale = 0.67f;
 
 // The one setting for the whole app.
 [[nodiscard]] inline Quality& quality() noexcept {

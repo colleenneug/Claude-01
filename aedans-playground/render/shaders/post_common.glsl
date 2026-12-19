@@ -10,6 +10,7 @@ layout(set = 0, binding = 2) uniform sampler2D blurred; // tonemap.frag only: th
 layout(push_constant) uniform Push {
   vec4 a;  // per pass: see each shader
   vec4 b;
+  vec4 c;  // tonemap.frag: x the scene's share of the HDR image (1 = all of it)
 } push;
 
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }

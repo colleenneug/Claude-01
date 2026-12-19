@@ -219,6 +219,8 @@ void main() {
     SurfaceSample s;
     if (surface == kSurfaceArmour) {
       s = shadeArmour(inWorldPosition, geometricNormal, tint, draw.factors.x, draw.factors.y, draw.surface.y);
+    } else if (frame.environment.w > 0.5 && surface != kSurfacePlanet) {
+      s = shadeSimple(inWorldPosition, geometricNormal, tint, surface == kSurfaceTerrain ? 0.9 : draw.factors.y);
     } else if (surface == kSurfaceTerrain) {
       s = shadeTerrain(inWorldPosition, geometricNormal, tint, clamp(inUv.x, 0.0, 1.0));  // uv.x: the layer weight
     } else if (surface == kSurfacePlanet) {

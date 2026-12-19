@@ -130,6 +130,9 @@ struct FrameData {
   DirectionalLight sun;
   glm::vec3 ambient{0.0f};           // a flat extra light from everywhere, linear RGB (a fill; usually 0)
   f32 environmentIntensity = 1.0f;   // the environment's light on meshes (Renderer::setEnvironment); 0 = off
+  // Cheap procedural surfaces (rock, terrain): flat normals and one noise
+  // lookup instead of hundreds per pixel. For slow GPUs (built-in graphics).
+  bool simpleSurfaces = false;
 
   // Lamps (render/Resources.h PointLight): up to kMaxPointLights per frame.
   std::vector<PointLight> pointLights;
@@ -148,6 +151,11 @@ struct FrameData {
   ToneMap toneMap = ToneMap::None;
   BloomSettings bloom;
   DepthOfFieldSettings depthOfField;
+  // The 3D scene's resolution as a fraction of the window's (0.25 .. 1). Under
+  // 1 the scene is drawn smaller and stretched to fill the window: far fewer
+  // pixels for slow GPUs, a softer picture. Bloom and depth of field need
+  // the full size and are skipped then. The HUD stays sharp.
+  f32 renderScale = 1.0f;
 
   // The in-game HUD (render/Overlay.h): text, crosshair, bars, in screen
   // pixels; drawn over everything but the developer UI. Rebuilt every frame.

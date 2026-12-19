@@ -4,6 +4,7 @@
 
 #include "SpaceScene.h"
 #include "ErebusAudio.h"
+#include "Quality.h"
 
 #include "playground/core/Log.h"
 #include "playground/engine/Camera.h"
@@ -231,7 +232,9 @@ void SpaceScene::extract(render::FrameData& frame, f64 alpha) {
   frame.shadows.enabled = false;
   frame.toneMap = render::ToneMap::Aces;
   frame.exposure = 1.2f;
-  frame.bloom = {.enabled = true, .threshold = 1.2f, .knee = 0.6f, .strength = 0.15f};
+  frame.bloom = {.enabled = quality() != Quality::Low, .threshold = 1.2f, .knee = 0.6f, .strength = 0.15f};
+  frame.simpleSurfaces = quality() == Quality::Low;
+  frame.renderScale = quality() == Quality::Low ? kLowRenderScale : 1.0f;
 
   const f32 t = static_cast<f32>(time_);
   for (const erebus::SpaceFlight::Body& b : flight_.bodies()) {

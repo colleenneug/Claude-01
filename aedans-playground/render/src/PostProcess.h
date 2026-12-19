@@ -60,8 +60,9 @@ class PostProcess {
   // Outside any rendering. Leaves the blur image in SHADER_READ_ONLY.
   void recordDepthOfField(VkCommandBuffer commands, const DepthOfFieldSettings& settings) const;
   // Inside the swapchain's rendering: one full-screen triangle.
+  // renderScale: the scene fills that fraction of the HDR image (top left).
   void recordComposite(VkCommandBuffer commands, f32 exposure, ToneMap toneMap, const BloomSettings& bloom,
-                       const DepthOfFieldSettings& depthOfField) const;
+                       const DepthOfFieldSettings& depthOfField, f32 renderScale = 1.0f) const;
 
   [[nodiscard]] const gpu::Image& hdr() const noexcept { return hdr_; }
   [[nodiscard]] const gpu::Image& bloom() const noexcept { return bloom_; }

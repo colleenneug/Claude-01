@@ -1362,6 +1362,11 @@ Status VulkanRenderer::writeFrameUniforms(Frame& frame, const FrameData& frameDa
   frame.shadows = frameData.shadows;
   frame.bloom = frameData.bloom;
   frame.depthOfField = frameData.depthOfField;
+  frame.renderScale = std::clamp(frameData.renderScale, 0.25f, 1.0f);
+  if (frame.renderScale < 1.0f) {  // both read the full-size image
+    frame.bloom.enabled = false;
+    frame.depthOfField.enabled = false;
+  }
   frame.exposure = frameData.exposure;
   frame.toneMap = frameData.toneMap;
   if (frame.useHdr && frame.particleCount > 0) {
@@ -1419,7 +1424,8 @@ Status VulkanRenderer::writeFrameUniforms(Frame& frame, const FrameData& frameDa
       .sunColour = glm::vec4(frameData.sun.colour * frameData.sun.intensity, 0.0f),
       .ambient = glm::vec4(frameData.ambient, 0.0f),
       .environment = {std::max(frameData.environmentIntensity, 0.0f),
-                      static_cast<f32>(environment_.specularMips() - 1), static_cast<f32>(lastPointLights_), 0.0f},
+                      static_cast<f32>(environment_.specularMips() - 1), static_cast<f32>(lastPointLights_),
+                      frameData.simpleSurfaces ? 1.0f : 0.0f},
       .shadow = shadow.shadow,
       .cascadeSplits = shadow.splits,
       .cascadeOffset = shadow.offset,
@@ -1502,6 +1508,15 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
   const VkViewport viewport{.x = 0.0f, .y = height, .width = width, .height = -height, .minDepth = 0.0f,
                             .maxDepth = 1.0f};
   const VkRect2D scissor{.offset = {0, 0}, .extent = extent};
+  // The 3D scene: the whole HDR image, or its top-left corner when drawn
+  // smaller (FrameData::renderScale); the composite stretches it back.
+  const VkExtent2D sceneExtent{std::max(1u, static_cast<u32>(std::lround(width * frameSlot.renderScale))),
+                               std::max(1u, static_cast<u32>(std::lround(height * frameSlot.renderScale)))};
+  const auto sceneWidth = static_cast<f32>(sceneExtent.width);
+  const auto sceneHeight = static_cast<f32>(sceneExtent.height);
+  const VkViewport sceneViewport{.x = 0.0f, .y = sceneHeight, .width = sceneWidth, .height = -sceneHeight,
+                                 .minDepth = 0.0f, .maxDepth = 1.0f};
+  const VkRect2D sceneScissor{.offset = {0, 0}, .extent = sceneExtent};
 
   // Sets 0 (this frame's camera and lights) and 1 (every texture, the
   // environment and the shadow map), shared by every scene pipeline.
@@ -1580,14 +1595,14 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
         .clearValue = {.depthStencil = {.depth = 0.0f, .stencil = 0}},  // reverse-Z: 0 is the far plane
     };
     const VkRenderingInfo sceneRendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-                                         .renderArea = {.offset = {0, 0}, .extent = extent},
+                                         .renderArea = {.offset = {0, 0}, .extent = sceneExtent},
                                          .layerCount = 1,
                                          .colorAttachmentCount = 1,
                                          .pColorAttachments = &hdrColour,
                                          .pDepthAttachment = &sceneDepth};
     vkCmdBeginRendering(commands, &sceneRendering);
-    vkCmdSetViewport(commands, 0, 1, &viewport);
-    vkCmdSetScissor(commands, 0, 1, &scissor);
+    vkCmdSetViewport(commands, 0, 1, &sceneViewport);
+    vkCmdSetScissor(commands, 0, 1, &sceneScissor);
     bindSceneSets();
     if (!frameSlot.meshCommands.empty()) {
       vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, meshPipeline_.get());
@@ -1648,7 +1663,10 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
       .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
       .imageView = depth_.view(),
       .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-      .loadOp = frameSlot.useHdr ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
+      // The scene's depth, for sprites in front of or behind it; not when the
+      // scene was drawn smaller (it no longer lines up with the screen).
+      .loadOp = frameSlot.useHdr && frameSlot.renderScale >= 1.0f ? VK_ATTACHMENT_LOAD_OP_LOAD
+                                                                  : VK_ATTACHMENT_LOAD_OP_CLEAR,
       .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,  // not needed after the frame
       .clearValue = {.depthStencil = {.depth = 0.0f, .stencil = 0}},
   };
@@ -1664,7 +1682,8 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
   vkCmdSetViewport(commands, 0, 1, &viewport);
   vkCmdSetScissor(commands, 0, 1, &scissor);
   if (frameSlot.useHdr) {
-    post_->recordComposite(commands, frameSlot.exposure, frameSlot.toneMap, frameSlot.bloom, frameSlot.depthOfField);
+    post_->recordComposite(commands, frameSlot.exposure, frameSlot.toneMap, frameSlot.bloom, frameSlot.depthOfField,
+                           frameSlot.renderScale);
   }
 
   // SPRITES: at most TWO draws for every sprite: 6 vertices (two
