@@ -11,26 +11,26 @@ git checkout claude/scifi-game-classes-c2ljc6
 git pull
 ```
 
-## 2. Build it (once, and again after every update)
+## 2. Build it and play: just double-click
 
 You need Visual Studio 2022 ("Desktop development with C++"), the Vulkan SDK
-and vcpkg with `VCPKG_ROOT` set; `README.md` ("Getting it running on
-Windows") has the details. Then open **Developer PowerShell for VS 2022** and
-type:
+and vcpkg in `C:\vcpkg` (you have these from building the original game).
 
-```
-cd C:\vcpkg\Claude-01\aedans-playground
-cmake --preset windows
-cmake --build --preset windows-release
-```
+Double-click **`play_erebus.bat`** in the `aedans-playground` folder. The
+first time, it builds the game by itself (20 to 40 minutes; leave the window
+open), then the game starts. After that, a double-click just starts it.
 
-The first time takes a while (vcpkg builds the libraries it needs).
+**A button on your desktop:** right-click `play_erebus.bat`, choose
+**Show more options**, then **Send to** and **Desktop (create shortcut)**.
+
+**Getting a newer version later:** run `play_erebus.bat update` (it gets the
+newest version, rebuilds, and starts the game).
 
 ## 3. Play
 
-Double-click **`play_erebus.bat`** in the `aedans-playground` folder.
+Double-click **`play_erebus.bat`** (or its desktop shortcut).
 
-Or from the terminal:
+Or from a terminal:
 
 ```
 .\build\windows\app\Release\playground_app.exe --scene erebus
