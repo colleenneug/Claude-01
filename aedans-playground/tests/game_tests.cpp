@@ -311,9 +311,9 @@ TEST_CASE("stepPlayer: speed per tick, diagonals no faster, walls hold, the same
   CHECK(glm::length(diagonal.position) == doctest::Approx(kPlayerSpeed * kStepSeconds));
   CHECK(stepPlayer(start, {}) == start);
 
-  PlayerState far = start;
-  for (int i = 0; i < 1000; ++i) far = stepPlayer(far, right());
-  CHECK(far.position.x == doctest::Approx(kWorldBounds.halfSize.x - 0.5f * kPlayerSize));
+  PlayerState pushed = start;
+  for (int i = 0; i < 1000; ++i) pushed = stepPlayer(pushed, right());
+  CHECK(pushed.position.x == doctest::Approx(kWorldBounds.halfSize.x - 0.5f * kPlayerSize));
 
   // Determinism: two runs of the same inputs agree bit for bit.
   PlayerState a = start;

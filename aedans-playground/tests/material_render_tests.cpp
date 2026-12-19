@@ -71,7 +71,7 @@ render::MeshHandle createMesh(render::VulkanRenderer& renderer, const render::Me
 
 // A flat square facing up, `size` across, with every vertex's uv.x set to
 // `weight` (the Terrain surface's layer weight).
-render::MeshData floor(f32 size, f32 weight = 0.0f) {
+render::MeshData floorMesh(f32 size, f32 weight = 0.0f) {
   render::MeshData mesh = render::terrainPlane(size, 1, 0.0f);
   for (render::Vertex& v : mesh.vertices) v.uv.x = weight;
   return mesh;
@@ -208,14 +208,14 @@ TEST_CASE("Emissive is unlit: exactly its colour, sun or no sun") {
   gpu::resetValidationCounts();
   render::Material glow = surface(render::MaterialType::Emissive, {0.9f, 0.9f, 0.9f});  // the tint plays no part
   glow.emissiveFactor = {0.25f, 0.5f, 0.75f};
-  const render::CapturedFrame lit = drawSurface(floor(8.0f), glow);
+  const render::CapturedFrame lit = drawSurface(floorMesh(8.0f), glow);
   for (const auto& [x, y] : {std::pair{10u, 10u}, std::pair{160u, 120u}, std::pair{300u, 200u}}) {
     checkPixel(lit, x, y, glow.emissiveFactor, 1);
   }
   // A textured surface of the same colour is shaded (not equal to it).
   render::Material textured = kGrey;
   textured.baseColourFactor = glm::vec4(glow.emissiveFactor, 1.0f);
-  const render::CapturedFrame shaded = drawSurface(floor(8.0f), textured);
+  const render::CapturedFrame shaded = drawSurface(floorMesh(8.0f), textured);
   CHECK(std::abs(brightness(shaded, 160, 120) - brightness(lit, 160, 120)) > 20);
   checkNoValidationErrors();
 }
@@ -236,7 +236,7 @@ void checkFoggedFloor(const FogCase& c) {
   const render::DirectionalLight sun{.direction = c.sunDirection, .colour = {1.0f, 0.8f, 0.5f}, .intensity = 4.0f};
   auto app = makeApp(2);
   render::VulkanRenderer* renderer = attachRenderer(*app);
-  const render::MeshHandle mesh = createMesh(*renderer, floor(8.0f));
+  const render::MeshHandle mesh = createMesh(*renderer, floorMesh(8.0f));
   render::Material material = surface(render::MaterialType::Emissive);
   material.emissiveFactor = kFloor;
   const engine::Camera camera = lookingDown(10.0f);
@@ -322,7 +322,7 @@ TEST_CASE("Armour: 0.55 m plates with darker seams; wear chips the paint") {
   gpu::resetValidationCounts();
   render::Material armour = surface(render::MaterialType::Armour, {0.45f, 0.5f, 0.55f});
   armour.wear = 0.0f;  // no chips: seams and plate drift only
-  const render::CapturedFrame plates = drawSurface(floor(8.0f), armour);
+  const render::CapturedFrame plates = drawSurface(floorMesh(8.0f), armour);
   // Seams run through the middle of each 0.55 m cell of the world: at
   // x = 0.825 (0.275 + 0.55); x = 0.55 and 1.1 are the middles of the
   // plates either side. The row at z = 0.55 is mid-plate in z.
@@ -334,11 +334,11 @@ TEST_CASE("Armour: 0.55 m plates with darker seams; wear chips the paint") {
   CHECK(seam < left - 15);
   CHECK(seam < right - 15);
   // A plain textured floor of the same colour is uniform; armour is not.
-  const render::CapturedFrame plain = drawSurface(floor(8.0f), kGrey);
+  const render::CapturedFrame plain = drawSurface(floorMesh(8.0f), kGrey);
   CHECK(brightnessSpread(plates) > brightnessSpread(plain) + 3.0);
 
   armour.wear = 1.6f;
-  const render::CapturedFrame worn = drawSurface(floor(8.0f), armour);
+  const render::CapturedFrame worn = drawSurface(floorMesh(8.0f), armour);
   CHECK(countDifferent(plates, worn) > kWidth * kHeight / 100);  // chips: more than 1% of the floor changed
   checkNoValidationErrors();
 }
@@ -348,8 +348,8 @@ TEST_CASE("Armour: 0.55 m plates with darker seams; wear chips the paint") {
 TEST_CASE("Terrain: the second layer (uv.x = 1) is warmer than the first; both are bumpy, neither metal") {
   gpu::resetValidationCounts();
   const render::Material terrain = surface(render::MaterialType::Terrain, {0.4f, 0.4f, 0.4f});
-  const render::CapturedFrame first = drawSurface(floor(8.0f, 0.0f), terrain);
-  const render::CapturedFrame second = drawSurface(floor(8.0f, 1.0f), terrain);
+  const render::CapturedFrame first = drawSurface(floorMesh(8.0f, 0.0f), terrain);
+  const render::CapturedFrame second = drawSurface(floorMesh(8.0f, 1.0f), terrain);
   const glm::dvec3 a = meanColour(first);
   const glm::dvec3 b = meanColour(second);
   INFO("first layer " << a.r << " " << a.g << " " << a.b << ", second " << b.r << " " << b.g << " " << b.b);
@@ -358,19 +358,19 @@ TEST_CASE("Terrain: the second layer (uv.x = 1) is warmer than the first; both a
   // Metallic plays no part: stone is never metal.
   render::Material metal = terrain;
   metal.metallicFactor = 1.0f;
-  CHECK(largestDifference(first, drawSurface(floor(8.0f, 0.0f), metal)) == 0);
+  CHECK(largestDifference(first, drawSurface(floorMesh(8.0f, 0.0f), metal)) == 0);
   checkNoValidationErrors();
 }
 
 TEST_CASE("Rock: a strongly bumped stone; metallic plays no part") {
   gpu::resetValidationCounts();
   const render::Material rock = surface(render::MaterialType::Rock, {0.35f, 0.33f, 0.3f});
-  const render::CapturedFrame stone = drawSurface(floor(8.0f), rock);
-  const render::CapturedFrame plain = drawSurface(floor(8.0f), kGrey);
+  const render::CapturedFrame stone = drawSurface(floorMesh(8.0f), rock);
+  const render::CapturedFrame plain = drawSurface(floorMesh(8.0f), kGrey);
   CHECK(brightnessSpread(stone) > brightnessSpread(plain) + 3.0);
   render::Material metal = rock;
   metal.metallicFactor = 1.0f;
-  CHECK(largestDifference(stone, drawSurface(floor(8.0f), metal)) == 0);
+  CHECK(largestDifference(stone, drawSurface(floorMesh(8.0f), metal)) == 0);
   checkNoValidationErrors();
 }
 
@@ -390,8 +390,8 @@ TEST_CASE("Planet: ice caps whiten the poles; the pattern is the same at any siz
   CHECK(brightness(iced, 160, 120) > brightness(bare, 160, 120) + 60);
   CHECK(std::abs(int{pole.r} - int{pole.b}) < 40);  // white-ish: not the blue sea or green land
   // Twice the size, seen from twice as far with twice the view: the same picture.
-  engine::Camera far = lookingDown(20.0f, 2.0f);
-  const render::CapturedFrame big = drawSurface(render::sphere(2.4f, 48, 96), planet, far);
+  engine::Camera farView = lookingDown(20.0f, 2.0f);
+  const render::CapturedFrame big = drawSurface(render::sphere(2.4f, 48, 96), planet, farView);
   CHECK(countDifferent(iced, big, 9) < kWidth * kHeight / 200);  // edge pixels may round differently
   checkNoValidationErrors();
 }
@@ -401,7 +401,7 @@ TEST_CASE("Planet: ice caps whiten the poles; the pattern is the same at any siz
 TEST_CASE("anisotropy bends reflections along world up: a shiny wall's picture changes") {
   gpu::resetValidationCounts();
   // A vertical wall facing the camera (+z), so world up runs across it.
-  render::MeshData wall = floor(6.0f);
+  render::MeshData wall = floorMesh(6.0f);
   for (render::Vertex& v : wall.vertices) {
     v.position = {v.position.x, -v.position.z, 0.0f};  // y = -z: the plane stands up, still facing the viewer
     v.normal = {0.0f, 0.0f, 1.0f};

@@ -26,6 +26,24 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+namespace {
+// setenv/unsetenv are POSIX; Windows spells them _putenv_s.
+void setEnv(const char* name, const char* value) {
+#if defined(_WIN32)
+  _putenv_s(name, value);
+#else
+  ::setenv(name, value, 1);
+#endif
+}
+void unsetEnv(const char* name) {
+#if defined(_WIN32)
+  _putenv_s(name, "");
+#else
+  ::unsetenv(name);
+#endif
+}
+}  // namespace
+
 using namespace playground;
 using audio::AudioEngine;
 using audio::Output;
@@ -110,9 +128,9 @@ TEST_CASE("the null device plays in real time with no sound card; a one-shot fin
 }
 
 TEST_CASE("asking for the sound card: the device if there is one, else the null device, never a failure") {
-  ::setenv("PLAYGROUND_AUDIO", "null", 1);  // as CI and the tests do: never touch a real sound card here
+  setEnv("PLAYGROUND_AUDIO", "null");  // as CI and the tests do: never touch a real sound card here
   auto engine = AudioEngine::create({.output = Output::Device});
-  ::unsetenv("PLAYGROUND_AUDIO");
+  unsetEnv("PLAYGROUND_AUDIO");
   REQUIRE_MESSAGE(engine.has_value(), (engine ? "" : engine.error().message));
   CHECK((*engine)->output() == Output::NullDevice);
   CHECK_FALSE(AudioEngine::create({.channels = 6}).has_value());

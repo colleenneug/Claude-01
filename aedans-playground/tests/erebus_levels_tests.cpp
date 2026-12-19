@@ -265,13 +265,13 @@ TEST_CASE("the field abilities: barrier, breach and phase step") {
     auto world = make(*range, l);
     world->start();
     // Wake the nearest Cyber by bringing it next to us.
-    const i32 near = nearestHostile(*world, world->playerFeet());
-    REQUIRE(near >= 0);
-    world->teleport(world->hostiles()[static_cast<usize>(near)].pos + glm::vec3(2.0f, 0.0f, 0.0f));
+    const i32 nearest = nearestHostile(*world, world->playerFeet());
+    REQUIRE(nearest >= 0);
+    world->teleport(world->hostiles()[static_cast<usize>(nearest)].pos + glm::vec3(2.0f, 0.0f, 0.0f));
     world->step(kDt, PlayerCommand{});
     world->step(kDt, press);
     CHECK(world->operative(0).note.starts_with("SYSTEMS BREACH - "));
-    const Hostile& h = world->hostiles()[static_cast<usize>(near)];
+    const Hostile& h = world->hostiles()[static_cast<usize>(nearest)];
     CHECK((h.asleep() || h.stunT > 3.0f));
   }
   SUBCASE("PHASE STEP: a dash forward and a primed shot") {

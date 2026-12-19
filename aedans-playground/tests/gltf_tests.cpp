@@ -109,9 +109,9 @@ ModelData decodeOk(const std::string& text) {
   return std::move(*model);
 }
 
-bool near(f32 a, f32 b, f32 tolerance = 1e-4f) { return std::fabs(a - b) <= tolerance; }
-bool near(glm::vec3 a, glm::vec3 b, f32 tolerance = 1e-4f) {
-  return near(a.x, b.x, tolerance) && near(a.y, b.y, tolerance) && near(a.z, b.z, tolerance);
+bool closeTo(f32 a, f32 b, f32 tolerance = 1e-4f) { return std::fabs(a - b) <= tolerance; }
+bool closeTo(glm::vec3 a, glm::vec3 b, f32 tolerance = 1e-4f) {
+  return closeTo(a.x, b.x, tolerance) && closeTo(a.y, b.y, tolerance) && closeTo(a.z, b.z, tolerance);
 }
 
 // A unit quad facing +z with every attribute, used by several tests:
@@ -187,9 +187,9 @@ TEST_CASE("a triangle with only positions gets indices, flat normals, a tangent 
   REQUIRE(mesh.vertices.size() == 3);
   CHECK(mesh.indices == std::vector<u32>{0, 1, 2});
   for (const render::Vertex& v : mesh.vertices) {
-    CHECK(near(v.normal, {0, 0, 1}));  // the face normal: counter-clockwise, towards +z
-    CHECK(near(glm::length(glm::vec3(v.tangent)), 1.0f));
-    CHECK(near(glm::dot(glm::vec3(v.tangent), v.normal), 0.0f));  // any direction in the surface
+    CHECK(closeTo(v.normal, {0, 0, 1}));  // the face normal: counter-clockwise, towards +z
+    CHECK(closeTo(glm::length(glm::vec3(v.tangent)), 1.0f));
+    CHECK(closeTo(glm::dot(glm::vec3(v.tangent), v.normal), 0.0f));  // any direction in the surface
     CHECK(v.uv == glm::vec2(0.0f));
   }
   REQUIRE(model.materials.size() == 1);  // just glTF's default
@@ -198,8 +198,8 @@ TEST_CASE("a triangle with only positions gets indices, flat normals, a tangent 
   CHECK(model.primitives[0].material == 0);
   REQUIRE(model.draws.size() == 1);
   CHECK(model.draws[0].transform == glm::mat4(1.0f));
-  CHECK(near(model.bounds.min, {0, 0, 0}));
-  CHECK(near(model.bounds.max, {1, 1, 0}));
+  CHECK(closeTo(model.bounds.min, {0, 0, 0}));
+  CHECK(closeTo(model.bounds.max, {1, 1, 0}));
 }
 
 TEST_CASE("given attributes are kept: positions, normals (normalised), uvs, 16-bit indices") {
@@ -209,24 +209,24 @@ TEST_CASE("given attributes are kept: positions, normals (normalised), uvs, 16-b
   CHECK(model.primitives[0].name == "quad/0");
   REQUIRE(mesh.vertices.size() == 4);  // shared corners stay shared: normals were given
   CHECK(mesh.indices == std::vector<u32>{0, 1, 2, 0, 2, 3});
-  CHECK(near(mesh.vertices[2].position, {1, 1, 0}));
+  CHECK(closeTo(mesh.vertices[2].position, {1, 1, 0}));
   CHECK(mesh.vertices[3].uv == glm::vec2(0.0f, 0.0f));
   CHECK(mesh.vertices[0].uv == glm::vec2(0.0f, 1.0f));
-  CHECK(near(mesh.vertices[1].normal, {0, 0, 1}));
+  CHECK(closeTo(mesh.vertices[1].normal, {0, 0, 1}));
 }
 
 TEST_CASE("missing tangents follow the texture: u along +x gives (1, 0, 0, +1); a mirrored u flips w") {
   SUBCASE("standard") {
     const ModelData model = decodeOk(quadGltf(quadBuffers()));
     for (const render::Vertex& v : model.primitives[0].mesh.vertices) {
-      CHECK(near(glm::vec3(v.tangent), {1, 0, 0}));
+      CHECK(closeTo(glm::vec3(v.tangent), {1, 0, 0}));
       CHECK(v.tangent.w == 1.0f);  // bitangent = cross(n, t) = +y: "up the image", as normal maps mean
     }
   }
   SUBCASE("mirrored") {
     const ModelData model = decodeOk(quadGltf(quadBuffers(/*mirrorU=*/true)));
     for (const render::Vertex& v : model.primitives[0].mesh.vertices) {
-      CHECK(near(glm::vec3(v.tangent), {-1, 0, 0}));
+      CHECK(closeTo(glm::vec3(v.tangent), {-1, 0, 0}));
       CHECK(v.tangent.w == -1.0f);
     }
   }
@@ -251,7 +251,7 @@ TEST_CASE("given tangents are used as they are, sign included") {
   })", {{"LEN", std::to_string(b.bytes.size())}, {"URI", b.dataUri()}, {"POS", std::to_string(pos)},
         {"NRM", std::to_string(nrm)}, {"TAN", std::to_string(tan)}}));
   for (const render::Vertex& v : model.primitives[0].mesh.vertices) {
-    CHECK(near(glm::vec3(v.tangent), {0, 1, 0}));  // normalised
+    CHECK(closeTo(glm::vec3(v.tangent), {0, 1, 0}));  // normalised
     CHECK(v.tangent.w == -1.0f);
   }
 }
@@ -288,10 +288,10 @@ TEST_CASE("interleaved vertices (a byte stride), normalised 16-bit uvs and 8-bit
   // No normals, so the triangle was split for flat normals: vertex i is index i's corner.
   const render::MeshData& mesh = model.primitives[0].mesh;
   REQUIRE(mesh.vertices.size() == 3);
-  CHECK(near(mesh.vertices[1].position, {2, 0, 0}));
-  CHECK(near(mesh.vertices[2].position, {0, 2, 0}));
-  CHECK(near(mesh.vertices[1].uv.x, 1.0f));       // 65535 / 65535
-  CHECK(near(mesh.vertices[2].uv.y, 0.50001f));   // 32768 / 65535
+  CHECK(closeTo(mesh.vertices[1].position, {2, 0, 0}));
+  CHECK(closeTo(mesh.vertices[2].position, {0, 2, 0}));
+  CHECK(closeTo(mesh.vertices[1].uv.x, 1.0f));       // 65535 / 65535
+  CHECK(closeTo(mesh.vertices[2].uv.y, 0.50001f));   // 32768 / 65535
 }
 
 TEST_CASE("the node tree is flattened: each draw carries its parents' transforms times its own") {
@@ -314,12 +314,12 @@ TEST_CASE("the node tree is flattened: each draw carries its parents' transforms
   REQUIRE(model.draws.size() == 2);  // node 3 is not in the scene
   // Child: rotate 90 degrees about z, move up 5; then the parent scales by 2 and moves right 10.
   const glm::vec3 corner = glm::vec3(model.draws[0].transform * glm::vec4(1, 0, 0, 1));
-  CHECK(near(corner, {10, 12, 0}));
+  CHECK(closeTo(corner, {10, 12, 0}));
   // The matrix node: column-major, translation in the last column.
-  CHECK(near(glm::vec3(model.draws[1].transform * glm::vec4(0, 0, 0, 1)), {0, 0, -3}));
+  CHECK(closeTo(glm::vec3(model.draws[1].transform * glm::vec4(0, 0, 0, 1)), {0, 0, -3}));
   CHECK(model.draws[0].primitive == model.draws[1].primitive);  // one mesh, drawn twice
-  CHECK(near(model.bounds.max, {10, 12, 0}));
-  CHECK(near(model.bounds.min.z, -3.0f));
+  CHECK(closeTo(model.bounds.max, {10, 12, 0}));
+  CHECK(closeTo(model.bounds.min.z, -3.0f));
 }
 
 TEST_CASE("materials: factors, texture slots, double-sided, and images decoded to RGBA") {
@@ -339,9 +339,9 @@ TEST_CASE("materials: factors, texture slots, double-sided, and images decoded t
   const ModelData::MaterialData& m = model.materials[0];
   CHECK(m.name == "painted");
   CHECK(m.baseColourFactor == glm::vec4(0.5f, 0.25f, 1.0f, 1.0f));
-  CHECK(near(m.metallicFactor, 0.2f));
-  CHECK(near(m.roughnessFactor, 0.7f));
-  CHECK(near(m.normalScale, 0.5f));
+  CHECK(closeTo(m.metallicFactor, 0.2f));
+  CHECK(closeTo(m.roughnessFactor, 0.7f));
+  CHECK(closeTo(m.normalScale, 0.5f));
   CHECK(m.doubleSided);
   CHECK(m.baseColourImage == 0);
   CHECK(m.normalImage == 0);

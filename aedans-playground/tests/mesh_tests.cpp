@@ -101,15 +101,15 @@ render::CapturedFrame renderOnce(engine::Application& app, render::VulkanRendere
   return std::move(*frame);
 }
 
-bool near(u8 actual, u8 expected, int tolerance = 3) { return std::abs(int{actual} - int{expected}) <= tolerance; }
+bool closeTo(u8 actual, u8 expected, int tolerance = 3) { return std::abs(int{actual} - int{expected}) <= tolerance; }
 
 void checkColour(const render::CapturedFrame& frame, u32 x, u32 y, u8 r, u8 g, u8 b) {
   const auto p = frame.at(x, y);
   INFO("pixel (", x, ", ", y, ") is ", int(p.r), ",", int(p.g), ",", int(p.b), "; expected ", int(r), ",", int(g),
        ",", int(b));
-  CHECK(near(p.r, r));
-  CHECK(near(p.g, g));
-  CHECK(near(p.b, b));
+  CHECK(closeTo(p.r, r));
+  CHECK(closeTo(p.g, g));
+  CHECK(closeTo(p.b, b));
 }
 
 bool isBackground(const render::CapturedFrame& frame, u32 x, u32 y) {

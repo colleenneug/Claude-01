@@ -36,7 +36,7 @@ const ContentLibrary& library() {
   return loaded;
 }
 
-bool near(glm::vec3 a, glm::vec3 b, f32 tolerance = 1e-5f) { return glm::length(a - b) <= tolerance; }
+bool closeTo(glm::vec3 a, glm::vec3 b, f32 tolerance = 1e-5f) { return glm::length(a - b) <= tolerance; }
 
 const MissionDef& mission1() {
   const MissionDef* m = library().mission("tutorial_earth");
@@ -66,7 +66,7 @@ TEST_CASE("the rest of the content: enemies, doctrines, crew, ranks, armour, shi
   CHECK(thrall->hp == doctest::Approx(85.0f));
   CHECK(thrall->attackRate == doctest::Approx(1.4f));
   CHECK_FALSE(thrall->ranged);
-  CHECK(near(thrall->glow, {1.0f, 0.48f, 0.69f}));
+  CHECK(closeTo(thrall->glow, {1.0f, 0.48f, 0.69f}));
 
   const ClassDef* bulwark = lib.playerClass("bulwark");
   REQUIRE(bulwark != nullptr);
@@ -152,14 +152,14 @@ TEST_CASE("Mission 1, HOME (tutorial_earth.cfg), reads value for value") {
   CHECK(m.startUnarmed);
   CHECK(m.rewardChits == 40);
   CHECK(m.rewardXp == 160);
-  CHECK(near(m.floorColour, {0.21f, 0.21f, 0.23f}));
-  CHECK(near(m.skyZenith, {0.10f, 0.08f, 0.09f}));
-  CHECK(near(m.skyHorizon, {0.56f, 0.32f, 0.20f}));
-  CHECK(near(m.fogColour, {0.32f, 0.24f, 0.21f}));
+  CHECK(closeTo(m.floorColour, {0.21f, 0.21f, 0.23f}));
+  CHECK(closeTo(m.skyZenith, {0.10f, 0.08f, 0.09f}));
+  CHECK(closeTo(m.skyHorizon, {0.56f, 0.32f, 0.20f}));
+  CHECK(closeTo(m.fogColour, {0.32f, 0.24f, 0.21f}));
   CHECK(m.fogDensity == doctest::Approx(0.010f));
   CHECK(m.ambientSet);
-  CHECK(near(m.ambient, {0.145f, 0.145f, 0.168f}));
-  CHECK(near(m.sunColour, {1.00f, 0.70f, 0.48f}));
+  CHECK(closeTo(m.ambient, {0.145f, 0.145f, 0.168f}));
+  CHECK(closeTo(m.sunColour, {1.00f, 0.70f, 0.48f}));
   CHECK(m.sunIntensity == doctest::Approx(3.0f));
   // Untouched settings keep Erebus Cradle's defaults.
   CHECK(m.arenaSize == 80.0f);
@@ -173,8 +173,8 @@ TEST_CASE("Mission 1, HOME (tutorial_earth.cfg), reads value for value") {
   const CutsceneShot& first = m.scenes.front();
   CHECK(first.scene == "wake");
   CHECK(first.seconds == doctest::Approx(3.4f));
-  CHECK(near(first.from, {-1.2f, 0.45f, -26.2f}));
-  CHECK(near(first.lookAt, {-1.2f, 1.9f, -25.0f}));
+  CHECK(closeTo(first.from, {-1.2f, 0.45f, -26.2f}));
+  CHECK(closeTo(first.lookAt, {-1.2f, 1.9f, -25.0f}));
   CHECK(first.caption == "Three days ago the Earth was fine.");
 
   REQUIRE(m.comms.size() == 10);
@@ -221,8 +221,8 @@ expedition = false
   CHECK(warnings.empty());
   CHECK(m.id == "probe");
   CHECK(m.name == "PROBE");
-  CHECK(near(m.skyZenith, {0.1f, 0.2f, 0.3f}));
-  CHECK(near(m.skyHorizon, {0.4f, 0.5f, 0.6f}));
+  CHECK(closeTo(m.skyZenith, {0.1f, 0.2f, 0.3f}));
+  CHECK(closeTo(m.skyHorizon, {0.4f, 0.5f, 0.6f}));
   CHECK(m.fogDensity == doctest::Approx(0.02f));
   REQUIRE(m.stages.size() == 2);
   CHECK(m.stages[0].kind == "champion");
@@ -235,8 +235,8 @@ expedition = false
   CHECK(m.comms[0].speaker == "FIRST WATCH");
   CHECK(m.comms[0].delay == doctest::Approx(2.5f));
   REQUIRE(m.scenes.size() == 1);
-  CHECK(near(m.scenes[0].from, {1, 2, 3}));
-  CHECK(near(m.scenes[0].lookAt, {4, 5, 6}));
+  CHECK(closeTo(m.scenes[0].from, {1, 2, 3}));
+  CHECK(closeTo(m.scenes[0].lookAt, {4, 5, 6}));
   CHECK(m.scenes[0].caption == "A caption ");  // the caption is the third field: up to the next bar
   REQUIRE(m.regions.size() == 1);
   CHECK(m.regions[0].first == "ice");
@@ -277,7 +277,7 @@ reward = 12 chits
   }
   CHECK(m.name == "BROKEN");
   CHECK(m.fogDensity == doctest::Approx(0.011f));       // ignored: the default stays
-  CHECK(near(m.skyZenith, {0.055f, 0.070f, 0.115f}));   // ignored
+  CHECK(closeTo(m.skyZenith, {0.055f, 0.070f, 0.115f}));   // ignored
   CHECK(m.comms.empty());                               // both comms lines skipped
   REQUIRE(m.stages.size() == 1);
   CHECK(m.stages[0].kind == "clear");                   // unknown kind -> clear, as in the original
@@ -308,12 +308,12 @@ TEST_CASE("HOME is Erebus Cradle's house, box for box") {
   CHECK_FALSE(buildSite("the_moon").has_value());
   const Site site = *buildSite("home");
   CHECK(site.parts.size() == 176);
-  CHECK(near(site.playerSpawn, {-1.2f, 0.0f, -26.0f}));
+  CHECK(closeTo(site.playerSpawn, {-1.2f, 0.0f, -26.0f}));
   CHECK(site.playerYawDegrees == 90.0f);
   CHECK(site.floorY == 0.0f);
   // The bedroom's floor comes first: x -7..7, y -0.4..0, z -34..-20.
-  CHECK(near(site.parts.front().min, {-7.0f, -0.4f, -34.0f}));
-  CHECK(near(site.parts.front().max, {7.0f, 0.0f, -20.0f}));
+  CHECK(closeTo(site.parts.front().min, {-7.0f, -0.4f, -34.0f}));
+  CHECK(closeTo(site.parts.front().max, {7.0f, 0.0f, -20.0f}));
   CHECK(site.parts.front().solid);
 
   REQUIRE(site.triggers.size() == 5);
@@ -369,15 +369,15 @@ TEST_CASE("HOME's boxes become mesh instances in Erebus Cradle's procedural mate
     // A unit box centred on the origin lands exactly on the part.
     const glm::vec3 lo = glm::vec3(m.transform * glm::vec4(-0.5f, -0.5f, -0.5f, 1.0f));
     const glm::vec3 hi = glm::vec3(m.transform * glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
-    CHECK(near(lo, p.min, 1e-4f));
-    CHECK(near(hi, p.max, 1e-4f));
+    CHECK(closeTo(lo, p.min, 1e-4f));
+    CHECK(closeTo(hi, p.max, 1e-4f));
     if (p.emissive) {
       CHECK(m.material.type == render::MaterialType::Emissive);
-      CHECK(near(m.material.emissiveFactor, p.tint * p.emissiveIntensity));
+      CHECK(closeTo(m.material.emissiveFactor, p.tint * p.emissiveIntensity));
       CHECK_FALSE(m.castsShadow);
     } else {
       CHECK(m.material.type == render::MaterialType::Armour);
-      CHECK(near(glm::vec3(m.material.baseColourFactor), p.tint));
+      CHECK(closeTo(glm::vec3(m.material.baseColourFactor), p.tint));
       CHECK(m.material.metallicFactor == p.metallic);
       CHECK(m.material.roughnessFactor == p.roughness);
       CHECK(m.material.wear == p.wear);
@@ -424,25 +424,25 @@ TEST_CASE("a mission's scene becomes an engine cutscene: held shots that drift, 
 
   const auto at = [&](f64 t) { return wake->cameraAt(t); };
   // Starts on the first shot, looking where it looks, at Erebus Cradle's 68 degrees.
-  CHECK(near(at(0.0).position, shots[0].from));
+  CHECK(closeTo(at(0.0).position, shots[0].from));
   CHECK(glm::dot(at(0.0).forward(), glm::normalize(shots[0].lookAt - shots[0].from)) > 0.9999f);
   CHECK(at(0.0).fovDegrees == doctest::Approx(68.0f));
   // Drifts half of the way toward the second shot, along a straight line,
   // eased: a quarter of the way through the time is under a quarter of the way.
   const f64 cutAt = static_cast<f64>(shots[0].seconds);  // 3.4 as the file's float
   const glm::vec3 halfway = glm::mix(shots[0].from, shots[1].from, 0.5f);
-  CHECK(near(at(cutAt - 1e-6).position, halfway, 1e-3f));
+  CHECK(closeTo(at(cutAt - 1e-6).position, halfway, 1e-3f));
   const glm::vec3 quarter = at(cutAt * 0.25).position;
   const f32 along = glm::length(quarter - shots[0].from) / glm::length(halfway - shots[0].from);
   CHECK(along == doctest::Approx(0.15625f).epsilon(0.01));  // smoothstep(0.25)
   const glm::vec3 line = glm::normalize(halfway - shots[0].from);
   CHECK(glm::length(glm::cross(quarter - shots[0].from, line)) < 1e-4f);
   // ...then CUTS to the second shot.
-  CHECK(near(at(cutAt).position, shots[1].from));
-  CHECK(near(at(cutAt + 1e-6).position, shots[1].from, 1e-4f));
+  CHECK(closeTo(at(cutAt).position, shots[1].from));
+  CHECK(closeTo(at(cutAt + 1e-6).position, shots[1].from, 1e-4f));
   // The last shot holds still.
-  CHECK(near(at(9.0).position, shots[2].from));
-  CHECK(near(at(9.6).position, shots[2].from));
+  CHECK(closeTo(at(9.0).position, shots[2].from));
+  CHECK(closeTo(at(9.6).position, shots[2].from));
 
   CHECK_FALSE(missionCutscene(m, "no_such_scene").has_value());
   CHECK(missionCutscene(m, "outside")->camera.size() == 8);
@@ -461,7 +461,7 @@ TEST_CASE("the converted cutscene goes through the JSON cutscene format and back
     REQUIRE(back->camera.size() == sequence->camera.size());
     REQUIRE(back->subtitles.size() == sequence->subtitles.size());
     for (f64 t = 0.0; t <= sequence->duration; t += 0.05) {
-      CHECK(near(back->cameraAt(t).position, sequence->cameraAt(t).position, 1e-4f));
+      CHECK(closeTo(back->cameraAt(t).position, sequence->cameraAt(t).position, 1e-4f));
       CHECK(std::abs(glm::dot(back->cameraAt(t).rotation, sequence->cameraAt(t).rotation)) > 0.99999f);
     }
     for (usize i = 0; i < back->subtitles.size(); ++i) CHECK(back->subtitles[i].text == sequence->subtitles[i].text);

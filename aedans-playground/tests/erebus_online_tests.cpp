@@ -272,8 +272,8 @@ TEST_CASE("lag compensation: a shot meets the Cyber where the player saw it, not
   auto plain = makeWorld();
   // Stand near the first Cyber so they all come on.
   for (MissionWorld* w : {lagged.get(), plain.get()}) {
-    const glm::vec3 near = w->hostiles()[0].pos;
-    w->teleport({near.x * 0.6f, 0.0f, near.z * 0.6f});
+    const glm::vec3 nearest = w->hostiles()[0].pos;
+    w->teleport({nearest.x * 0.6f, 0.0f, nearest.z * 0.6f});
   }
   // Both run the same: the Cybers come on.
   usize target = 0;

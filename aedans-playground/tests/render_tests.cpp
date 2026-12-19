@@ -202,13 +202,13 @@ TEST_CASE("a frame with no sprites draws nothing and still presents") {
 // and (0, 0) is the centre, so world (x, y) is pixel (160 + x, 120 - y).
 
 namespace {
-bool near(u8 actual, u8 expected) { return actual + 3 >= expected && actual <= expected + 3; }
+bool closeTo(u8 actual, u8 expected) { return actual + 3 >= expected && actual <= expected + 3; }
 void checkColour(const render::CapturedFrame& frame, u32 x, u32 y, u8 r, u8 g, u8 b) {
   const auto p = frame.at(x, y);
   INFO("pixel (", x, ", ", y, ") is ", int(p.r), ",", int(p.g), ",", int(p.b), "; expected ", int(r), ",", int(g), ",", int(b));
-  CHECK(near(p.r, r));
-  CHECK(near(p.g, g));
-  CHECK(near(p.b, b));
+  CHECK(closeTo(p.r, r));
+  CHECK(closeTo(p.g, g));
+  CHECK(closeTo(p.b, b));
 }
 }  // namespace
 

@@ -95,7 +95,7 @@ set "PATH=%VULKAN_SDK%\Bin;%PATH%"
 
 cmake -S . -B build\windows-vs -A x64 -DCMAKE_TOOLCHAIN_FILE="%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" -DPLAYGROUND_WARNINGS_AS_ERRORS=OFF
 if errorlevel 1 exit /b 1
-cmake --build build\windows-vs --config Release --parallel
+cmake --build build\windows-vs --config Release --parallel --target playground_app
 if errorlevel 1 exit /b 1
 exit /b 0
 

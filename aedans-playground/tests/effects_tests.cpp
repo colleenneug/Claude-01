@@ -22,6 +22,7 @@
 #include "playground/render/Shadow.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <set>
