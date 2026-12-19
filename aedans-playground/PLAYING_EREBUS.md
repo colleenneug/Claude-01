@@ -34,7 +34,7 @@ Double-click **`play_erebus.bat`** (or its desktop shortcut).
 Or from a terminal:
 
 ```
-.\build\windows-ninja\app\playground_app.exe --scene erebus
+.\build\windows-vs\app\Release\playground_app.exe --scene erebus
 ```
 
 - **Online with friends on the same network:** `play_erebus.bat online`
@@ -62,5 +62,5 @@ Or from a terminal:
 - *"cannot find Vulkan"*: install the Vulkan SDK and restart the terminal.
 - *The game says a mission would not load*: send the log (the black window
   text) to the next session.
-- Saves are in `build\windows-ninja\app\saves` (three slots, and
+- Saves are in `build\windows-vs\app\Release\saves` (three slots, and
   `account.dat` with your gamer tag and friends).

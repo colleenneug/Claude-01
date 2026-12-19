@@ -9,15 +9,17 @@ rem    play_erebus.bat          play
 rem    play_erebus.bat online   play online (finds a game on your network, or hosts one)
 rem    play_erebus.bat server   run an online server with no window (Ctrl+C stops it)
 rem    play_erebus.bat update   get the newest version, rebuild, then play
+rem
+rem  Any Visual Studio with C++ works (2019, 2022, 2026): CMake picks the
+rem  newest one installed.
 rem =========================================================================
 setlocal
 cd /d "%~dp0"
-rem Any Visual Studio with C++ works (2019, 2022, 2026): it builds with Ninja.
-set "EXE=build\windows-ninja\app\playground_app.exe"
-if not exist "%EXE%" if exist "build\windows\app\Release\playground_app.exe" set "EXE=build\windows\app\Release\playground_app.exe"
+set "BASELINE=8f363bdc11359ede4bc51e5eb32a2617538049c8"
+call :findexe
 
 if /i "%~1"=="update" goto update
-if not exist "%EXE%" goto firstbuild
+if not defined EXE goto firstbuild
 goto play
 
 :update
@@ -39,6 +41,8 @@ if errorlevel 1 goto failed
 goto play
 
 :play
+call :findexe
+if not defined EXE goto failed
 if /i "%~1"=="online" (
   "%EXE%" --scene erebus --online
 ) else if /i "%~1"=="server" (
@@ -48,28 +52,43 @@ if /i "%~1"=="online" (
 )
 exit /b 0
 
+rem The game, wherever a build put it (newest way first).
+:findexe
+set "EXE="
+if exist "build\windows-vs\app\Release\playground_app.exe" set "EXE=build\windows-vs\app\Release\playground_app.exe"
+if defined EXE exit /b 0
+if exist "build\windows-ninja\app\playground_app.exe" set "EXE=build\windows-ninja\app\playground_app.exe"
+if defined EXE exit /b 0
+if exist "build\windows\app\Release\playground_app.exe" set "EXE=build\windows\app\Release\playground_app.exe"
+exit /b 0
+
 rem ---------------------------------------------------------------- building
-rem Finds Visual Studio's C++ tools (so no special window is needed), then
-rem builds the Release game.
 :build
-if not defined VCPKG_ROOT if exist "C:\vcpkg\vcpkg.exe" set "VCPKG_ROOT=C:\vcpkg"
+if not defined VCPKG_ROOT if exist "C:\vcpkg\bootstrap-vcpkg.bat" set "VCPKG_ROOT=C:\vcpkg"
 if not defined VCPKG_ROOT goto novcpkg
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" goto novs
 set "VSDIR="
 for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
 if not defined VSDIR goto novs
-if not exist "%VSDIR%\Common7\Tools\VsDevCmd.bat" goto novs
 echo Using Visual Studio in %VSDIR%
-call "%VSDIR%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 -no_logo
-rem Visual Studio 2019's own CMake is too old for this project's presets
-rem (3.24 or newer is needed): a CMake installed from cmake.org goes first.
+rem A CMake from cmake.org goes first (Visual Studio 2019's own is too old).
 if exist "%ProgramFiles%\CMake\bin\cmake.exe" set "PATH=%ProgramFiles%\CMake\bin;%PATH%"
-cmake --preset windows-ninja
+
+rem vcpkg has to know the package versions this project was made with: an
+rem older vcpkg folder is brought up to date (once).
+git -C "%VCPKG_ROOT%" cat-file -e %BASELINE% >nul 2>&1
+if not errorlevel 1 goto vcpkgready
+echo Updating vcpkg in %VCPKG_ROOT% (it is older than this project)...
+git -C "%VCPKG_ROOT%" pull --ff-only
+if errorlevel 1 git -C "%VCPKG_ROOT%" fetch origin
+call "%VCPKG_ROOT%\bootstrap-vcpkg.bat" -disableMetrics
+:vcpkgready
+
+cmake -S . -B build\windows-vs -A x64 -DCMAKE_TOOLCHAIN_FILE="%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" -DPLAYGROUND_WARNINGS_AS_ERRORS=OFF
 if errorlevel 1 exit /b 1
-cmake --build --preset windows-ninja
+cmake --build build\windows-vs --config Release --parallel
 if errorlevel 1 exit /b 1
-set "EXE=build\windows-ninja\app\playground_app.exe"
 exit /b 0
 
 :novcpkg
