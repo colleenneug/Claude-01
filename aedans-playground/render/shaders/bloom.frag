@@ -26,8 +26,17 @@
 
 layout(location = 0) out vec4 outColour;
 
+// A real GPU can turn a rare edge case (a highlight brighter than a 16-bit
+// float holds, a 0/0) into inf or NaN. One such pixel is harmless alone, but
+// the bloom blur smears it into big coloured blobs, so HDR values are made
+// finite, non-negative and in range before they are stored or blurred.
+vec3 safeHdr(vec3 c) {
+  if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+  return clamp(c, vec3(0.0), vec3(60000.0));
+}
+
 vec3 tap(vec2 uv, vec2 texelsAway) {
-  return textureLod(source, uv + texelsAway * push.a.xy, 0.0).rgb;
+  return safeHdr(textureLod(source, uv + texelsAway * push.a.xy, 0.0).rgb);
 }
 
 // Soft-knee threshold: nothing below threshold - knee, all of what is above
@@ -74,5 +83,5 @@ vec3 upsample(vec2 uv) {
 void main() {
   vec2 uv = gl_FragCoord.xy / push.b.zw;  // this pixel's centre, as a fraction of the target
   vec3 colour = push.b.x < 0.5 ? downsample(uv, push.b.y > 0.5) : upsample(uv);
-  outColour = vec4(colour, 1.0);
+  outColour = vec4(safeHdr(colour), 1.0);
 }

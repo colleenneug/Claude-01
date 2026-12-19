@@ -25,6 +25,15 @@ layout(constant_id = 0) const bool kDepthOnly = false;
 
 layout(location = 0) out vec4 outColour;
 
+// A real GPU can turn a rare edge case (a highlight brighter than a 16-bit
+// float holds, a 0/0) into inf or NaN. One such pixel is harmless alone, but
+// the bloom blur smears it into big coloured blobs, so HDR values are made
+// finite, non-negative and in range before they are stored or blurred.
+vec3 safeHdr(vec3 c) {
+  if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+  return clamp(c, vec3(0.0), vec3(60000.0));
+}
+
 void main() {
   float mask = smoothstep(1.0, 0.15, length(inCorner));
   if (kDepthOnly) {
@@ -37,5 +46,5 @@ void main() {
   float opacity = inColour.a;
   // Added light fades into the haze; covering particles turn fog coloured.
   vec3 colour = inColour.rgb * (1.0 - fog) + frame.fogColour.rgb * fog * opacity;
-  outColour = vec4(colour * mask, opacity * mask);
+  outColour = vec4(safeHdr(colour * mask), clamp(opacity * mask, 0.0, 1.0));
 }

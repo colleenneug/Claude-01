@@ -13,6 +13,15 @@ layout(location = 0) in vec4 inNear;
 layout(location = 1) in vec4 inFar;
 layout(location = 0) out vec4 outColour;
 
+// A real GPU can turn a rare edge case (a highlight brighter than a 16-bit
+// float holds, a 0/0) into inf or NaN. One such pixel is harmless alone, but
+// the bloom blur smears it into big coloured blobs, so HDR values are made
+// finite, non-negative and in range before they are stored or blurred.
+vec3 safeHdr(vec3 c) {
+  if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+  return clamp(c, vec3(0.0), vec3(60000.0));
+}
+
 void main() {
   vec3 direction = normalize(inFar.xyz / inFar.w - inNear.xyz / inNear.w);
   vec3 colour = textureLod(environmentMap, direction, 0.0).rgb;
@@ -22,5 +31,5 @@ void main() {
   colour += frame.sunColour.rgb * 12.0 * smoothstep(0.99990, 0.99997, c);
   // Alpha carries depth for depth of field (pbr.frag): the sky is as far as it gets
   // (the largest 16-bit float).
-  outColour = vec4(colour, kSkyDepth);  // linear HDR: tone mapped by the composite pass
+  outColour = vec4(safeHdr(colour), kSkyDepth);  // linear HDR: tone mapped by the composite pass
 }

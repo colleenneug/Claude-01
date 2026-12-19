@@ -30,6 +30,15 @@ layout(constant_id = 0) const bool kEncodeSrgb = false;
 layout(location = 0) out vec4 outColour;
 
 // Stephen Hill's ACES fit (sRGB/Rec.709 primaries in, out).
+// A real GPU can turn a rare edge case (a highlight brighter than a 16-bit
+// float holds, a 0/0) into inf or NaN. One such pixel is harmless alone, but
+// the bloom blur smears it into big coloured blobs, so HDR values are made
+// finite, non-negative and in range before they are stored or blurred.
+vec3 safeHdr(vec3 c) {
+  if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+  return clamp(c, vec3(0.0), vec3(60000.0));
+}
+
 vec3 toneMapAces(vec3 colour) {
   const mat3 inputMatrix = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
   const mat3 outputMatrix = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
@@ -63,14 +72,14 @@ vec3 encodeSrgb(vec3 linear) {
 
 void main() {
   vec4 scene = texelFetch(source, ivec2(gl_FragCoord.xy), 0);
-  vec3 colour = scene.rgb;
+  vec3 colour = safeHdr(scene.rgb);
   vec2 uv = gl_FragCoord.xy / vec2(textureSize(source, 0));
   if (push.b.y > 0.0) {
     float coc = smoothstep(push.b.z, push.b.z + push.b.w, scene.a) * push.b.y;
-    colour = mix(colour, textureLod(blurred, uv, 0.0).rgb, coc);
+    colour = mix(colour, safeHdr(textureLod(blurred, uv, 0.0).rgb), coc);
   }
   if (push.a.w > 0.5) {
-    vec3 glow = textureLod(bloom, uv, 0.0).rgb * push.b.x;  // the top level sums every level: average them
+    vec3 glow = safeHdr(textureLod(bloom, uv, 0.0).rgb) * push.b.x;  // the top level sums every level: average them
     colour += glow * push.a.z;
   }
   colour *= push.a.x;

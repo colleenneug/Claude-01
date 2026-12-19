@@ -127,6 +127,22 @@ float sunVisibility(vec3 worldPosition, vec3 surfaceNormal) {
   return mix(1.0, visibility, frame.shadow.z);
 }
 
+// A real GPU can turn a rare edge case (a highlight brighter than a 16-bit
+// float holds, a 0/0) into inf or NaN. One such pixel is harmless alone, but
+// the bloom blur smears it into big coloured blobs, so HDR values are made
+// finite, non-negative and in range before they are stored or blurred.
+vec3 safeHdr(vec3 c) {
+  if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+  return clamp(c, vec3(0.0), vec3(60000.0));
+}
+
+// normalize() of a zero vector is NaN on GPUs (0 x inversesqrt(0)): use the
+// fallback direction instead.
+vec3 safeNormalize(vec3 x, vec3 fallback) {
+  float lengthSquared = dot(x, x);
+  return lengthSquared > 1e-12 ? x * inversesqrt(lengthSquared) : fallback;
+}
+
 float distributionGgx(float nDotH, float roughness) {
   float a = roughness * roughness;  // "perceptual" roughness squared, as glTF specifies
   float a2 = a * a;
@@ -140,7 +156,7 @@ float geometrySmith(float nDotV, float nDotL, float roughness) {
 }
 
 vec3 fresnelSchlick(float cosTheta, vec3 f0) {
-  return f0 + (1.0 - f0) * pow(1.0 - cosTheta, 5.0);
+  return f0 + (1.0 - f0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);  // clamped: a negative base is NaN on GPUs
 }
 
 // Light arriving from direction l with this radiance, reflected toward v:
@@ -150,7 +166,7 @@ vec3 reflectedLight(vec3 n, vec3 v, float nDotV, vec3 l, vec3 radiance, vec3 bas
                     float roughness, vec3 f0) {
   float nDotL = max(dot(n, l), 0.0);
   if (nDotL <= 0.0) return vec3(0.0);
-  vec3 h = normalize(v + l);
+  vec3 h = safeNormalize(v + l, n);
   float nDotH = max(dot(n, h), 0.0);
   float vDotH = max(dot(v, h), 0.0);
   vec3 fresnel = fresnelSchlick(vDotH, f0);
@@ -176,7 +192,7 @@ void main() {
   // Emissive: unlit light, straight into the HDR image (it blooms), fogged
   // like everything else.
   if (surface == kSurfaceEmissive) {
-    outColour = vec4(applyFog(draw.emissive.rgb, frame.cameraPosition.xyz, inWorldPosition), viewDepth(inWorldPosition));
+    outColour = vec4(safeHdr(applyFog(draw.emissive.rgb, frame.cameraPosition.xyz, inWorldPosition)), viewDepth(inWorldPosition));
     return;
   }
 
@@ -192,11 +208,11 @@ void main() {
     metallic = clamp(metallicRoughness.x * draw.factors.x, 0.0, 1.0);
     roughness = clamp(metallicRoughness.y * draw.factors.y, 0.04, 1.0);  // 0 makes a pinpoint highlight
     // The surface normal, bent by the normal map.
-    vec3 t = normalize(inTangent.xyz - geometricNormal * dot(geometricNormal, inTangent.xyz));  // re-orthogonalise after interpolation
+    vec3 t = safeNormalize(inTangent.xyz - geometricNormal * dot(geometricNormal, inTangent.xyz), vec3(1.0, 0.0, 0.0));  // re-orthogonalise after interpolation
     vec3 b = cross(geometricNormal, t) * inTangent.w;
     vec3 mapped = texture(textures[draw.textures.y], inUv).xyz * 2.0 - 1.0;
     mapped.xy *= draw.factors.z;
-    n = normalize(mat3(t, b, geometricNormal) * mapped);
+    n = safeNormalize(mat3(t, b, geometricNormal) * mapped, geometricNormal);
     emitted = texture(textures[draw.textures.w], inUv).rgb * draw.emissive.rgb;
   } else {
     vec3 tint = draw.baseColourFactor.rgb;
@@ -221,7 +237,7 @@ void main() {
   // noisy near-0/near-0 ratio that shimmers.
   float minNDotV = surface == kSurfaceTextured ? 1e-4 : 0.02;
 
-  vec3 v = normalize(frame.cameraPosition.xyz - inWorldPosition);
+  vec3 v = safeNormalize(frame.cameraPosition.xyz - inWorldPosition, geometricNormal);
   float nDotV = max(dot(n, v), minNDotV);
   vec3 f0 = mix(vec3(0.04), baseColour, metallic);
 
@@ -249,7 +265,7 @@ void main() {
   // glancing angles. Anisotropic surfaces bend the reflection toward world up.
   vec3 environment = vec3(0.0);
   if (frame.environment.x > 0.0) {
-    vec3 fresnelRough = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nDotV, 5.0);
+    vec3 fresnelRough = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - nDotV, 0.0, 1.0), 5.0);
     vec3 diffuseIbl = texture(irradianceMap, n).rgb * baseColour * (1.0 - fresnelRough) * (1.0 - metallic);
     vec3 r = draw.surface.w > 0.001 ? anisotropicReflection(n, v, vec3(0.0, 1.0, 0.0), draw.surface.w) : reflect(-v, n);
     vec3 prefiltered = textureLod(specularMap, r, roughness * frame.environment.y).rgb;
@@ -259,5 +275,5 @@ void main() {
   }
 
   vec3 lit = direct + ambient + environment + emitted;
-  outColour = vec4(applyFog(lit, frame.cameraPosition.xyz, inWorldPosition), viewDepth(inWorldPosition));  // linear HDR
+  outColour = vec4(safeHdr(applyFog(lit, frame.cameraPosition.xyz, inWorldPosition)), viewDepth(inWorldPosition));  // linear HDR
 }
