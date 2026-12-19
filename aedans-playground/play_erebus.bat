@@ -85,6 +85,14 @@ if errorlevel 1 git -C "%VCPKG_ROOT%" fetch origin
 call "%VCPKG_ROOT%\bootstrap-vcpkg.bat" -disableMetrics
 :vcpkgready
 
+rem The Vulkan SDK's shader compiler (glslc). Found even when the SDK was
+rem installed after this window was opened (VULKAN_SDK not set here yet).
+if defined VULKAN_SDK if not exist "%VULKAN_SDK%\Bin\glslc.exe" set "VULKAN_SDK="
+if not defined VULKAN_SDK for /d %%d in ("C:\VulkanSDK\*") do if exist "%%d\Bin\glslc.exe" set "VULKAN_SDK=%%d"
+if not defined VULKAN_SDK goto novulkan
+echo Using the Vulkan SDK in %VULKAN_SDK%
+set "PATH=%VULKAN_SDK%\Bin;%PATH%"
+
 cmake -S . -B build\windows-vs -A x64 -DCMAKE_TOOLCHAIN_FILE="%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" -DPLAYGROUND_WARNINGS_AS_ERRORS=OFF
 if errorlevel 1 exit /b 1
 cmake --build build\windows-vs --config Release --parallel
@@ -94,6 +102,14 @@ exit /b 0
 :novcpkg
 echo.
 echo  Could not find vcpkg. It should be in C:\vcpkg (see README.md, "Getting it running on Windows").
+exit /b 1
+
+:novulkan
+echo.
+echo  The Vulkan SDK is missing (the game needs its shader compiler, glslc).
+echo  1. Go to https://vulkan.lunarg.com/sdk/home and click the Windows installer.
+echo  2. Run it and keep the default options (Next, Next, Install).
+echo  3. Run play_erebus.bat again.
 exit /b 1
 
 :novs
