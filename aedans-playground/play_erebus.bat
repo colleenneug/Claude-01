@@ -12,7 +12,9 @@ rem    play_erebus.bat update   get the newest version, rebuild, then play
 rem =========================================================================
 setlocal
 cd /d "%~dp0"
-set "EXE=build\windows\app\Release\playground_app.exe"
+rem Any Visual Studio with C++ works (2019, 2022, 2026): it builds with Ninja.
+set "EXE=build\windows-ninja\app\playground_app.exe"
+if not exist "%EXE%" if exist "build\windows\app\Release\playground_app.exe" set "EXE=build\windows\app\Release\playground_app.exe"
 
 if /i "%~1"=="update" goto update
 if not exist "%EXE%" goto firstbuild
@@ -58,11 +60,16 @@ set "VSDIR="
 for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
 if not defined VSDIR goto novs
 if not exist "%VSDIR%\Common7\Tools\VsDevCmd.bat" goto novs
-call "%VSDIR%\Common7\Tools\VsDevCmd.bat" -arch=x64 -no_logo
-cmake --preset windows
+echo Using Visual Studio in %VSDIR%
+call "%VSDIR%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 -no_logo
+rem Visual Studio 2019's own CMake is too old for this project's presets
+rem (3.24 or newer is needed): a CMake installed from cmake.org goes first.
+if exist "%ProgramFiles%\CMake\bin\cmake.exe" set "PATH=%ProgramFiles%\CMake\bin;%PATH%"
+cmake --preset windows-ninja
 if errorlevel 1 exit /b 1
-cmake --build --preset windows-release
+cmake --build --preset windows-ninja
 if errorlevel 1 exit /b 1
+set "EXE=build\windows-ninja\app\playground_app.exe"
 exit /b 0
 
 :novcpkg
@@ -72,8 +79,9 @@ exit /b 1
 
 :novs
 echo.
-echo  Could not find Visual Studio 2022 with C++ ("Desktop development with C++").
-echo  Install it from https://visualstudio.microsoft.com/ (the free Community edition is fine).
+echo  Could not find Visual Studio with C++ ("Desktop development with C++").
+echo  Any version works (2019, 2022 or 2026). Get the free Community edition from
+echo  https://visualstudio.microsoft.com/ and tick "Desktop development with C++".
 exit /b 1
 
 :pullfailed

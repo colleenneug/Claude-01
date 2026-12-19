@@ -13,8 +13,9 @@ git pull
 
 ## 2. Build it and play: just double-click
 
-You need Visual Studio 2022 ("Desktop development with C++"), the Vulkan SDK
-and vcpkg in `C:\vcpkg` (you have these from building the original game).
+You need Visual Studio with C++ (any version: 2019, 2022 or 2026, with
+"Desktop development with C++"), the Vulkan SDK and vcpkg in `C:\vcpkg` (you
+have these from building the original game).
 
 Double-click **`play_erebus.bat`** in the `aedans-playground` folder. The
 first time, it builds the game by itself (20 to 40 minutes; leave the window
@@ -33,7 +34,7 @@ Double-click **`play_erebus.bat`** (or its desktop shortcut).
 Or from a terminal:
 
 ```
-.\build\windows\app\Release\playground_app.exe --scene erebus
+.\build\windows-ninja\app\playground_app.exe --scene erebus
 ```
 
 - **Online with friends on the same network:** `play_erebus.bat online`
@@ -61,5 +62,5 @@ Or from a terminal:
 - *"cannot find Vulkan"*: install the Vulkan SDK and restart the terminal.
 - *The game says a mission would not load*: send the log (the black window
   text) to the next session.
-- Saves are in `build\windows\app\Release\saves` (three slots, and
+- Saves are in `build\windows-ninja\app\saves` (three slots, and
   `account.dat` with your gamer tag and friends).
