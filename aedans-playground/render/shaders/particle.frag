@@ -35,7 +35,9 @@ vec3 safeHdr(vec3 c) {
 }
 
 void main() {
-  float mask = smoothstep(1.0, 0.15, length(inCorner));
+  // 1 in the middle, fading to 0 at the rim. (smoothstep with its edges the
+  // wrong way round is undefined in GLSL: some GPUs then draw squares.)
+  float mask = clamp(1.0 - smoothstep(0.15, 1.0, length(inCorner)), 0.0, 1.0);
   if (kDepthOnly) {
     if (mask < 0.5) discard;  // only the solid middle: the faint rim keeps what is behind
     outColour = vec4(0.0, 0.0, 0.0, viewDepth(inWorldPosition));

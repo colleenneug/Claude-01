@@ -9,6 +9,7 @@ rem    play_erebus.bat          play
 rem    play_erebus.bat online   play online (finds a game on your network, or hosts one)
 rem    play_erebus.bat server   run an online server with no window (Ctrl+C stops it)
 rem    play_erebus.bat update   get the newest version, rebuild, then play
+rem    play_erebus.bat low      play with low graphics (faster, no glow or dust)
 rem
 rem  Any Visual Studio with C++ works (2019, 2022, 2026): CMake picks the
 rem  newest one installed.
@@ -45,6 +46,8 @@ call :findexe
 if not defined EXE goto failed
 if /i "%~1"=="online" (
   "%EXE%" --scene erebus --online
+) else if /i "%~1"=="low" (
+  "%EXE%" --scene erebus --quality low
 ) else if /i "%~1"=="server" (
   "%EXE%" --scene erebus --server
 ) else (
