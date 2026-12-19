@@ -105,6 +105,9 @@ class VulkanRenderer final : public Renderer {
   [[nodiscard]] Status setEnvironment(const HdrImage& panorama, const EnvironmentQuality& quality) override;
   [[nodiscard]] Status enableUi() override;
   void disableUi() noexcept override;
+  [[nodiscard]] bool integratedGpu() const noexcept override {
+    return context_.physicalDevice().type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+  }
   [[nodiscard]] FrameStats lastFrameStats() const noexcept override {
     return {.drawCalls = lastDrawCalls_ + (lastUiDrawLists_ > 0 ? 1u : 0u), .meshDraws = lastMeshDraws_,
             .sprites = lastSpriteCount_, .uiDrawLists = lastUiDrawLists_};

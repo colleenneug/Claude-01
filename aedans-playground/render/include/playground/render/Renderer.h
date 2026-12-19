@@ -99,6 +99,10 @@ class Renderer {
   };
   [[nodiscard]] virtual FrameStats lastFrameStats() const noexcept { return {}; }
 
+  // True on a GPU built into the processor (Intel UHD and the like): a game
+  // may pick lighter graphics there by default.
+  [[nodiscard]] virtual bool integratedGpu() const noexcept { return false; }
+
   // The environment: the sky behind the scene and the light it casts
   // (render/Environment.h). Rebuilds the lighting maps on the GPU and waits
   // for them: a loading-time call, not a per-frame one. Until the first

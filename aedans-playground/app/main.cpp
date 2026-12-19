@@ -70,6 +70,7 @@ struct Options {
   bool verbose = false;
   std::string logFile = "playground.log";
   bool validation = render::VulkanRendererDesc{}.enableValidation;  // on in debug builds
+  bool qualityGiven = false;  // --quality: otherwise picked from the GPU
   SceneChoice scene = SceneChoice::Models;
   std::optional<std::filesystem::path> model;  // --model: show this glTF file
   std::optional<std::filesystem::path> environment;  // --environment: light the 3D scene with this .hdr
@@ -194,6 +195,7 @@ Result<Options> parseOptions(std::span<char*> args) {
       if (!app::parseQuality(*value, app::quality())) {
         return fail(Errc::InvalidArgument, "--quality takes low, medium or high, not \"{}\"", *value);
       }
+      options.qualityGiven = true;
     } else if (arg == "--auto-engage") {
       options.autoEngage = true;
     } else if (arg == "--mission") {
@@ -397,6 +399,12 @@ int main(int argc, char** argv) {
   }
 
   render::Renderer& renderer = **rendererResult;  // still ours to call: the Application only owns it
+  // A GPU built into the processor is far slower than a graphics card: start
+  // on LOW there (F9 still changes it; --quality picks it outright).
+  if (!options->qualityGiven && renderer.integratedGpu()) {
+    app::quality() = app::Quality::Low;
+    log::info(Category::Engine, "integrated GPU: graphics quality LOW (F9 or --quality to change)");
+  }
   application.setRenderer(std::move(*rendererResult));
 
   // Game files, loaded on the workers and finished on this thread in

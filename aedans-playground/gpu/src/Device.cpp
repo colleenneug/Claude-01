@@ -68,7 +68,7 @@ Result<Device> Device::create(const PhysicalDeviceInfo& physicalDevice) {
                 families.graphics, families.present);
   }
 
-  log::info(Category::Gpu, "logical device created: extensions {}; features dynamicRendering, synchronization2, "
+  log::info(Category::Gpu, "logical device created: extensions {}; features dynamicRendering, synchronization2, demote, "
                            "timelineSemaphore, descriptorIndexing (update after bind), bufferDeviceAddress{}",
             detail::kRequiredDeviceExtensions[0], physicalDevice.samplerAnisotropy ? ", samplerAnisotropy" : "");
   if (families.shared()) {

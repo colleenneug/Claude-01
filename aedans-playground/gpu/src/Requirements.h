@@ -42,6 +42,10 @@ struct FeatureChain {
 inline void requestEngineFeatures(FeatureChain& chain) noexcept {
   chain.v13.dynamicRendering = VK_TRUE;   // draw without VkRenderPass/VkFramebuffer objects
   chain.v13.synchronization2 = VK_TRUE;   // the readable barrier API
+  // glslc (SPIR-V 1.6) compiles `discard` to "demote to helper invocation";
+  // core in Vulkan 1.3, but it must still be switched on or drivers (Intel)
+  // may run those shaders wrongly.
+  chain.v13.shaderDemoteToHelperInvocation = VK_TRUE;
   chain.v12.timelineSemaphore = VK_TRUE;  // one counter per queue instead of fence pools
   chain.v12.descriptorIndexing = VK_TRUE;  // bindless textures...
   chain.v12.runtimeDescriptorArray = VK_TRUE;
@@ -65,6 +69,8 @@ inline std::vector<std::string> missingFeatures(const FeatureChain& supported) {
   };
   need(required.v13.dynamicRendering, supported.v13.dynamicRendering, "dynamicRendering");
   need(required.v13.synchronization2, supported.v13.synchronization2, "synchronization2");
+  need(required.v13.shaderDemoteToHelperInvocation, supported.v13.shaderDemoteToHelperInvocation,
+       "shaderDemoteToHelperInvocation");
   need(required.v12.timelineSemaphore, supported.v12.timelineSemaphore, "timelineSemaphore");
   need(required.v12.descriptorIndexing, supported.v12.descriptorIndexing, "descriptorIndexing");
   need(required.v12.runtimeDescriptorArray, supported.v12.runtimeDescriptorArray, "runtimeDescriptorArray");
