@@ -80,10 +80,10 @@ Status SpaceScene::build(const SpaceSceneDesc& desc) {
       !s) {
     return s;
   }
-  auto sphere = renderer_.createMesh(render::sphere(1.0f, 32, 48), "space planet");
+  auto sphere = renderer_.createMesh(render::erebusWinding(render::sphere(1.0f, 32, 48)), "space planet");
   if (!sphere) return tl::unexpected(sphere.error());
   sphere_ = *sphere;
-  auto box = renderer_.createMesh(render::box(1.0f, 1.0f, 1.0f), "space station part");
+  auto box = renderer_.createMesh(render::erebusWinding(render::box(1.0f, 1.0f, 1.0f)), "space station part");
   if (!box) return tl::unexpected(box.error());
   box_ = *box;
 

@@ -133,6 +133,11 @@ MeshData cylinder(f32 radiusTop, f32 radiusBottom, f32 height, u32 segments) {
   return mesh;
 }
 
+MeshData erebusWinding(MeshData mesh) {
+  for (usize i = 0; i + 2 < mesh.indices.size(); i += 3) std::swap(mesh.indices[i + 1], mesh.indices[i + 2]);
+  return mesh;
+}
+
 MeshData terrainPlane(f32 size, u32 segments, f32 noiseScale) {
   segments = std::max(segments, 1u);
   MeshData mesh;

@@ -35,6 +35,14 @@ namespace playground::render {
 // (0.5, 0.5, 1), its taper (0.36, 0.5, 1)).
 [[nodiscard]] MeshData cylinder(f32 radiusTop, f32 radiusBottom, f32 height, u32 segments);
 
+// The same mesh with every triangle wound the other way, normals unchanged.
+// Erebus Cradle's box, sphere and cylinder are wound this way, so with
+// back faces culled it shows each shape's FAR faces, lit by their outward
+// normals: the darker, softer look its blocks, Cybers and guns have (a
+// station's hull dark with its lamps showing through). Its ground plane is
+// wound the usual way and is not passed through this.
+[[nodiscard]] MeshData erebusWinding(MeshData mesh);
+
 // A flat square of ground, `size` metres a side, centred on the origin at
 // y = 0, facing up, split into segments x segments squares. For the
 // Terrain surface: each vertex's uv.x is its layer weight (terrainBlend),

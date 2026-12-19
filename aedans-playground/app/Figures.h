@@ -1,0 +1,87 @@
+#pragma once
+// =============================================================================
+//  Figures.h — the bodies in the world, part for part as Erebus Cradle builds
+//  them from unit boxes, spheres, cylinders and tapers:
+//    - the Cybers (../cpp/src/Hostile.cpp collect): the walker rig with its
+//      plates, ribs, visor and swinging limbs, the hovering flyer with its
+//      turning ring, and the pylon (a structure) with its pulsing core;
+//    - a station's people (../cpp/src/Crew.cpp): the crew at their posts,
+//      the crew walking their loops and the ones standing about, each with
+//      their own height, build, face, hair and posture;
+//    - the other players (../cpp/src/NetView.cpp collectRemotes).
+//  Each appends render::MeshInstances; the meshes are the view model's
+//  (ViewModel.h), the same four unit shapes.
+// =============================================================================
+
+#include "ViewModel.h"
+
+#include "playground/game/erebus/Combat.h"
+#include "playground/game/erebus/Content.h"
+
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include <glm/vec3.hpp>
+
+namespace playground::app {
+
+// One Cyber, posed for this moment (its bob, speed, hit flash, death).
+void appendHostile(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes,
+                   const game::erebus::Hostile& hostile);
+
+// A station's people (Crew.cpp): the crew with posts there (content/crew),
+// the ones walking its loops and the ones standing about. Only "cradle" and
+// "kourou" have walkers and idlers; anywhere else, just the posts.
+class StationCrew {
+ public:
+  enum class Posture : u8 { Neutral, ArmsCrossed, HandsBehindBack, HandOnHip };
+
+  struct Person {
+    glm::vec3 pos{0.0f};
+    f32 yaw = 0.0f;
+    glm::vec3 tint{0.3f, 0.33f, 0.38f};
+    glm::vec3 accent{0.6f, 0.7f, 0.85f};
+    f32 height = 1.78f;
+    f32 build = 1.0f;
+    glm::vec3 skin{0.62f, 0.46f, 0.36f};
+    glm::vec3 hair{0.16f, 0.12f, 0.10f};
+    glm::vec3 trousers{0.22f, 0.23f, 0.26f};
+    i32 hairStyle = 0;  // 0 short, 1 cropped, 2 tied back, 3 under a cap
+    Posture posture = Posture::Neutral;
+    std::vector<glm::vec3> route;  // a walker's loop (empty: stands)
+    usize leg = 0;
+    f32 speed = 1.6f;
+    f32 phase = 0.0f;
+  };
+
+  void init(std::string_view station, std::span<const game::erebus::CrewDef* const> crew);
+  void update(f32 dt);
+  void append(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes) const;
+
+  [[nodiscard]] const std::vector<Person>& people() const noexcept { return people_; }
+
+ private:
+  std::vector<Person> people_;
+  f32 time_ = 0.0f;
+};
+
+// Another player, as Erebus Cradle draws a remote player.
+struct OperativeLook {
+  glm::vec3 feet{0.0f};
+  f32 yaw = 0.0f;    // radians; they face (cos yaw, 0, sin yaw)
+  f32 pitch = 0.0f;  // radians, up positive
+  glm::vec3 tint{0.42f};            // their plates: a colour of their own
+  glm::vec3 light{0.35f, 0.95f, 1.0f};  // squad cyan, or amber for everyone else
+  const game::erebus::WeaponDef* weapon = nullptr;  // in their hands (null: a plain rifle)
+  bool downed = false;
+  f32 walk = 0.0f;   // stride phase
+  f32 fired = 0.0f;  // > 0: their muzzle flash
+};
+
+// A colour of their own for a player, from any number that tells them apart.
+[[nodiscard]] glm::vec3 operativeColour(u64 id) noexcept;
+
+void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes, const OperativeLook& op);
+
+}  // namespace playground::app

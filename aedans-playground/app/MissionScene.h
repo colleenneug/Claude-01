@@ -31,6 +31,7 @@
 
 #include "Scene.h"
 #include "Quality.h"
+#include "Figures.h"
 #include "ViewModel.h"
 
 #include "playground/game/erebus/Sounds.h"
@@ -47,6 +48,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -88,6 +90,17 @@ class MissionScene final : public Scene {
   void extract(render::FrameData& frame, f64 alpha) override;
   void drawHud(render::OverlayList& overlay, glm::vec2 screen) override;
   void logSummary() override;
+
+  // At a station: what the game flow knows and the scene does not (the
+  // record's campaign and bounties), for its HUD (Hud::drawStation).
+  struct StationGuide {
+    std::string next;                       // "NEXT: THE DAM - TALK TO KAUR"; empty: none
+    std::optional<glm::vec3> waypoint;      // where that is
+    std::string waypointLabel;
+    std::map<std::string, std::pair<std::string, bool>> flags;  // crew id -> ("NEW WORK" / "BOUNTY READY", ready)
+    bool canUndock = true;                  // a ship through the airlock
+  };
+  void setStationGuide(StationGuide guide) { stationGuide_ = std::move(guide); }
   [[nodiscard]] bool consumesEscape() const override;
 
   // Over: complete and its closing scene done, or failed and the news read.
@@ -163,10 +176,25 @@ class MissionScene final : public Scene {
     glm::vec3 at{0.0f};
     glm::vec3 tint{1.0f};
     f32 life = 0.0f;
+    f32 seed = 0.0f;  // which way its three shards fly
   };
   std::vector<Spark> sparks_;
+  void addSpark(glm::vec3 at, glm::vec3 tint);
+  // A launcher round's burst (Game::Blast): a fireball that swells and fades.
+  struct Blast {
+    glm::vec3 pos{0.0f};
+    f32 radius = 1.0f;
+    f32 life = 0.0f;
+  };
+  std::vector<Blast> blasts_;
+  std::vector<game::erebus::Projectile> lastProjectiles_;  // last step's: a round that is gone burst
   f32 muzzle_ = 0.0f;       // the flash at your gun, fading
-  ViewModelMeshes viewModel_;
+  ViewModelMeshes viewModel_;  // also the unit shapes the figures are built from (Figures.h)
+  StationCrew crew_;           // a station's people: at posts, walking, standing about
+  StationGuide stationGuide_;
+  // The other players' strides and muzzle flashes (Figures.h OperativeLook).
+  std::vector<f32> walk_, fired_;
+  std::vector<u32> lastShots_;
   f32 aim_ = 0.0f;          // 0 hip .. 1 down the sights (the right mouse button)
   f32 recoil_ = 0.0f, bobT_ = 0.0f;
   glm::vec2 sway_{0.0f};
@@ -189,6 +217,9 @@ class MissionScene final : public Scene {
   u32 abilitiesUsed_ = 0, lootDropped_ = 0, coresTaken_ = 0, bosses_ = 0;
 
   void drawObjective(render::OverlayList& overlay, glm::vec2 screen) const;
+  void drawCrosshair(render::OverlayList& overlay, glm::vec2 centre) const;
+  void drawStation(render::OverlayList& overlay, glm::vec2 screen) const;
+  static void triangle(render::OverlayList& overlay, glm::vec2 a, glm::vec2 b, glm::vec2 c, glm::vec4 colour);
   void drawWaypoint(render::OverlayList& overlay, glm::vec2 screen) const;
   void drawBossBar(render::OverlayList& overlay, glm::vec2 screen) const;
   [[nodiscard]] glm::mat4 viewProjection(glm::vec2 screen) const;

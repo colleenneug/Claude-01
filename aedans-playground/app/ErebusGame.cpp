@@ -296,6 +296,50 @@ bool ErebusGame::startStation(const std::string& layout) {
   return true;
 }
 
+// What a station's HUD needs from the record (main.cpp's station frame):
+// the campaign's next step and where it is, and who has work or a bounty
+// waiting.
+void ErebusGame::refreshStationGuide() {
+  if (!place_ || inMission_) return;
+  MissionScene::StationGuide guide;
+  const erebus::Site& site = place_->world().site();
+  guide.canUndock = station_ != "kourou" ? profile_.hasShip() : erebus::campaignComplete(profile_, *content_);
+  const std::string next = erebus::nextCampaignMission(profile_, *content_);
+  const erebus::MissionDef* nm = next.empty() ? nullptr : content_->mission(next);
+  std::string who;
+  if (nm != nullptr && station_ == "kourou" && nm->campaign == "earth") {
+    for (const erebus::SiteTerminal& t : site.terminals) {
+      if (t.id == "pad") guide.waypoint = t.position + glm::vec3(0.0f, 1.9f, 0.0f);
+    }
+    who = "DEPLOY FROM THE PAD";
+  } else if (nm != nullptr && station_ == "cradle") {
+    for (const erebus::CrewDef* c : content_->crewAt(station_)) {
+      if (c->shop != erebus::CrewShop::Route) continue;
+      guide.waypoint = c->position + glm::vec3(0.0f, 2.8f, 0.0f);
+      who = "TALK TO " + c->name;
+    }
+  } else if (nm == nullptr && station_ == "cradle" && profile_.hasShip()) {
+    for (const erebus::SiteTerminal& t : site.terminals) {
+      if (t.id == "airlock") guide.waypoint = t.position + glm::vec3(0.0f, 1.9f, 0.0f);
+    }
+    who = "YOUR SHIP IS THROUGH THE AIRLOCK";
+  }
+  if (guide.waypoint) {
+    guide.waypointLabel = nm != nullptr ? nm->name : std::string("AIRLOCK");
+    std::transform(guide.waypointLabel.begin(), guide.waypointLabel.end(), guide.waypointLabel.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    std::string whoUpper = who;
+    std::transform(whoUpper.begin(), whoUpper.end(), whoUpper.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    guide.next = nm != nullptr ? "NEXT: " + guide.waypointLabel + " - " + whoUpper : whoUpper;
+  }
+  for (const erebus::CrewDef* c : content_->crewAt(station_)) {
+    if (erebus::giverHasReady(profile_, *content_, c->id)) guide.flags[c->id] = {"BOUNTY READY", true};
+    else if (erebus::giverHasNew(profile_, *content_, c->id)) guide.flags[c->id] = {"NEW WORK", false};
+  }
+  place_->setStationGuide(std::move(guide));
+}
+
 // The one exit every mission leaves through: bank it, save, debrief.
 void ErebusGame::finishMission() {
   const erebus::MissionWorld& world = place_->world();
@@ -429,6 +473,7 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
       place_->update(time, input);
       if (!inMission_) {
         if (std::optional<std::string> id = place_->takeInteraction()) openTerminal(*id);
+        refreshStationGuide();
       }
       break;
     case Screen::Connecting:

@@ -132,6 +132,9 @@ struct PlayerCommand {
   bool idle = false;
 };
 
+// Seconds on the ground before the trauma harness stands you up.
+inline constexpr f32 kDownSeconds = 2.6f;
+
 // What a player brings into a mission (Game::init's numbers).
 struct Loadout {
   std::string name = "Operative";

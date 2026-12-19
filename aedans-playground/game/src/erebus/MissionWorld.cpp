@@ -31,7 +31,7 @@ constexpr f32 kCommsHoldPerChar = 0.055f;  // ...or about reading speed
 constexpr f32 kCommsGap = 0.6f;          // then a beat of silence
 constexpr f64 kChimeAfter = 1.0;         // no chime for the objective met on landing
 constexpr f32 kGroundHalfExtent = 2000.0f;
-constexpr f32 kDownSeconds = 2.6f;      // on the ground before the harness stands you up
+
 constexpr f32 kWorldRespawnSeconds = 3.0f;  // an open world: down, then back up at a landing zone
 constexpr f32 kWorldForgetDistance = 190.0f;  // an idle Cyber nobody is near goes
 constexpr i32 kWorldMaxAlive = 40;

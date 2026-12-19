@@ -50,6 +50,7 @@
 #include "playground/game/erebus/Campaign.h"
 #include "playground/game/erebus/Content.h"
 #include "playground/game/erebus/Coop.h"
+#include "playground/game/erebus/Posts.h"
 #include "playground/game/erebus/Profile.h"
 #include "playground/platform/Window.h"
 #include "playground/render/Renderer.h"
@@ -140,6 +141,7 @@ class ErebusGame final : public Scene {
   void go(const game::erebus::Destination& to);
   bool startMission(const std::string& missionId);
   bool startStation(const std::string& layout);
+  void refreshStationGuide();
   bool startSpace(const std::string& nearBody);
   void depart(const Departure& d);
   [[nodiscard]] bool canUndockHere() const;

@@ -17,16 +17,16 @@
 namespace playground::app {
 
 Status ViewModelMeshes::create(render::Renderer& renderer) {
-  auto b = renderer.createMesh(render::box(1.0f, 1.0f, 1.0f), "viewmodel box");
+  auto b = renderer.createMesh(render::erebusWinding(render::box(1.0f, 1.0f, 1.0f)), "viewmodel box");
   if (!b) return tl::unexpected(std::move(b.error()));
   box = *b;
-  auto c = renderer.createMesh(render::cylinder(0.5f, 0.5f, 1.0f, 10), "viewmodel cylinder");
+  auto c = renderer.createMesh(render::erebusWinding(render::cylinder(0.5f, 0.5f, 1.0f, 10)), "viewmodel cylinder");
   if (!c) return tl::unexpected(std::move(c.error()));
   cylinder = *c;
-  auto t = renderer.createMesh(render::cylinder(0.36f, 0.5f, 1.0f, 10), "viewmodel taper");
+  auto t = renderer.createMesh(render::erebusWinding(render::cylinder(0.36f, 0.5f, 1.0f, 10)), "viewmodel taper");
   if (!t) return tl::unexpected(std::move(t.error()));
   taper = *t;
-  auto s = renderer.createMesh(render::sphere(0.5f, 8, 10), "viewmodel sphere");
+  auto s = renderer.createMesh(render::erebusWinding(render::sphere(0.5f, 10, 8)), "viewmodel sphere");
   if (!s) return tl::unexpected(std::move(s.error()));
   sphere = *s;
   return {};

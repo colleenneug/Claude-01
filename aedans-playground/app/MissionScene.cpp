@@ -79,7 +79,15 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
     world_ = coop_->world();
     local_ = coop_->slot();
   } else {
-    const erebus::MissionDef* def = desc.missionDef ? &*desc.missionDef : content_->mission(desc.missionId);
+    // "station_kourou", "station_cradle": a visit to that station (for
+    // trying one straight from the command line: --mission station_cradle).
+    std::optional<erebus::MissionDef> visit;
+    if (!desc.missionDef && desc.missionId.starts_with("station_")) {
+      visit = erebus::stationVisit(std::string_view(desc.missionId).substr(8));
+    }
+    const erebus::MissionDef* def = desc.missionDef ? &*desc.missionDef
+                                    : visit         ? &*visit
+                                                    : content_->mission(desc.missionId);
     if (def == nullptr) {
       return fail(Errc::InvalidArgument, "no mission \"{}\" in {}", desc.missionId, desc.contentRoot.string());
     }
@@ -108,7 +116,7 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   // A roofed place says its fill; outside it is a little of the sky's colour.
   ambient_ = mission->ambientSet ? mission->ambient : mission->skyHorizon * 0.070f + mission->skyZenith * 0.055f;
 
-  auto box = renderer_.createMesh(render::box(1.0f, 1.0f, 1.0f), "erebus unit box");
+  auto box = renderer_.createMesh(render::erebusWinding(render::box(1.0f, 1.0f, 1.0f)), "erebus unit box");
   if (!box) return tl::unexpected(std::move(box.error()));
   unitBox_ = *box;
   if (Status s = viewModel_.create(renderer_); !s) return s;
@@ -127,6 +135,11 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   lamps_ = erebus::sitePointLights(world_->site(), kMaxLamps);
 
   motes_ = particles_.addEmitter(engine::particles::dustMotes(300, 12.0f));
+  if (site.station) {
+    const std::string& layout = world_->mission().layout;
+    const std::vector<const erebus::CrewDef*> crew = world_->content().crewAt(layout);
+    crew_.init(layout, crew);
+  }
   makeSounds();
 
   yawDegrees_ = glm::degrees(world_->operative(local_).yaw);
@@ -255,10 +268,7 @@ void MissionScene::handleEvents(u64 tick) {
         }
         break;
       case Kind::Impact:
-        if (sparks_.size() >= 48) sparks_.erase(sparks_.begin());
-        sparks_.push_back({.at = event.at,
-                           .tint = event.amount > 0.0f ? glm::vec3(1.0f, 0.36f, 0.30f) : glm::vec3(1.0f, 0.84f, 0.55f),
-                           .life = 0.22f});
+        addSpark(event.at, event.amount > 0.0f ? glm::vec3(1.0f, 0.36f, 0.30f) : glm::vec3(1.0f, 0.84f, 0.55f));
         break;
       case Kind::HostileHurt:
         if (event.player == local_) sfx(event.text == "head" ? erebus::Sfx::Headshot : erebus::Sfx::Hit);
@@ -386,10 +396,54 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
   }
   for (Spark& s : sparks_) s.life -= dt;
   std::erase_if(sparks_, [](const Spark& s) { return s.life <= 0.0f; });
+  for (Blast& b : blasts_) b.life -= dt;
+  std::erase_if(blasts_, [](const Blast& b) { return b.life <= 0.0f; });
+  // A launcher round that is no longer flying burst: a fireball and a ring
+  // of sparks where it was (Game::explode), sized by its splash.
+  for (const erebus::Projectile& was : lastProjectiles_) {
+    const glm::vec3 next = was.pos + was.vel * dt;
+    const bool flying = std::any_of(world_->projectiles().begin(), world_->projectiles().end(),
+                                    [&](const erebus::Projectile& p) {
+                                      return glm::length(p.pos - next) < glm::length(was.vel) * dt * 2.0f + 0.5f;
+                                    });
+    if (flying || was.splash <= 0.0f) continue;
+    const f32 r = was.splash;
+    for (int k = 0; k < 10; k++) {
+      const f32 a = static_cast<f32>(k) * 0.628f;
+      addSpark(was.pos + glm::vec3(std::cos(a), 0.3f + 0.1f * static_cast<f32>(k % 3), std::sin(a)) * (r * 0.35f),
+               glm::vec3(1.0f, 0.55f + 0.04f * static_cast<f32>(k), 0.22f));
+    }
+    blasts_.push_back({.pos = was.pos, .radius = r, .life = 0.5f});
+  }
+  lastProjectiles_.assign(world_->projectiles().begin(), world_->projectiles().end());
   if (world_->failed()) endedFor_ += dt;
 
   particles_.setPosition(motes_, world_->operative(local_).eye());
   particles_.update(dt);
+  crew_.update(dt);
+
+  // The other players: a stride that keeps pace with how fast they move,
+  // and a flash each time they pull the trigger.
+  const usize players = world_->operatives().size();
+  walk_.resize(players, 0.0f);
+  fired_.resize(players, 0.0f);
+  lastShots_.resize(players, 0u);
+  for (usize i = 0; i < players; ++i) {
+    const erebus::Operative& op = world_->operative(i);
+    const glm::vec3 moved = op.feet - op.previousFeet;
+    const f32 speed = glm::length(glm::vec2(moved.x, moved.z)) * 120.0f;  // a world step is 1/120 s
+    walk_[i] += dt * std::min(speed, 8.0f) * 1.6f;
+    fired_[i] = std::max(0.0f, fired_[i] - dt);
+    if (op.shots != lastShots_[i]) fired_[i] = 0.06f;
+    lastShots_[i] = op.shots;
+  }
+}
+
+// Game::addImpact: capped, as thirty sparks in one square metre read as one light.
+void MissionScene::addSpark(glm::vec3 at, glm::vec3 tint) {
+  if (sparks_.size() >= 48) sparks_.erase(sparks_.begin());
+  const f32 seed = std::fmod(static_cast<f32>(sparks_.size()) * 37.31f + at.x * 13.7f + at.z * 7.1f, 6.2831853f);
+  sparks_.push_back({.at = at, .tint = tint, .life = 0.22f, .seed = seed});
 }
 
 erebus::PlayerCommand MissionScene::readCommand(const platform::InputState& input) {
@@ -559,9 +613,11 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   frame.meshes.insert(frame.meshes.end(), siteMeshes_.begin(), siteMeshes_.end());
 
   // The gun in your hands (not in a cutscene, not on the ground, not
-  // through a scope, which is all you see then).
+  // through a scope, which is all you see then, and not aboard a station,
+  // where nobody walks round armed).
   if (const erebus::Operative& me = world_->operative(local_);
-      !cutscene_.active() && me.up() && !scoped() && me.weapon() != nullptr && me.weapon()->def != nullptr) {
+      !world_->site().station && !cutscene_.active() && me.up() && !scoped() && me.weapon() != nullptr &&
+      me.weapon()->def != nullptr) {
     const erebus::Weapon& gun = *me.weapon();
     ViewModelPose vm;
     vm.eye = pose.position;
@@ -606,76 +662,147 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 /*alpha*/) const 
     m.emissiveFactor = tint * strength;
     return m;
   };
-  for (const erebus::Hostile& h : world_->hostiles()) {
-    if (!h.alive() || h.type == nullptr) continue;
-    const erebus::EnemyType& t = *h.type;
-    // Dying: it sinks into the floor over its 1.4 s.
-    const f32 sink = h.state == erebus::HostileState::Dying ? h.deathT / erebus::Hostile::kDyingSeconds : 0.0f;
-    const f32 hover = t.flying ? 0.35f + std::sin(h.bob) * 0.08f : std::abs(std::sin(h.bob)) * 0.04f;
-    const f32 height = t.height * h.bossScale * (1.0f - sink * 0.85f);
-    const glm::vec3 base = h.pos + glm::vec3(0.0f, hover, 0.0f);
-    render::Material body{.baseColourFactor = glm::vec4(glm::mix(t.colour, glm::vec3(1.0f), h.hitFlash * 0.6f), 1.0f)};
-    body.metallicFactor = 0.5f;
-    body.roughnessFactor = 0.55f;
-    const f32 width = t.radius * 1.7f * h.bossScale;
-    box(base + glm::vec3(0.0f, height * 0.42f, 0.0f), {width, height * 0.84f, width * 0.7f}, h.yaw, body, true);
-    // A tap singing its note burns bright for the moment it sings.
-    const f32 glow = h.singT > 0.0f ? 12.0f
-                     : h.asleep()   ? 0.4f
-                                    : (h.state == erebus::HostileState::Dying ? 0.6f : 3.0f);
-    box(base + glm::vec3(0.0f, height * 0.92f, 0.0f), glm::vec3(width * 0.55f), h.yaw, emissive(t.glow, glow), false);
-  }
+  // The Cybers, the other players and a station's people, as Erebus Cradle
+  // builds them (Figures.h).
+  for (const erebus::Hostile& h : world_->hostiles()) appendHostile(frame.meshes, viewModel_, h);
   for (usize i = 0; i < world_->operatives().size(); ++i) {
     if (i == local_) continue;
     const erebus::Operative& op = world_->operative(i);
     if (op.out) continue;
-    const f32 standing = op.downed() ? 0.35f : 1.0f;
-    render::Material suit{.baseColourFactor = glm::vec4(0.30f, 0.36f, 0.44f, 1.0f)};
-    box(op.feet + glm::vec3(0.0f, 0.85f * standing, 0.0f), {0.62f, 1.7f * standing, 0.42f}, -op.yaw, suit, true);
-    box(op.feet + glm::vec3(0.0f, 1.62f * standing, 0.0f), {0.5f, 0.12f, 0.46f}, -op.yaw, emissive(kHudAccent, 2.0f),
-        false);
+    // Squad mates wear the Division's cyan; in the Pit, anyone not on your
+    // side is amber.
+    const bool friendly = !world_->pvp() || (op.team != 0 && op.team == world_->operative(local_).team);
+    const erebus::Weapon* gun = op.active >= 0 ? &op.guns[static_cast<usize>(op.active)] : nullptr;
+    appendOperative(frame.meshes, viewModel_,
+                    {.feet = op.feet,
+                     .yaw = op.yaw,
+                     .pitch = op.pitch,
+                     .tint = operativeColour(std::hash<std::string>{}(op.name) + i * 97u),
+                     .light = friendly ? glm::vec3(0.35f, 0.95f, 1.0f) : glm::vec3(1.0f, 0.70f, 0.30f),
+                     .weapon = gun != nullptr ? gun->def : nullptr,
+                     .downed = op.downed(),
+                     .walk = i < walk_.size() ? walk_[i] : 0.0f,
+                     .fired = i < fired_.size() ? fired_[i] : 0.0f});
   }
-  // The station's crew: a figure behind each counter, their colour at the collar.
-  for (const erebus::SiteTerminal& t : world_->site().terminals) {
-    if (!t.crew) continue;
-    render::Material suit{.baseColourFactor = glm::vec4(0.26f, 0.28f, 0.31f, 1.0f)};
-    const f32 yaw = glm::radians(t.facingDegrees);
-    box(t.position + glm::vec3(0.0f, 0.88f, 0.0f), {0.6f, 1.76f, 0.38f}, yaw, suit, true);
-    box(t.position + glm::vec3(0.0f, 1.5f, 0.0f), {0.64f, 0.08f, 0.42f}, yaw, emissive(t.colour, 1.6f), false);
-  }
-  for (const erebus::MissionWorld::Core& c : world_->cores()) {
+  crew_.append(frame.meshes, viewModel_);
+  // Game::collect's items, as it draws them: each a lit box that bobs and
+  // slowly spins about a tilted axis, so it reads as an item and not scenery.
+  const f32 time = static_cast<f32>(world_->missionSeconds());
+  auto item = [&](glm::vec3 at, f32 bob, glm::vec3 size, glm::vec3 tint, f32 strength) {
+    glm::mat4 t = glm::translate(glm::mat4(1.0f), at + glm::vec3(0.0f, std::sin(bob) * 0.12f, 0.0f));
+    t = glm::rotate(t, bob * 0.8f, glm::normalize(glm::vec3(0.2f, 1.0f, 0.1f)));
+    frame.meshes.push_back({.mesh = unitBox_, .material = emissive(tint, strength), .transform = glm::scale(t, size),
+                            .castsShadow = false});
+  };
+  // A beam of light straight up off something you must find.
+  auto beam = [&](glm::vec3 at, f32 height, f32 width, glm::vec3 tint, f32 strength) {
+    box(at + glm::vec3(0.0f, height * 0.5f, 0.0f), {width, height, width}, 0.0f, emissive(tint, strength), false);
+  };
+  // A data core: a cyan block with a tall beam, the reason you are in the room.
+  for (usize i = 0; i < world_->cores().size(); ++i) {
+    const erebus::MissionWorld::Core& c = world_->cores()[i];
     if (c.taken) continue;
-    const f32 spin = static_cast<f32>(world_->missionSeconds()) * 1.6f;
-    box(c.pos + glm::vec3(0.0f, std::sin(spin) * 0.08f, 0.0f), glm::vec3(0.34f, 0.5f, 0.34f), spin,
-        emissive({0.45f, 0.95f, 1.0f}, 3.0f), false);
+    const f32 bob = time * 2.0f + static_cast<f32>(i) * 1.7f;
+    item(c.pos, bob, {0.3f, 0.48f, 0.3f}, {0.35f, 0.95f, 1.0f}, 3.8f);
+    beam(c.pos, 6.0f, 0.06f, {0.35f, 0.95f, 1.0f}, 1.8f);
   }
+  // A weapon a kill dropped: a gold slab with a beam, so one that fell
+  // behind cover in a fight can still be found.
   for (const erebus::MissionWorld::Loot& l : world_->loot()) {
     if (((l.takenMask >> local_) & 1u) != 0) continue;
-    box(l.pos + glm::vec3(0.0f, std::sin(l.bob) * 0.12f, 0.0f), kPickupSize, l.bob * 0.8f,
-        emissive({1.0f, 0.78f, 0.32f}, kPickupGlow), false);
+    item(l.pos, l.bob, kPickupSize, {1.0f, 0.78f, 0.28f}, 3.4f);
+    beam(l.pos, 4.4f, 0.07f, {1.0f, 0.78f, 0.28f}, 2.2f);
   }
-  // The objective's ground marker (a ring to hold, a box to reach) while it is the one.
+  // Objective markers: lit and pulsing while they are the objective, a dim
+  // outline before and after.
   for (const erebus::SiteMarker& m : world_->site().markers) {
-    if (!world_->markerLive(m)) continue;
+    const bool live = world_->markerLive(m);
     const glm::vec3 centre = (m.min + m.max) * 0.5f;
-    box(centre, m.max - m.min, 0.0f, emissive(m.colour, 1.4f), false);
+    box(centre, m.max - m.min, 0.0f,
+        emissive(m.colour * (live ? 1.0f : 0.25f), live ? 2.6f + 0.6f * std::sin(time * 4.0f) : 0.6f), false);
   }
+  // Resupply: a small cube, amber for rounds, green for integrity.
   for (const erebus::MissionWorld::Supply& s : world_->supplies()) {
-    const glm::vec3 tint = s.health ? glm::vec3(0.35f, 1.0f, 0.55f) : glm::vec3(1.0f, 0.78f, 0.32f);
-    box(s.pos + glm::vec3(0.0f, std::sin(s.bob) * 0.1f, 0.0f), glm::vec3(0.32f), s.bob, emissive(tint, 2.0f), false);
+    item(s.pos, s.bob, glm::vec3(0.34f), s.health ? glm::vec3(0.4f, 0.95f, 0.55f) : glm::vec3(0.95f, 0.8f, 0.35f), 3.2f);
   }
-  for (const erebus::Projectile& p : world_->projectiles()) {
-    box(p.pos, glm::vec3(0.14f), 0.0f, emissive({1.0f, 0.6f, 0.25f}, 6.0f), false);
-  }
-  for (const Spark& s : sparks_) {
-    box(s.at, glm::vec3(0.07f + s.life * 0.3f), s.life * 20.0f, emissive(s.tint, 8.0f), false);
-    if (frame.pointLights.size() < 200) {
-      frame.pointLights.push_back({.position = s.at, .colour = s.tint, .intensity = s.life * 30.0f, .range = 3.0f});
+  // Where you are meant to be going: a gold chevron on a stem, bobbing and
+  // turning (Waypoint.h), occluded like the thing it stands over.
+  if (const std::optional<erebus::Waypoint> w = world_->waypoint(local_); w && w->place) {
+    const f32 bob = std::sin(time * 2.4f) * 0.18f;
+    glm::mat4 base = glm::translate(glm::mat4(1.0f), w->at + glm::vec3(0.0f, bob, 0.0f));
+    base = glm::rotate(base, time * 1.1f, glm::vec3(0.0f, 1.0f, 0.0f));
+    const render::Material gold = emissive({1.0f, 0.82f, 0.30f}, 3.6f);
+    auto bar = [&](const glm::mat4& t) {
+      frame.meshes.push_back({.mesh = unitBox_, .material = gold, .transform = t, .castsShadow = false});
+    };
+    bar(glm::scale(glm::translate(base, glm::vec3(0.0f, 1.05f, 0.0f)), glm::vec3(0.16f, 0.9f, 0.16f)));  // the stem
+    for (const f32 plane : {0.0f, 1.5708f}) {
+      for (const f32 side : {-1.0f, 1.0f}) {
+        glm::mat4 t = glm::rotate(base, plane, glm::vec3(0.0f, 1.0f, 0.0f));
+        t = glm::translate(t, glm::vec3(side * 0.22f, 0.36f, 0.0f));
+        t = glm::rotate(t, side * 0.75f, glm::vec3(0.0f, 0.0f, 1.0f));
+        bar(glm::scale(t, glm::vec3(0.15f, 0.62f, 0.15f)));
+      }
     }
   }
-  if (muzzle_ > 0.0f) {
-    const glm::vec3 at = world_->operative(local_).eye() + lookDirection() * 0.8f;
-    frame.pointLights.push_back({.position = at, .colour = {1.0f, 0.8f, 0.5f}, .intensity = muzzle_ * 20.0f, .range = 5.0f});
+  // The Tuning's tap: an old resonance mast the Division capped and turned
+  // into a bank, glowing brighter the more notes you carry.
+  if (world_->tuning()) {
+    const glm::vec3 at{0.0f, world_->site().floorY, 0.0f};
+    const render::Material stone{.type = render::MaterialType::Armour,
+                                 .baseColourFactor = glm::vec4(0.22f, 0.23f, 0.26f, 1.0f),
+                                 .metallicFactor = 0.6f,
+                                 .roughnessFactor = 0.4f};
+    auto cylinder = [&](glm::vec3 centre, glm::vec3 size, const render::Material& material, bool shadow) {
+      frame.meshes.push_back({.mesh = viewModel_.cylinder, .material = material,
+                              .transform = glm::scale(glm::translate(glm::mat4(1.0f), centre), size), .castsShadow = shadow});
+    };
+    cylinder(at + glm::vec3(0, 0.15f, 0), {5.6f, 0.3f, 5.6f}, stone, true);
+    cylinder(at + glm::vec3(0, 1.6f, 0), {0.7f, 3.2f, 0.7f}, stone, true);
+    const f32 strength =
+        1.5f + 0.25f * static_cast<f32>(world_->operative(local_).notes) + 0.6f * std::sin(time * 3.0f);
+    for (int k = 0; k < 3; k++) {
+      const f32 y = 0.9f + 0.9f * static_cast<f32>(k) + 0.15f * std::sin(time * 2.0f + static_cast<f32>(k));
+      box(at + glm::vec3(0, y, 0), {0.9f, 0.08f, 0.9f}, 0.0f, emissive({1.0f, 0.78f, 0.35f}, strength), false);
+    }
+    cylinder(at + glm::vec3(0, 0.31f, 0), {6.4f, 0.02f, 6.4f}, emissive({1.0f, 0.78f, 0.35f}, strength * 0.5f), false);
+  }
+  // Launcher rounds: a lit body along its line of flight and a short trail;
+  // a grenade is a green cube.
+  for (const erebus::Projectile& p : world_->projectiles()) {
+    const glm::vec3 dir = glm::normalize(p.vel + glm::vec3(1e-5f));
+    const bool grenade = p.gravity > 0.0f;
+    const glm::vec3 tint = grenade ? glm::vec3(0.6f, 1.0f, 0.4f) : glm::vec3(1.0f, 0.7f, 0.35f);
+    glm::mat4 t = glm::translate(glm::mat4(1.0f), p.pos);
+    t = glm::rotate(t, std::atan2(dir.x, dir.z), glm::vec3(0, 1, 0));
+    t = glm::rotate(t, -std::asin(std::clamp(dir.y, -1.0f, 1.0f)), glm::vec3(1, 0, 0));
+    frame.meshes.push_back({.mesh = unitBox_, .material = emissive(tint, 6.0f),
+                            .transform = glm::scale(t, grenade ? glm::vec3(0.14f) : glm::vec3(0.10f, 0.10f, 0.42f)),
+                            .castsShadow = false});
+    frame.meshes.push_back({.mesh = unitBox_, .material = emissive({1.0f, 0.85f, 0.6f}, 2.5f),
+                            .transform = glm::scale(glm::translate(t, glm::vec3(0, 0, -0.9f)), glm::vec3(0.05f, 0.05f, 1.4f)),
+                            .castsShadow = false});
+  }
+  // Bursts: a fireball that swells and fades.
+  for (const Blast& b : blasts_) {
+    const f32 k = std::clamp(b.life / 0.5f, 0.0f, 1.0f);
+    const glm::vec3 tint = glm::mix(glm::vec3(0.6f, 0.2f, 0.08f), glm::vec3(1.0f, 0.85f, 0.5f), k);
+    frame.meshes.push_back({.mesh = viewModel_.sphere, .material = emissive(tint, 10.0f * k),
+                            .transform = glm::scale(glm::translate(glm::mat4(1.0f), b.pos), glm::vec3(b.radius * (1.2f - 0.6f * k))),
+                            .castsShadow = false});
+  }
+  // Where rounds struck: three shards on different axes, shrinking as they
+  // fade (one cube reads as a pixel, three as something breaking).
+  for (const Spark& s : sparks_) {
+    const f32 k = std::clamp(s.life / 0.22f, 0.0f, 1.0f);
+    for (int i = 0; i < 3; i++) {
+      const f32 a = s.seed + static_cast<f32>(i) * 2.094f;
+      const glm::vec3 dir(std::cos(a), std::sin(a * 1.7f) * 0.6f, std::sin(a));
+      glm::mat4 t = glm::translate(glm::mat4(1.0f), s.at + dir * (1.0f - k) * 0.22f);
+      t = glm::rotate(t, a, glm::normalize(glm::vec3(0.3f, 1.0f, 0.2f)));
+      frame.meshes.push_back({.mesh = unitBox_, .material = emissive(s.tint, 9.0f * k),
+                              .transform = glm::scale(t, glm::vec3(0.055f, 0.012f, 0.012f) * k), .castsShadow = false});
+    }
   }
 }
 
@@ -753,36 +880,40 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
                      screen.y * 0.3f, 2.0f, glm::vec4(kHudAccent, std::min(1.0f, qualityNoteT_)));
   }
   if (leaveConfirm_) drawLeaveConfirm(overlay, screen);
-  if (!scoped()) {
-    hud::crosshair(overlay, centre, glm::vec4(kHudAccent, 0.9f), world_->operative(local_).hitMarker > 0.0f);
+  if (!scoped() && !world_->site().station) drawCrosshair(overlay, centre);
+  if (world_->site().station) {
+    // Hud::drawStation draws the place's name.
+  } else if (!world_->site().openWorld && !world_->pvp() && !world_->tuning()) {
+    // The mission's name over how much of it is cleared (Hud::draw's wave bar).
+    const f32 wx = centre.x - 160.0f, wy = 34.0f, ww = 320.0f, wh = 10.0f;
+    usize gone = 0;
+    for (const erebus::Hostile& h : world_->hostiles()) gone += h.alive() ? 0u : 1u;
+    const f32 cleared = world_->hostiles().empty() ? 1.0f
+                                                   : static_cast<f32>(gone) / static_cast<f32>(world_->hostiles().size());
+    const glm::vec4 dim{0.62f, 0.68f, 0.74f, 0.85f};
+    hud::textCentred(overlay, world_->mission().name, centre.x, wy - 20.0f, 2.0f, glm::vec4(kHudAccent, 0.9f));
+    hud::rect(overlay, {wx - 2.0f, wy - 2.0f}, {ww + 4.0f, wh + 4.0f}, {0.0f, 0.0f, 0.0f, 0.4f});
+    hud::rect(overlay, {wx, wy}, {ww, wh}, {0.1f, 0.12f, 0.14f, 0.85f});
+    hud::rect(overlay, {wx, wy}, {ww * cleared, wh}, {0.35f, 0.7f, 0.9f, 0.9f});
+    hud::text(overlay, std::format("{}%", static_cast<i32>(std::lround(cleared * 100.0f))), {wx + ww + 10.0f, wy}, 1.8f, dim);
+    hud::text(overlay, "CLEARED", {wx - 10.0f - hud::textWidth("CLEARED", 1.8f), wy}, 1.8f, dim);
+  } else {
+    hud::textCentred(overlay, world_->mission().name, centre.x, 14.0f, 2.0f, glm::vec4(kHudAccent, 0.9f));
   }
-  const std::string& heading = world_->site().station ? world_->site().title : world_->mission().name;
-  hud::textCentred(overlay, heading, centre.x, 14.0f, 2.0f, glm::vec4(kHudAccent, 0.9f));
 
   if (world_->site().station) {
-    const erebus::Site& site = world_->site();
-    hud::textCentred(overlay, site.subtitle, centre.x, 40.0f, 2.0f, {0.72f, 0.78f, 0.86f, 0.8f});
-    if (const erebus::SiteTerminal* t = world_->terminalInReach(local_)) {
-      const std::string prompt = std::format("E  {}", t->name);
-      hud::textCentred(overlay, prompt, centre.x, centre.y + 50.0f, 3.0f, glm::vec4(t->colour, 0.95f));
-      std::string line = t->line;
-      std::transform(line.begin(), line.end(), line.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-      hud::textCentred(overlay, line, centre.x, centre.y + 84.0f, 2.0f, {0.72f, 0.78f, 0.86f, 0.85f});
-    }
-    if (!window_.cursorCaptured()) {
-      hud::textCentred(overlay, "CLICK TO LOOK AROUND", centre.x, screen.y - 40.0f, 2.0f, {0.72f, 0.78f, 0.86f, 0.8f});
-    }
+    drawStation(overlay, screen);
     return;
   }
   drawObjective(overlay, screen);
-  if (world_->complete()) {
-    hud::textCentred(overlay, "MISSION COMPLETE", centre.x, centre.y - 80.0f, 3.0f, glm::vec4(kHudAccent, 0.95f));
-  }
   drawWaypoint(overlay, screen);
   drawBossBar(overlay, screen);
 
   if (const f32 a = world_->pickupNoteAlpha(local_); a > 0.001f) {
-    hud::textCentred(overlay, world_->operative(local_).note, centre.x, centre.y + 34.0f, 2.0f, {0.95f, 0.8f, 0.35f, a});
+    const std::string& note = world_->operative(local_).note;
+    const bool health = note.find("INTEGRITY") != std::string::npos;
+    hud::textCentred(overlay, note, centre.x, centre.y + 34.0f, 2.2f,
+                     health ? glm::vec4(0.45f, 0.95f, 0.55f, a) : glm::vec4(0.95f, 0.8f, 0.35f, a));
   }
   drawComms(overlay, screen);
   drawCombatHud(overlay, screen);
@@ -793,16 +924,157 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
 }
 
 // Top-left: what to do, and its live line (a count, a clock, a percentage).
+// Hud::drawStation: a dot instead of a crosshair, the place and the deck
+// top-left with the campaign's next step under them, a nameplate over each
+// crew member with a post (fading with distance), what is in front of you,
+// the controls along the bottom and the way to go.
+void MissionScene::drawStation(render::OverlayList& overlay, glm::vec2 screen) const {
+  namespace hud = render::overlay;
+  const glm::vec4 dim{0.58f, 0.64f, 0.72f, 0.85f};
+  const glm::vec4 bright{0.90f, 0.95f, 1.0f, 0.95f};
+  const glm::vec2 c = screen * 0.5f;
+  const erebus::Site& site = world_->site();
+  auto upper = [](std::string t) {
+    std::transform(t.begin(), t.end(), t.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+    return t;
+  };
+  hud::rect(overlay, c - glm::vec2(2.0f), glm::vec2(4.0f), {0.85f, 0.92f, 1.0f, 0.55f});
+
+  const glm::vec3 eye = world_->operative(local_).eye();
+  const f32 py = world_->operative(local_).feet.y;
+  const bool kourou = world_->mission().layout == "kourou";
+  const std::string deck = kourou    ? (py > 3.5f ? "GALLERY - BRIEFING AND STORES" : site.subtitle)
+                           : py > 10.5f ? "DECK C - UPPER RING AND THE CUPOLA"
+                           : py > 3.5f  ? "DECK B - GALLERY, COLUMBUS AND KIBO"
+                                        : "DECK A - CONCOURSE, ARRIVALS AND THE AIRLOCK";
+  hud::text(overlay, site.title.empty() ? std::string("THE CRADLE") : site.title, {28.0f, 34.0f}, 2.6f, bright);
+  hud::text(overlay, deck, {28.0f, 66.0f}, 1.8f, dim);
+
+  // Nameplates: the far ones say where somebody is, the near one who.
+  const glm::mat4 viewProj = viewProjection(screen);
+  for (const erebus::SiteTerminal& t : site.terminals) {
+    if (!t.crew) continue;
+    const glm::vec3 at = t.position + glm::vec3(0.0f, 2.24f, 0.0f);
+    const glm::vec4 clip = viewProj * glm::vec4(at, 1.0f);
+    if (clip.w <= 0.05f) continue;
+    const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+    if (std::fabs(ndc.x) > 1.0f || std::fabs(ndc.y) > 1.0f) continue;
+    const glm::vec2 p{(ndc.x * 0.5f + 0.5f) * screen.x, (0.5f - ndc.y * 0.5f) * screen.y};
+    const f32 dist = glm::length(at - eye);
+    const f32 a = 1.0f - std::clamp((dist - 14.0f) / 34.0f, 0.0f, 0.75f);
+    const f32 scale = dist > 24.0f ? 1.5f : 1.9f;
+    const std::string name = upper(t.name), title = upper(t.line);
+    const f32 w = std::max(hud::textWidth(name, scale), hud::textWidth(title, scale * 0.78f));
+    hud::rect(overlay, {p.x - w * 0.5f - 8.0f, p.y - 6.0f}, {w + 16.0f, scale > 1.6f ? 42.0f : 34.0f},
+              {0.03f, 0.04f, 0.06f, 0.55f * a});
+    hud::textCentred(overlay, name, p.x, p.y, scale, glm::vec4(t.colour, 0.95f * a));
+    if (const auto f = stationGuide_.flags.find(t.id); f != stationGuide_.flags.end() && !f->second.first.empty()) {
+      const f32 fa = std::max(a, 0.75f);
+      const glm::vec4 fc = f->second.second ? glm::vec4(0.98f, 0.84f, 0.30f, 0.98f * fa) : glm::vec4(0.55f, 0.85f, 1.0f, 0.85f * fa);
+      const f32 fw = hud::textWidth(f->second.first, scale * 0.8f);
+      hud::rect(overlay, {p.x - fw * 0.5f - 6.0f, p.y - scale * 13.0f - 4.0f}, {fw + 12.0f, scale * 9.0f + 6.0f},
+                {0.03f, 0.04f, 0.06f, 0.6f * fa});
+      hud::textCentred(overlay, f->second.first, p.x, p.y - scale * 12.0f, scale * 0.8f, fc);
+    }
+    if (!title.empty()) hud::textCentred(overlay, title, p.x, p.y + scale * 11.0f, scale * 0.78f, {0.72f, 0.78f, 0.86f, 0.8f * a});
+  }
+
+  // What you are standing in front of.
+  if (const erebus::SiteTerminal* t = world_->terminalInReach(local_)) {
+    const glm::vec4 col(t->colour, 0.98f);
+    const std::string name = upper(t->name);
+    const f32 w = hud::textWidth(name, 3.0f);
+    hud::rect(overlay, {c.x - w * 0.5f - 16.0f, c.y + 44.0f}, {w + 32.0f, 40.0f}, {0.05f, 0.07f, 0.10f, 0.72f});
+    hud::textCentred(overlay, name, c.x, c.y + 54.0f, 3.0f, col);
+    std::string line = upper(t->line);
+    std::string action = t->id == "airlock" ? "UNDOCK" : t->id == "pad" ? "DEPLOY" : t->crew ? "TALK" : "USE";
+    if (t->id == "airlock" && !stationGuide_.canUndock) {
+      line = "NO SHIP ISSUED. FINISH THE CAMPAIGN - THE CONDUCTOR - AND ONE WILL BE.";
+      action = "NOTHING. IT IS SEALED";
+    }
+    if (!line.empty()) hud::textCentred(overlay, line, c.x, c.y + 92.0f, 1.7f, dim);
+    hud::textCentred(overlay, "PRESS E TO " + action, c.x, c.y + 116.0f, 2.0f, col);
+  }
+
+  hud::textCentred(overlay,
+                   !window_.cursorCaptured()  ? "CLICK TO LOOK AROUND"
+                   : stationGuide_.canUndock ? "WASD MOVE   SHIFT SPRINT   SPACE JUMP   E USE   Q AIRLOCK"
+                                              : "WASD MOVE   SHIFT SPRINT   SPACE JUMP   E USE",
+                   c.x, screen.y - 40.0f, 1.9f, dim);
+
+  // Where the campaign wants you: the arrow, and the step in gold.
+  if (stationGuide_.waypoint) {
+    const glm::vec3 at = *stationGuide_.waypoint;
+    const f32 dist = glm::length(at - eye);
+    const glm::vec4 clip = viewProj * glm::vec4(at, 1.0f);
+    const glm::vec4 gold{1.0f, 0.82f, 0.30f, 0.96f};
+    const glm::vec4 shade{0.03f, 0.03f, 0.02f, 0.62f};
+    const std::string label = std::format("{}  {}M", stationGuide_.waypointLabel, static_cast<i32>(std::lround(dist)));
+    if (clip.w > 0.05f && dist >= 9.0f) {
+      const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+      if (std::fabs(ndc.x) < 0.92f && std::fabs(ndc.y) < 0.88f) {
+        const glm::vec2 p{(ndc.x * 0.5f + 0.5f) * screen.x, (0.5f - ndc.y * 0.5f) * screen.y};
+        const f32 y = p.y - 34.0f;
+        triangle(overlay, {p.x - 9.0f, y}, {p.x + 9.0f, y}, {p.x, y + 13.0f}, gold);
+        const f32 tw = hud::textWidth(label, 1.7f);
+        hud::rect(overlay, {p.x - tw * 0.5f - 6.0f, y - 24.0f}, {tw + 12.0f, 20.0f}, shade);
+        hud::textCentred(overlay, label, p.x, y - 20.0f, 1.7f, gold);
+      }
+    }
+    if (!stationGuide_.next.empty()) hud::text(overlay, stationGuide_.next, {28.0f, 92.0f}, 1.7f, {1.0f, 0.82f, 0.30f, 0.95f});
+  }
+}
+
 void MissionScene::drawObjective(render::OverlayList& overlay, glm::vec2 screen) const {
   namespace hud = render::overlay;
   const std::string text = world_->objectiveText();
   if (text.empty()) return;
-  hud::text(overlay, "OBJECTIVE", {28.0f, 106.0f}, 2.0f, {0.58f, 0.64f, 0.72f, 0.8f});
-  hud::textShadowed(overlay, text, {28.0f, 126.0f}, 3.0f, glm::vec4(kHudAccent, 0.96f));
+  hud::text(overlay, "OBJECTIVE", {28.0f, 108.0f}, 1.5f, {0.58f, 0.64f, 0.72f, 0.8f});
+  hud::text(overlay, text, {28.0f, 128.0f}, 2.4f, glm::vec4(kHudAccent, 0.96f));
   f32 y = 160.0f;
-  for (const std::string& line : hud::wrap(world_->objectiveHint(), 2.0f, screen.x * 0.42f)) {
-    hud::textShadowed(overlay, line, {28.0f, y}, 2.0f, {0.72f, 0.78f, 0.86f, 0.85f});
-    y += 22.0f;
+  for (const std::string& line : hud::wrap(world_->objectiveHint(), 1.6f, screen.x * 0.42f)) {
+    hud::text(overlay, line, {28.0f, y}, 1.6f, {0.72f, 0.78f, 0.86f, 0.85f});
+    y += 20.0f;
+  }
+}
+
+// Hud::draw's crosshair: four ticks with a gap and a centre dot, each over a
+// dark outline so it shows against bright ground; gold and longer for a
+// moment after a hit.
+void MissionScene::drawCrosshair(render::OverlayList& overlay, glm::vec2 c) const {
+  namespace hud = render::overlay;
+  const f32 hitT = world_->operative(local_).hitMarker;
+  const bool hit = hitT > 0.0f;
+  const glm::vec4 colour = hit ? glm::vec4(1.0f, 0.85f, 0.3f, std::min(1.0f, hitT * 3.0f)) : glm::vec4(kHudAccent, 0.9f);
+  const glm::vec4 outline{0.0f, 0.0f, 0.0f, 0.55f};
+  const f32 gap = 9.0f, len = hit ? 8.0f : 6.0f, thick = 2.0f;
+  auto tick = [&](f32 x, f32 y, f32 w, f32 h) {
+    hud::rect(overlay, {x - 1.0f, y - 1.0f}, {w + 2.0f, h + 2.0f}, outline);
+    hud::rect(overlay, {x, y}, {w, h}, colour);
+  };
+  tick(c.x - gap - len, c.y - thick * 0.5f, len, thick);
+  tick(c.x + gap, c.y - thick * 0.5f, len, thick);
+  tick(c.x - thick * 0.5f, c.y - gap - len, thick, len);
+  tick(c.x - thick * 0.5f, c.y + gap, thick, len);
+  hud::rect(overlay, {c.x - 1.5f, c.y - 1.5f}, {3.0f, 3.0f}, outline);
+  hud::rect(overlay, {c.x - 0.5f, c.y - 0.5f}, {1.0f, 1.0f}, colour);
+}
+
+// Hud::triangle: filled in two-pixel rows, like the rest of the HUD.
+void MissionScene::triangle(render::OverlayList& overlay, glm::vec2 a, glm::vec2 b, glm::vec2 c, glm::vec4 colour) {
+  if (a.y > b.y) std::swap(a, b);
+  if (b.y > c.y) std::swap(b, c);
+  if (a.y > b.y) std::swap(a, b);
+  constexpr f32 kStep = 2.0f;
+  auto lerpX = [](glm::vec2 p, glm::vec2 q, f32 y) {
+    if (std::fabs(q.y - p.y) < 1e-3f) return p.x;
+    return p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y);
+  };
+  for (f32 y = a.y; y <= c.y; y += kStep) {
+    f32 x0 = lerpX(a, c, y);
+    f32 x1 = y < b.y ? lerpX(a, b, y) : lerpX(b, c, y);
+    if (x0 > x1) std::swap(x0, x1);
+    render::overlay::rect(overlay, {x0, y}, {std::max(1.0f, x1 - x0), kStep}, colour);
   }
 }
 
@@ -818,111 +1090,200 @@ glm::mat4 MissionScene::viewProjection(glm::vec2 screen) const {
   return camera.viewProjection(screen);
 }
 
-// The arrow (Hud::draw's waypoint): a marker over the place on screen, its
-// label and distance; off screen or behind you, pinned to the edge on the
-// side you should turn to.
+// Hud::drawWaypoint: on screen, a gold arrow pointing down at it with its
+// label and distance above; off screen, a long arrow on the edge pointing
+// the way to turn. A Cyber is only marked once it is far enough off that you
+// might have lost it.
 void MissionScene::drawWaypoint(render::OverlayList& overlay, glm::vec2 screen) const {
   namespace hud = render::overlay;
   const std::optional<erebus::Waypoint> wp = world_->waypoint(local_);
   if (!wp) return;
+  const f32 W = screen.x, H = screen.y;
+  const glm::vec4 gold{1.0f, 0.82f, 0.30f, 0.96f};
+  const glm::vec4 shade{0.03f, 0.03f, 0.02f, 0.62f};
   const glm::vec3 eye = world_->operative(local_).eye();
-  const glm::vec3 at = wp->place ? wp->at + glm::vec3(0.0f, 1.2f, 0.0f) : wp->at + glm::vec3(0.0f, 0.6f, 0.0f);
-  const glm::vec4 clip = viewProjection(screen) * glm::vec4(at, 1.0f);
+  const f32 dist = glm::length(wp->at - eye);
+  const std::string label = std::format("{}  {}M", wp->label, static_cast<i32>(std::lround(dist)));
+
+  const glm::vec4 clip = viewProjection(screen) * glm::vec4(wp->at, 1.0f);
+  const bool behind = clip.w <= 0.05f;
+  const f32 iw = 1.0f / std::max(std::fabs(clip.w), 0.05f);
+  // This overlay's y runs down the screen and clip y up it.
+  const glm::vec2 ndc(clip.x * iw, clip.y * iw);
+  const bool onScreen = !behind && std::fabs(ndc.x) < 0.92f && std::fabs(ndc.y) < 0.88f;
+  if (onScreen) {
+    if (!wp->place && dist < 22.0f) return;
+    const glm::vec2 p((ndc.x * 0.5f + 0.5f) * W, (0.5f - ndc.y * 0.5f) * H);
+    const f32 y = p.y - 34.0f;
+    triangle(overlay, {p.x - 9.0f, y}, {p.x + 9.0f, y}, {p.x, y + 13.0f}, gold);
+    const f32 tw = hud::textWidth(label, 1.7f);
+    hud::rect(overlay, {p.x - tw * 0.5f - 6.0f, y - 24.0f}, {tw + 12.0f, 20.0f}, shade);
+    hud::textCentred(overlay, label, p.x, y - 20.0f, 1.7f, gold);
+    return;
+  }
+  glm::vec2 d(ndc.x, -ndc.y);
+  const glm::vec2 c(W * 0.5f, H * 0.5f);
+  const f32 mx = W * 0.5f - 70.0f, my = H * 0.5f - 90.0f;
   glm::vec2 p;
-  bool onScreen = false;
-  if (clip.w > 0.05f) {
-    const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-    p = {(ndc.x * 0.5f + 0.5f) * screen.x, (ndc.y * 0.5f + 0.5f) * screen.y};
-    onScreen = std::abs(ndc.x) < 0.92f && std::abs(ndc.y) < 0.9f;
+  if (behind) {
+    // Straight behind has no side: pick one rather than point at your feet.
+    const f32 side = d.x < -0.02f ? -1.0f : 1.0f;
+    d = glm::vec2(side, 0.0f);
+    p = glm::vec2(c.x + side * mx, H * 0.68f);
+  } else {
+    if (glm::length(d) < 1e-4f) d = glm::vec2(1.0f, 0.0f);
+    d = glm::normalize(d);
+    const f32 t = std::min(std::fabs(d.x) > 1e-4f ? mx / std::fabs(d.x) : 1e9f,
+                           std::fabs(d.y) > 1e-4f ? my / std::fabs(d.y) : 1e9f);
+    p = c + d * t;
   }
-  if (!onScreen) {
-    // Which way to turn: the target's side of where you face.
-    const glm::vec3 look = lookDirection();
-    const glm::vec3 to = at - eye;
-    const f32 side = look.x * to.z - look.z * to.x;  // > 0: to the right (yaw grows clockwise from above)
-    p = {side > 0.0f ? screen.x - 40.0f : 40.0f, screen.y * 0.5f};
-  }
-  const glm::vec4 colour = wp->place ? glm::vec4(kHudAccent, 0.95f) : glm::vec4(1.0f, 0.55f, 0.4f, 0.95f);
-  hud::rect(overlay, p - glm::vec2(6.0f), glm::vec2(12.0f), colour);
-  const f32 metres = glm::length(wp->at - eye);
-  hud::textCentred(overlay, std::format("{} {}M", wp->label, static_cast<i32>(std::lround(metres))), p.x, p.y + 12.0f,
-                   2.0f, colour);
+  const glm::vec2 n(-d.y, d.x);
+  const glm::vec2 tip = p + d * 30.0f, b0 = p - d * 12.0f + n * 14.0f, b1 = p - d * 12.0f - n * 14.0f;
+  const glm::vec2 o(2.0f, 2.0f);
+  triangle(overlay, tip + o, b0 + o, b1 + o, shade);
+  triangle(overlay, tip, b0, b1, gold);
+  const f32 tw = hud::textWidth(label, 1.6f);
+  const glm::vec2 lp = p - d * (26.0f + std::fabs(d.x) * tw * 0.5f + std::fabs(d.y) * 14.0f);
+  const f32 lx = std::clamp(lp.x - tw * 0.5f, 10.0f, W - tw - 10.0f);
+  const f32 ly = std::clamp(lp.y - 8.0f, 96.0f, H - 70.0f);
+  hud::rect(overlay, {lx - 6.0f, ly - 4.0f}, {tw + 12.0f, 20.0f}, shade);
+  hud::text(overlay, label, {lx, ly}, 1.6f, gold);
 }
 
 // The boss's name and health across the top (Hud::draw's boss bar).
 void MissionScene::drawBossBar(render::OverlayList& overlay, glm::vec2 screen) const {
   namespace hud = render::overlay;
   const erebus::Hostile* boss = world_->boss();
-  if (boss == nullptr || !boss->blocksShots() || boss->type == nullptr) return;
-  const f32 width = std::min(560.0f, screen.x * 0.6f), left = (screen.x - width) * 0.5f, top = 64.0f;
+  if (boss == nullptr || !boss->alive() || boss->type == nullptr) return;
+  const f32 cx = screen.x * 0.5f, bwx = cx - 220.0f, bwy = 82.0f, bww = 440.0f, bwh = 14.0f;
   const f32 frac = std::clamp(boss->hp / std::max(1.0f, boss->maxHp), 0.0f, 1.0f);
-  hud::rect(overlay, {left, top}, {width, 12.0f}, {0.0f, 0.0f, 0.0f, 0.5f});
-  hud::rect(overlay, {left + 2.0f, top + 2.0f}, {(width - 4.0f) * frac, 8.0f}, {1.0f, 0.35f, 0.28f, 0.95f});
+  hud::rect(overlay, {bwx - 2.0f, bwy - 2.0f}, {bww + 4.0f, bwh + 4.0f}, {0.0f, 0.0f, 0.0f, 0.45f});
+  hud::rect(overlay, {bwx, bwy}, {bww, bwh}, {0.15f, 0.05f, 0.05f, 0.9f});
+  hud::rect(overlay, {bwx, bwy}, {bww * frac, bwh}, {0.85f, 0.2f, 0.25f, 0.95f});
   std::string name = boss->type->name;
   std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-  hud::textCentred(overlay, name, screen.x * 0.5f, top - 22.0f, 2.0f, {1.0f, 0.55f, 0.45f, 0.95f});
+  hud::textCentred(overlay, name, cx, bwy - 20.0f, 2.2f, {0.98f, 0.55f, 0.5f, 0.98f});
 }
 
-// Health and harness bottom-left, the gun bottom-right, a red edge when hit,
-// and what being down or out means (Hud::draw).
+// Hud::draw's bottom corners and full-screen feedback: health, barrier,
+// harness pips, the field ability and doctrine bottom-left; both holsters,
+// the round count and a pip per round bottom-right; the red flash when hit,
+// being down, and the mission's end.
 void MissionScene::drawCombatHud(render::OverlayList& overlay, glm::vec2 screen) const {
   namespace hud = render::overlay;
   const erebus::Operative& me = world_->operative(local_);
-  const glm::vec2 centre = screen * 0.5f;
-  if (me.hurtFlash > 0.0f) {
-    const glm::vec4 red{0.75f, 0.05f, 0.04f, 0.35f * me.hurtFlash};
-    const f32 edge = 28.0f;
-    hud::rect(overlay, {0.0f, 0.0f}, {screen.x, edge}, red);
-    hud::rect(overlay, {0.0f, screen.y - edge}, {screen.x, edge}, red);
-    hud::rect(overlay, {0.0f, edge}, {edge, screen.y - edge * 2.0f}, red);
-    hud::rect(overlay, {screen.x - edge, edge}, {edge, screen.y - edge * 2.0f}, red);
+  const glm::vec2 c = screen * 0.5f;
+  const f32 W = screen.x, H = screen.y;
+  const glm::vec4 dim{0.62f, 0.68f, 0.74f, 0.85f};
+  const glm::vec3 accent = kHudAccent;
+
+  // Down: the screen goes quiet and red, with the harness's count.
+  if (me.downed()) {
+    hud::rect(overlay, {0.0f, 0.0f}, screen, {0.35f, 0.02f, 0.02f, 0.35f});
+    hud::textCentred(overlay, "DOWN", c.x, c.y - 50.0f, 6.0f, {1.0f, 0.86f, 0.82f, 0.95f});
+    hud::textCentred(overlay, std::format("TRAUMA HARNESS - {} LEFT", me.harnessLeft), c.x, c.y + 16.0f, 2.2f,
+                     {1.0f, 0.55f, 0.48f, 0.9f});
+    const f32 w = 260.0f;
+    hud::rect(overlay, {c.x - w * 0.5f, c.y + 56.0f}, {w, 6.0f}, {0.2f, 0.05f, 0.05f, 0.9f});
+    hud::rect(overlay, {c.x - w * 0.5f, c.y + 56.0f}, {w * std::clamp(me.downT / erebus::kDownSeconds, 0.0f, 1.0f), 6.0f},
+              {1.0f, 0.5f, 0.42f, 0.95f});
+  } else if (me.out) {
+    hud::textCentred(overlay, "OUT - YOUR SQUAD FIGHTS ON", c.x, c.y - 80.0f, 3.0f, {1.0f, 0.55f, 0.5f, 0.98f});
   }
-  // Health: a bar, the number, and a pip per harness charge left.
-  const f32 left = 24.0f, bottom = screen.y - 64.0f, width = 260.0f;
-  const f32 frac = me.maxHp > 0.0f ? std::clamp(me.hp / me.maxHp, 0.0f, 1.0f) : 0.0f;
-  const glm::vec4 barColour = frac < 0.3f ? glm::vec4(1.0f, 0.35f, 0.3f, 0.95f) : glm::vec4(kHudAccent, 0.9f);
-  hud::rect(overlay, {left, bottom}, {width, 14.0f}, {0.0f, 0.0f, 0.0f, 0.45f});
-  hud::rect(overlay, {left + 2.0f, bottom + 2.0f}, {(width - 4.0f) * frac, 10.0f}, barColour);
-  hud::text(overlay, std::format("INTEGRITY {}", static_cast<i32>(std::ceil(me.hp))), {left, bottom - 24.0f}, 2.0f,
-            {0.72f, 0.78f, 0.86f, 0.9f});
-  if (me.overshield > 0.0f && me.overshieldMax > 0.0f) {
-    const f32 shield = std::clamp(me.overshield / me.overshieldMax, 0.0f, 1.0f);
-    hud::rect(overlay, {left + 2.0f, bottom - 4.0f}, {(width - 4.0f) * shield, 4.0f}, {0.55f, 0.85f, 1.0f, 0.95f});
+
+  // Health, bottom-left: the colour drops to amber then red as it falls.
+  const f32 hpFrac = me.maxHp > 0.0f ? std::clamp(me.hp / me.maxHp, 0.0f, 1.0f) : 0.0f;
+  const f32 bx = 28.0f, by = H - 84.0f, bw = 260.0f, bh = 18.0f;
+  hud::rect(overlay, {bx - 3.0f, by - 3.0f}, {bw + 6.0f, bh + 6.0f}, {0.0f, 0.0f, 0.0f, 0.45f});
+  hud::rect(overlay, {bx, by}, {bw, bh}, {0.12f, 0.03f, 0.03f, 0.9f});
+  const glm::vec3 hpCol = hpFrac > 0.5f ? accent : hpFrac > 0.25f ? glm::vec3(0.9f, 0.75f, 0.25f) : glm::vec3(0.9f, 0.25f, 0.2f);
+  hud::rect(overlay, {bx, by}, {bw * hpFrac, bh}, glm::vec4(hpCol, 0.95f));
+  // The barrier sits on top, scaled against the same width.
+  if (me.overshield > 0.01f && me.overshieldMax > 0.01f && me.maxHp > 0.0f) {
+    hud::rect(overlay, {bx, by - 7.0f}, {bw * std::clamp(me.overshield / me.maxHp, 0.0f, 1.0f), 5.0f},
+              {0.55f, 0.85f, 1.0f, 0.95f});
   }
-  // The field ability: its name, and READY or the seconds until it is.
-  if (!world_->site().station) {
-    const std::string ability = me.abilityCool > 0.0f
-                                    ? std::format("{}  {}", me.abilityName, static_cast<i32>(std::ceil(me.abilityCool)))
-                                    : std::format("Q  {}  READY", me.abilityName);
-    hud::text(overlay, ability, {left, bottom - 48.0f}, 2.0f,
-              me.abilityCool > 0.0f ? glm::vec4(0.5f, 0.55f, 0.62f, 0.8f) : glm::vec4(kHudAccent, 0.95f));
-  }
+  hud::text(overlay, std::format("{} / {}", static_cast<i32>(std::lround(me.hp)), static_cast<i32>(std::lround(me.maxHp))),
+            {bx, by - 16.0f}, 2.0f, glm::vec4(hpCol, 0.95f));
+  hud::text(overlay, "INTEGRITY", {bx + bw - hud::textWidth("INTEGRITY", 1.6f), by - 15.0f}, 1.6f, dim);
+  // Harness charges, beside the readout.
   for (i32 i = 0; i < me.harnessMax; ++i) {
-    const bool full = i < me.harnessLeft;
-    hud::rect(overlay, {left + static_cast<f32>(i) * 18.0f, bottom + 22.0f}, {12.0f, 12.0f},
-              full ? glm::vec4(kHudAccent, 0.9f) : glm::vec4(0.3f, 0.32f, 0.36f, 0.6f));
+    const bool left = i < me.harnessLeft;
+    hud::rect(overlay, {bx + 130.0f + static_cast<f32>(i) * 13.0f, by - 12.0f}, {9.0f, 10.0f},
+              left ? glm::vec4(0.95f, 0.55f, 0.45f, 0.9f) : glm::vec4(0.25f, 0.16f, 0.15f, 0.8f));
   }
-  // The gun.
-  if (const erebus::Weapon* w = me.weapon(); w != nullptr && w->def != nullptr) {
-    const std::string rounds = std::format("{} / {}", w->ammoInMag, w->reserveAmmo);
-    const f32 right = screen.x - 24.0f;
-    hud::text(overlay, rounds, {right - hud::textWidth(rounds, 3.0f), bottom - 16.0f}, 3.0f,
-              w->ammoInMag == 0 ? glm::vec4(1.0f, 0.4f, 0.35f, 0.95f) : glm::vec4(kHudAccent, 0.95f));
-    std::string name = w->def->name;
-    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    hud::text(overlay, name, {right - hud::textWidth(name, 2.0f), bottom + 18.0f}, 2.0f, {0.72f, 0.78f, 0.86f, 0.9f});
-    if (w->reloading) hud::textCentred(overlay, "RELOADING", centre.x, centre.y + 60.0f, 2.0f, {0.95f, 0.8f, 0.35f, 0.9f});
-    else if (w->ammoInMag == 0 && w->reserveAmmo == 0) {
-      hud::textCentred(overlay, "OUT OF AMMO", centre.x, centre.y + 60.0f, 2.0f, {1.0f, 0.4f, 0.35f, 0.9f});
+  // The field ability's charge, and the doctrine under it.
+  {
+    const f32 aw = 120.0f, ah = 8.0f, ay = by + bh + 8.0f;
+    const bool ready = me.abilityCool <= 0.0f;
+    const f32 frac = me.abilityCooldown > 0.0f ? 1.0f - me.abilityCool / me.abilityCooldown : 1.0f;
+    hud::rect(overlay, {bx - 3.0f, ay - 3.0f}, {aw + 6.0f, ah + 6.0f}, {0.0f, 0.0f, 0.0f, 0.45f});
+    hud::rect(overlay, {bx, ay}, {aw, ah}, {0.08f, 0.10f, 0.13f, 0.9f});
+    const glm::vec4 col = ready ? glm::vec4(0.45f, 0.95f, 0.65f, 0.95f) : glm::vec4(0.35f, 0.50f, 0.68f, 0.9f);
+    hud::rect(overlay, {bx, ay}, {aw * std::clamp(frac, 0.0f, 1.0f), ah}, col);
+    hud::text(overlay, ready ? "Q " + me.abilityName : me.abilityName, {bx + aw + 10.0f, ay - 1.0f}, 1.5f, ready ? col : dim);
+    for (const erebus::ClassDef& cls : content_->classes()) {
+      if (cls.abilityName != me.abilityName) continue;
+      std::string line = cls.name + " - " + cls.role;
+      std::transform(line.begin(), line.end(), line.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+      hud::text(overlay, line, {bx, ay + ah + 8.0f}, 1.5f, dim);
+      break;
     }
   }
-  if (world_->failed()) {
-    hud::textCentred(overlay, "MISSION FAILED", centre.x, centre.y - 80.0f, 3.0f, {1.0f, 0.4f, 0.35f, 0.95f});
-  } else if (me.out) {
-    hud::textCentred(overlay, "OUT - YOUR SQUAD FIGHTS ON", centre.x, centre.y - 80.0f, 3.0f, {1.0f, 0.4f, 0.35f, 0.95f});
-  } else if (me.downed()) {
-    hud::textCentred(overlay, "DOWN - THE HARNESS IS GETTING YOU UP", centre.x, centre.y - 80.0f, 2.0f,
-                     {1.0f, 0.6f, 0.4f, 0.95f});
+
+  // The gun, bottom-right; nothing but UNARMED while your hands are empty.
+  const erebus::Weapon* w = me.weapon();
+  if (w == nullptr || w->def == nullptr) {
+    hud::textCentred(overlay, "UNARMED", W - 150.0f, H - 62.0f, 2.2f, {0.85f, 0.45f, 0.38f, 0.9f});
+  } else {
+    const i32 shown = std::min(w->magSize, 30);
+    const f32 pipW = 6.0f, pipGap = 3.0f, totalW = static_cast<f32>(shown) * (pipW + pipGap) - pipGap;
+    const f32 px0 = W - 28.0f - totalW, py0 = H - 54.0f;
+    const i32 lit = w->magSize > 0 ? static_cast<i32>(std::round(static_cast<f32>(w->ammoInMag) / static_cast<f32>(w->magSize) *
+                                                                 static_cast<f32>(shown)))
+                                   : 0;
+    for (i32 i = 0; i < shown; ++i) {
+      hud::rect(overlay, {px0 + static_cast<f32>(i) * (pipW + pipGap), py0}, {pipW, 22.0f},
+                i < lit ? glm::vec4(accent, 0.95f) : glm::vec4(0.2f, 0.2f, 0.22f, 0.6f));
+    }
+    const std::string mag = std::to_string(w->ammoInMag);
+    const f32 magW = hud::textWidth(mag, 4.0f);
+    const f32 reserveX = W - 28.0f;
+    const std::string reserve = "/ " + std::to_string(w->reserveAmmo);
+    const f32 resW = hud::textWidth(reserve, 2.0f);
+    hud::text(overlay, reserve, {reserveX - resW, py0 - 20.0f}, 2.0f, dim);
+    // Both holsters: the one in your hands lit and keyed, the stowed one dim.
+    auto upper = [](std::string t) {
+      std::transform(t.begin(), t.end(), t.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+      return t;
+    };
+    const bool sidearm = me.active == 0;
+    const usize stowedSlot = sidearm ? 1u : 0u;
+    const std::string live = std::format("{}  {}", sidearm ? "2" : "1", upper(w->def->name));
+    hud::text(overlay, live, {reserveX - hud::textWidth(live, 1.8f), py0 - 52.0f}, 1.8f, glm::vec4(accent, 0.9f));
+    if (me.filled[stowedSlot] && me.guns[stowedSlot].def != nullptr) {
+      const std::string stowed = std::format("{}  {}", sidearm ? "1" : "2", upper(me.guns[stowedSlot].def->name));
+      hud::text(overlay, stowed, {reserveX - hud::textWidth(stowed, 1.5f), py0 - 72.0f}, 1.5f, {0.55f, 0.60f, 0.68f, 0.7f});
+    }
+    hud::text(overlay, mag, {reserveX - resW - 8.0f - magW, py0 - 30.0f}, 4.0f,
+              glm::vec4(w->ammoInMag == 0 ? glm::vec3(0.9f, 0.3f, 0.25f) : accent, 0.95f));
+    if (w->reloading) {
+      const f32 frac = w->reloadTime > 0.0f ? 1.0f - w->reloadT / w->reloadTime : 0.0f;
+      hud::rect(overlay, {px0, py0 + 26.0f}, {totalW, 4.0f}, {0.1f, 0.1f, 0.1f, 0.6f});
+      hud::rect(overlay, {px0, py0 + 26.0f}, {totalW * std::clamp(frac, 0.0f, 1.0f), 4.0f}, {1.0f, 0.8f, 0.4f, 0.9f});
+      hud::text(overlay, "RELOADING", {px0, py0 + 34.0f}, 1.8f, {1.0f, 0.8f, 0.4f, 0.9f});
+    }
+  }
+
+  // The red flash when hit; the end of the mission across the middle.
+  if (me.hurtFlash > 0.0f) hud::rect(overlay, {0.0f, 0.0f}, screen, {0.5f, 0.02f, 0.02f, std::min(0.5f, me.hurtFlash * 0.4f)});
+  if (world_->complete() || world_->failed()) {
+    const bool won = world_->complete();
+    hud::rect(overlay, {0.0f, 0.0f}, screen, won ? glm::vec4(0.15f, 0.5f, 0.3f, 0.18f) : glm::vec4(0.5f, 0.1f, 0.1f, 0.22f));
+    const glm::vec4 banner = won ? glm::vec4(0.6f, 1.0f, 0.75f, 0.98f) : glm::vec4(1.0f, 0.55f, 0.5f, 0.98f);
+    hud::rect(overlay, {0.0f, c.y - 46.0f}, {W, 92.0f}, {0.0f, 0.0f, 0.0f, 0.5f});
+    hud::textCentred(overlay, won ? "MISSION COMPLETE" : "MISSION FAILED", c.x, c.y - 28.0f, 5.0f, banner);
+    if (me.xp > 0) hud::textCentred(overlay, std::format("+{} XP", me.xp), c.x, c.y + 18.0f, 2.4f, {0.62f, 0.88f, 1.0f, 0.98f});
   }
 }
 
