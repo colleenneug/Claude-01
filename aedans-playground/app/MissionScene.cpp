@@ -158,6 +158,24 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   lamps_ = erebus::sitePointLights(world_->site(), kMaxLamps);
 
   motes_ = particles_.addEmitter(engine::particles::dustMotes(300, 12.0f));
+  // PHASE STEP's particles: violet sparks where a teleport lands, glowing
+  // motes along where it went, dark smoke where it left.
+  phaseSparks_ = particles_.addEmitter({.maxParticles = 700, .lifetime = 0.55f, .lifetimeJitter = 0.5f,
+                                        .velocity = {0.0f, 1.0f, 0.0f}, .spreadSpeed = 7.0f,
+                                        .acceleration = {0.0f, -6.0f, 0.0f}, .drag = 1.6f,
+                                        .startSize = 0.022f, .endSize = 0.006f,
+                                        .startColour = {5.0f, 2.6f, 9.0f, 0.0f}, .endColour = {1.2f, 0.4f, 2.6f, 0.0f},
+                                        .fadeOut = 0.4f, .stretch = 0.03f});
+  phaseMotes_ = particles_.addEmitter({.spawnExtent = {0.12f, 0.45f, 0.12f}, .maxParticles = 1600, .lifetime = 0.9f,
+                                       .lifetimeJitter = 0.4f, .velocity = {0.0f, 0.45f, 0.0f}, .spreadSpeed = 0.5f,
+                                       .drag = 2.0f, .startSize = 0.045f, .endSize = 0.012f,
+                                       .startColour = {2.0f, 1.1f, 3.4f, 0.0f}, .endColour = {0.35f, 0.15f, 0.7f, 0.0f},
+                                       .fadeIn = 0.05f, .fadeOut = 0.6f});
+  phaseSmoke_ = particles_.addEmitter({.spawnExtent = {0.18f, 0.55f, 0.18f}, .maxParticles = 500, .lifetime = 1.1f,
+                                       .lifetimeJitter = 0.3f, .velocity = {0.0f, 0.35f, 0.0f}, .spreadSpeed = 0.45f,
+                                       .drag = 2.5f, .startSize = 0.25f, .endSize = 1.0f,
+                                       .startColour = {0.03f, 0.02f, 0.05f, 0.55f},
+                                       .endColour = {0.02f, 0.02f, 0.03f, 0.0f}, .fadeIn = 0.1f, .fadeOut = 0.7f});
   if (site.station) {
     const std::string& layout = world_->mission().layout;
     const std::vector<const erebus::CrewDef*> crew = world_->content().crewAt(layout);
@@ -301,11 +319,8 @@ void MissionScene::handleEvents(u64 tick) {
         if (event.player == local_) sfx(erebus::Sfx::Kill);
         // Cut down by PHASE STEP's daggers: a burst of violet where it stood.
         if (event.player < world_->operatives().size() && world_->operative(event.player).phase.active()) {
-          for (int k = 0; k < 8; ++k) {
-            const f32 a = static_cast<f32>(k) * 0.785f;
-            addSpark(event.at + glm::vec3(std::cos(a) * 0.6f, 0.5f + 0.2f * static_cast<f32>(k % 4), std::sin(a) * 0.6f),
-                     kPhaseGlow);
-          }
+          particles_.burst(phaseSparks_, 40, event.at + glm::vec3(0.0f, 0.8f, 0.0f));
+          particles_.burst(phaseSmoke_, 10, event.at + glm::vec3(0.0f, 0.8f, 0.0f));
         }
         if (const erebus::EnemyType* t = content_->enemy(event.text)) {
           const bool mech = t->flying || t->elite || t->structure;
@@ -443,12 +458,16 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
       for (u8 leg = static_cast<u8>(phaseLegSeen_[i] + 1u); leg <= reached && leg <= 3u; ++leg) {
         const glm::vec3 from = run.path[leg - 1u], to = run.path[leg];
         phaseFlashes_.push_back({.from = from, .to = to, .life = kPhaseFlashSeconds});
-        for (int k = 0; k < 6; ++k) {
-          const f32 a = static_cast<f32>(k) * 1.047f;
-          const glm::vec3 ring(std::cos(a) * 0.5f, 0.4f + 0.25f * static_cast<f32>(k % 3), std::sin(a) * 0.5f);
-          addSpark(from + ring, kPhaseGlow);
-          addSpark(to + ring, glm::vec3(1.0f, 0.85f, 1.0f));
+        // Smoke where it left, motes all along the way, sparks where it landed.
+        const glm::vec3 chest(0.0f, 0.95f, 0.0f);
+        particles_.burst(phaseSmoke_, 14, from + chest);
+        particles_.burst(phaseSmoke_, 6, to + chest);
+        const f32 length = glm::length(to - from);
+        const int steps = std::max(1, static_cast<int>(length / 0.3f));
+        for (int k = 0; k <= steps; ++k) {
+          particles_.burst(phaseMotes_, 4, glm::mix(from, to, static_cast<f32>(k) / static_cast<f32>(steps)) + chest);
         }
+        particles_.burst(phaseSparks_, 45, to + glm::vec3(0.0f, 1.1f, 0.0f));
         const f32 pitch = 1.35f + 0.15f * static_cast<f32>(leg);
         if (i == local_) {
           sfx(erebus::Sfx::AbilityPhase, 0.9f, pitch);
@@ -459,6 +478,14 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
         }
         if (leg == 3u) {
           phaseFlashes_.push_back({.from = to, .to = to, .life = kPhaseFinishSeconds, .finish = true});
+          // The finishing slash: motes out round the edge of what it reached.
+          constexpr int kRing = 40;
+          for (int k = 0; k < kRing; ++k) {
+            const f32 a = 6.2831853f * static_cast<f32>(k) / static_cast<f32>(kRing);
+            const f32 radius = erebus::kPhaseStep.killRadius;
+            particles_.burst(phaseMotes_, 2, to + glm::vec3(std::cos(a) * radius, 0.2f, std::sin(a) * radius));
+          }
+          particles_.burst(phaseSparks_, 60, to + glm::vec3(0.0f, 1.0f, 0.0f));
           if (i == local_) sfx(erebus::Sfx::AbilityBreach, 0.7f, 0.7f);  // the finishing slash lands
           else sfxAt(erebus::Sfx::AbilityBreach, to, 0.7f, 0.7f);
         }
@@ -790,20 +817,29 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   extractPhase(frame);
 }
 
-// PHASE STEP: while it is drawn, the right hand's finger and its three
-// strokes up in front of the raised view (they stay up there as the view
-// comes back to level); through the dash and a moment after, the same
-// zigzag glowing on the ground.
+// PHASE STEP: while it is drawn, the right arm, its gauntlet and the
+// finger, and the three strokes up in front of the raised view (they stay
+// up there as the view comes back to level); through the teleports, a
+// bright core where each one went, the after-image it left, the blade's
+// trail where it landed, the zigzag faint on the ground and the light it
+// all throws on what is near. The sparks, motes and smoke are particles
+// (fixedUpdate bursts them).
 void MissionScene::extractPhase(render::FrameData& frame) const {
   const erebus::Operative& me = world_->operative(local_);
   const erebus::PhaseRun& run = me.phase;
+  // Light: the daggers, on anyone who has them out.
+  for (const erebus::Operative& op : world_->operatives()) {
+    if (op.phase.stage != erebus::PhaseStage::Dash || op.out) continue;
+    frame.pointLights.push_back({.position = op.feet + glm::vec3(0.0f, 1.2f, 0.0f), .colour = kPhaseGlow,
+                                 .intensity = 1.6f, .range = 4.0f});
+  }
   if (run.stage != erebus::PhaseStage::Draw && phaseTrailT_ <= 0.0f && phaseFlashes_.empty()) return;
   auto glowing = [](f32 strength) {
     render::Material m{.type = render::MaterialType::Emissive, .baseColourFactor = glm::vec4(kPhaseGlow, 1.0f)};
     m.emissiveFactor = kPhaseGlow * strength;
     return m;
   };
-  // A bar from a to b: `wide` across, `deep` along `facing` (the way its
+  // A box from a to b: `wide` across, `deep` along `facing` (the way its
   // flat side looks).
   auto bar = [&](glm::vec3 a, glm::vec3 b, glm::vec3 facing, f32 wide, f32 deep, const render::Material& material) {
     const glm::vec3 d = b - a;
@@ -820,6 +856,29 @@ void MissionScene::extractPhase(render::FrameData& frame) const {
     t[3] = glm::vec4((a + b) * 0.5f, 1.0f);
     frame.meshes.push_back({.mesh = unitBox_, .material = material, .transform = t, .castsShadow = false});
   };
+  // A round limb from a to b (a cylinder, or with `tapered` a cone's frustum
+  // narrowing toward b), `thick` across.
+  auto limb = [&](glm::vec3 a, glm::vec3 b, f32 thick, const render::Material& material, bool tapered = false) {
+    const glm::vec3 d = b - a;
+    const f32 len = glm::length(d);
+    if (len < 1e-4f) return;
+    const glm::vec3 y = d / len;
+    const glm::vec3 any = std::abs(y.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 x = glm::normalize(glm::cross(any, y));
+    const glm::vec3 z = glm::cross(x, y);
+    glm::mat4 t(1.0f);
+    t[0] = glm::vec4(x * thick, 0.0f);
+    t[1] = glm::vec4(y * len, 0.0f);
+    t[2] = glm::vec4(z * thick, 0.0f);
+    t[3] = glm::vec4((a + b) * 0.5f, 1.0f);
+    frame.meshes.push_back({.mesh = tapered ? viewModel_.taper : viewModel_.cylinder, .material = material,
+                            .transform = t, .castsShadow = false});
+  };
+  auto ball = [&](glm::vec3 at, f32 diameter, const render::Material& material) {
+    frame.meshes.push_back({.mesh = viewModel_.sphere, .material = material,
+                            .transform = glm::scale(glm::translate(glm::mat4(1.0f), at), glm::vec3(diameter)),
+                            .castsShadow = false});
+  };
 
   if (run.stage == erebus::PhaseStage::Draw) {
     const erebus::PhaseStepTuning& k = erebus::kPhaseStep;
@@ -834,7 +893,6 @@ void MissionScene::extractPhase(render::FrameData& frame) const {
     // Up-right, up-left, up-right (x right, y up, metres on that frame).
     constexpr std::array<glm::vec2, 4> kCorners{{{-0.06f, -0.27f}, {0.08f, -0.09f}, {-0.06f, 0.09f}, {0.08f, 0.27f}}};
     auto at = [&](glm::vec2 p) { return centre + r * p.x + u * p.y; };
-    const render::Material line = glowing(2.6f);
     glm::vec3 tip = at(kCorners[0]);
     for (usize s = 0; s < 3; ++s) {
       const f32 done = std::clamp((run.t - k.lookUpSeconds - static_cast<f32>(s) * k.strokeSeconds) /
@@ -843,91 +901,145 @@ void MissionScene::extractPhase(render::FrameData& frame) const {
       if (done <= 0.0f) break;
       const glm::vec3 a = at(kCorners[s]);
       tip = glm::mix(a, at(kCorners[s + 1]), done);
-      bar(a, tip, -f, 0.018f, 0.006f, line);
+      // A hot thin core inside a softer, wider glow: light, not a slab.
+      bar(a, tip, -f, 0.022f, 0.002f, glowing(0.9f));
+      bar(a, tip, -f, 0.007f, 0.004f, glowing(4.0f));
     }
-    // The right arm, hand and finger, while it draws: raised into view as
-    // the view tips up from below and to the right, gone once the last
-    // stroke is done.
+    // The right arm in its armour, the gauntlet and the pointing finger,
+    // raised into view as the view tips up, gone once the last stroke is
+    // done; the fingertip lights the hand.
     if (run.t < k.lookUpSeconds + 3.0f * k.strokeSeconds + 0.05f) {
       const f32 raised = std::clamp(run.t / std::max(1e-3f, k.lookUpSeconds), 0.0f, 1.0f);
-      const glm::vec3 fingertip = tip + (r * 0.12f - u * 0.35f) * (1.0f - raised);
-      const render::Material glove{.type = render::MaterialType::Textured,
-                                   .baseColourFactor = glm::vec4(0.10f, 0.10f, 0.12f, 1.0f),
-                                   .metallicFactor = 0.4f,
-                                   .roughnessFactor = 0.45f};
-      const render::Material sleeve{.type = render::MaterialType::Armour,
-                                    .baseColourFactor = glm::vec4(0.30f, 0.27f, 0.36f, 1.0f),
-                                    .metallicFactor = 0.7f,
-                                    .roughnessFactor = 0.35f};
-      const glm::vec3 knuckle = fingertip + r * 0.05f - u * 0.11f - f * 0.02f;
-      const glm::vec3 wrist = knuckle + r * 0.07f - u * 0.16f;
+      const glm::vec3 T = tip + (r * 0.12f - u * 0.35f) * (1.0f - raised);  // the fingertip
+      const render::Material leather{.type = render::MaterialType::Textured,
+                                     .baseColourFactor = glm::vec4(0.035f, 0.033f, 0.04f, 1.0f),
+                                     .metallicFactor = 0.0f,
+                                     .roughnessFactor = 0.62f};
+      render::Material plate{.type = render::MaterialType::Armour,
+                             .baseColourFactor = glm::vec4(0.16f, 0.16f, 0.19f, 1.0f),
+                             .metallicFactor = 0.85f,
+                             .roughnessFactor = 0.32f};
+      plate.wear = 0.45f;
+      const render::Material cloth{.type = render::MaterialType::Textured,
+                                   .baseColourFactor = glm::vec4(0.05f, 0.05f, 0.06f, 1.0f),
+                                   .metallicFactor = 0.0f,
+                                   .roughnessFactor = 0.9f};
+      // The finger: three joints back from the tip, down and to the right.
+      const glm::vec3 d = glm::normalize(r * 0.38f - u * 0.92f - f * 0.12f);
+      const glm::vec3 side = glm::normalize(glm::cross(d, f));  // across the back of the hand
+      const glm::vec3 j1 = T + d * 0.030f, j2 = j1 + d * 0.034f, knuckle = j2 + d * 0.046f;
+      limb(T, j1, 0.019f, leather, true);
+      limb(j1, j2, 0.021f, leather);
+      limb(j2, knuckle, 0.023f, leather);
+      for (const glm::vec3& j : {j1, j2, knuckle}) ball(j, 0.024f, leather);
+      ball(T, 0.017f, leather);
+      // The hand: palm and back, a plate over the knuckles and one over the back.
+      const glm::vec3 d2 = glm::normalize(r * 0.45f - u * 0.82f - f * 0.35f);
+      const glm::vec3 wrist = knuckle + side * 0.028f + d2 * 0.085f;
+      bar(knuckle + side * 0.028f, wrist, -f, 0.088f, 0.038f, leather);
+      bar(knuckle + side * 0.03f - f * 0.016f, knuckle + side * 0.03f + d2 * 0.03f - f * 0.016f, -f, 0.085f, 0.012f, plate);
+      bar(knuckle + side * 0.03f + d2 * 0.038f - f * 0.02f, wrist - f * 0.02f, -f, 0.074f, 0.012f, plate);
+      // The other three fingers curled into the palm, and the thumb across.
+      for (int n = 1; n <= 3; ++n) {
+        const glm::vec3 base = knuckle + side * (0.022f * static_cast<f32>(n));
+        const glm::vec3 mid = base - d * 0.032f + f * 0.022f;  // forward and over
+        const glm::vec3 end = mid + d * 0.026f + f * 0.016f;   // and back into the palm
+        limb(base, mid, 0.021f, leather);
+        limb(mid, end, 0.019f, leather, true);
+        ball(base, 0.023f, leather);
+        ball(mid, 0.021f, leather);
+      }
+      const glm::vec3 thumbBase = wrist - side * 0.012f + f * 0.012f;
+      const glm::vec3 thumbMid = thumbBase - d2 * 0.04f - side * 0.02f + f * 0.02f;
+      limb(thumbBase, thumbMid, 0.025f, leather);
+      limb(thumbMid, j2 + side * 0.006f + f * 0.02f, 0.021f, leather, true);
+      ball(thumbMid, 0.025f, leather);
+      // The arm: a cuff at the wrist, the forearm (a plated vambrace with a
+      // lit seam over cloth), the elbow, and the upper arm off the bottom.
       const glm::vec3 elbow = wrist + r * 0.20f - u * 0.40f - f * 0.35f;
-      const glm::vec3 shoulder = elbow + r * 0.10f - u * 0.30f - f * 0.55f;  // off the bottom of the view
-      bar(shoulder, elbow, -f, 0.11f, 0.11f, sleeve);                                         // the upper arm
-      bar(elbow, wrist, -f, 0.085f, 0.085f, sleeve);                                          // the forearm
-      bar(wrist - (wrist - elbow) * 0.18f, wrist, -f, 0.095f, 0.095f, glowing(1.6f));        // the cuff's light
-      bar(knuckle, fingertip, -f, 0.026f, 0.026f, glove);                                     // the finger
-      bar(knuckle + r * 0.01f - u * 0.01f, wrist, -f, 0.08f, 0.04f, glove);                   // the hand
-      bar(fingertip - u * 0.012f, fingertip + u * 0.012f, -f, 0.024f, 0.024f, glowing(4.0f));  // the lit tip
+      const glm::vec3 shoulder = elbow + r * 0.10f - u * 0.30f - f * 0.55f;
+      limb(wrist - (wrist - elbow) * 0.02f, wrist + (elbow - wrist) * 0.12f, 0.078f, plate);  // the cuff
+      limb(wrist, elbow, 0.074f, cloth);
+      limb(wrist + (elbow - wrist) * 0.15f, wrist + (elbow - wrist) * 0.85f, 0.086f, plate, true);  // the vambrace
+      const glm::vec3 seam = -f * 0.042f;
+      bar(wrist + (elbow - wrist) * 0.2f + seam, wrist + (elbow - wrist) * 0.78f + seam, -f, 0.006f, 0.004f, glowing(2.4f));
+      ball(elbow, 0.095f, plate);
+      limb(elbow, shoulder, 0.1f, cloth);
+      limb(elbow + (shoulder - elbow) * 0.1f, elbow + (shoulder - elbow) * 0.7f, 0.108f, plate);
+      // The fingertip burns: a small hot point, lighting the glove.
+      ball(T, 0.012f, glowing(6.0f));
+      frame.pointLights.push_back({.position = T - f * 0.04f, .colour = kPhaseGlow, .intensity = 0.35f, .range = 0.9f});
     }
     return;
   }
 
-  // Each teleport: a ribbon of light from where it left to where it
-  // landed, a column at both ends, the after-image it left behind, and a
-  // diagonal slash where it landed; the last, a ring out to what it reached.
+  // Each teleport: a bright core where it went (only for its first
+  // instant), the after-image it left, the blade's trail where it landed,
+  // and the light of it on the ground and walls; the last, a thin ring out
+  // to what it reached.
   const glm::vec3 up(0.0f, 1.0f, 0.0f);
   for (const PhaseFlash& flash : phaseFlashes_) {
     if (flash.finish) {
       const f32 left = flash.life / kPhaseFinishSeconds;  // 1 .. 0
-      const f32 radius = erebus::kPhaseStep.killRadius * (1.0f - left * left * 0.8f);
-      const render::Material ring = glowing(4.0f * left);
-      constexpr int kSegments = 24;
+      const f32 radius = erebus::kPhaseStep.killRadius * (1.0f - left * left * 0.85f);
+      const render::Material ring = glowing(2.4f * left * left);
+      constexpr int kSegments = 40;
       for (int k = 0; k < kSegments; ++k) {
         const f32 a0 = 6.2831853f * static_cast<f32>(k) / static_cast<f32>(kSegments);
         const f32 a1 = 6.2831853f * static_cast<f32>(k + 1) / static_cast<f32>(kSegments);
-        bar(flash.to + glm::vec3(std::cos(a0) * radius, 0.08f, std::sin(a0) * radius),
-            flash.to + glm::vec3(std::cos(a1) * radius, 0.08f, std::sin(a1) * radius), up, 0.18f * left + 0.03f, 0.03f,
-            ring);
+        bar(flash.to + glm::vec3(std::cos(a0) * radius, 0.04f, std::sin(a0) * radius),
+            flash.to + glm::vec3(std::cos(a1) * radius, 0.04f, std::sin(a1) * radius), up, 0.035f, 0.01f, ring);
       }
+      frame.pointLights.push_back({.position = flash.to + glm::vec3(0.0f, 0.6f, 0.0f), .colour = kPhaseGlow,
+                                   .intensity = 5.0f * left * left, .range = erebus::kPhaseStep.killRadius * 2.5f});
       continue;
     }
     const f32 left = flash.life / kPhaseFlashSeconds;  // 1 .. 0
-    const glm::vec3 chest(0.0f, 1.2f, 0.0f);
-    bar(flash.from + chest, flash.to + chest, up, 0.45f * left + 0.04f, 0.03f, glowing(3.0f * left));  // the ribbon
-    bar(flash.from + chest, flash.to + chest, up, 0.06f, 0.06f, glowing(6.0f * left));                // its bright core
-    for (const glm::vec3& end : {flash.from, flash.to}) {
-      bar(end, end + up * 2.8f, glm::vec3(1.0f, 0.0f, 0.0f), 0.24f * left, 0.24f * left, glowing(3.0f * left));
+    const glm::vec3 chest(0.0f, 1.15f, 0.0f);
+    if (left > 0.7f) {  // the jump itself: a hairline of light, there and gone
+      const f32 hot = (left - 0.7f) / 0.3f;
+      bar(flash.from + chest, flash.to + chest, up, 0.02f, 0.02f, glowing(7.0f * hot));
+      bar(flash.from + chest, flash.to + chest, up, 0.09f, 0.002f, glowing(1.2f * hot));
     }
     glm::vec3 d = flash.to - flash.from;
     d.y = 0.0f;
     const f32 heading = glm::length(d) > 1e-3f ? std::atan2(d.z, d.x) : 0.0f;
-    appendOperative(frame.meshes, viewModel_,
-                    {.feet = flash.from, .yaw = heading, .daggers = true, .slash = 1.0f, .bladeGlow = kPhaseGlow,
-                     .ghost = left});
-    // The slash: an arc in front of where it landed, low on one side, high
-    // on the other, drawn out as the flash begins and fading after.
-    const f32 drawn = std::clamp((1.0f - left) * 4.0f, 0.0f, 1.0f);
-    const render::Material cut = glowing(5.0f * left);
-    constexpr int kArc = 10;
+    // The after-image: faint, and not when it would stand in front of the
+    // view (the first jump leaves from right under the camera).
+    if (glm::length(flash.from + chest - frame.cameraPosition) > 3.5f) {
+      appendOperative(frame.meshes, viewModel_,
+                      {.feet = flash.from, .yaw = heading, .tint = glm::vec3(0.16f, 0.16f, 0.19f), .daggers = true,
+                       .slash = 1.0f, .bladeGlow = kPhaseGlow, .ghost = 0.28f * left * left});
+    }
+    // The blade's trail: an arc in front of where it landed, low on one
+    // side, high on the other, thickest in the middle of the sweep, drawn
+    // out as the flash begins and fading after.
+    const f32 drawn = std::clamp((1.0f - left) * 5.0f, 0.0f, 1.0f);
+    constexpr int kArc = 22;
     auto arc = [&](int k) {
       const f32 along = static_cast<f32>(k) / static_cast<f32>(kArc);
-      const f32 a = heading + glm::radians(std::lerp(-80.0f, 80.0f, along));
-      return flash.to + glm::vec3(std::cos(a) * 1.15f, std::lerp(0.7f, 1.8f, along), std::sin(a) * 1.15f);
+      const f32 a = heading + glm::radians(std::lerp(-85.0f, 85.0f, along));
+      return flash.to + glm::vec3(std::cos(a) * 1.25f, std::lerp(0.75f, 1.75f, along), std::sin(a) * 1.25f);
     };
     for (int k = 0; k < kArc && static_cast<f32>(k) < drawn * static_cast<f32>(kArc); ++k) {
-      bar(arc(k), arc(k + 1), up, 0.05f, 0.05f, cut);
+      const f32 along = (static_cast<f32>(k) + 0.5f) / static_cast<f32>(kArc);
+      const f32 swell = std::sin(along * 3.14159265f);
+      bar(arc(k), arc(k + 1), up, 0.006f + 0.05f * swell * left, 0.004f, glowing(1.2f * left));  // the soft edge
+      bar(arc(k), arc(k + 1), up, 0.004f + 0.01f * swell, 0.006f, glowing(5.0f * left * left));  // the hot line
     }
+    frame.pointLights.push_back({.position = flash.to + chest, .colour = kPhaseGlow, .intensity = 7.0f * left * left,
+                                 .range = 7.0f});
+    frame.pointLights.push_back({.position = flash.from + chest, .colour = kPhaseGlow, .intensity = 2.5f * left * left,
+                                 .range = 4.0f});
   }
 
-  // The zigzag on the ground, fading once the dash is over.
-  const f32 fade = run.stage == erebus::PhaseStage::Dash ? 1.0f : phaseTrailT_ / kPhaseTrailSeconds;
+  // The zigzag on the ground: a faint scorched line, fading once it is over.
   if (phaseTrailT_ <= 0.0f) return;
-  const render::Material trail = glowing(2.0f * fade);
-  const glm::vec3 lift(0.0f, 0.06f, 0.0f);
+  const f32 fade = run.stage == erebus::PhaseStage::Dash ? 1.0f : phaseTrailT_ / kPhaseTrailSeconds;
+  const render::Material trail = glowing(0.9f * fade);
+  const glm::vec3 lift(0.0f, 0.02f, 0.0f);
   for (usize s = 0; s + 1 < phaseTrail_.size(); ++s) {
-    bar(phaseTrail_[s] + lift, phaseTrail_[s + 1] + lift, glm::vec3(0.0f, 1.0f, 0.0f), 0.22f * fade + 0.04f, 0.04f,
-        trail);
+    bar(phaseTrail_[s] + lift, phaseTrail_[s + 1] + lift, up, 0.05f * fade + 0.01f, 0.01f, trail);
   }
 }
 
@@ -964,8 +1076,12 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
                     {.feet = self ? phaseBody(alpha) : op.feet,
                      .yaw = daggers ? op.phase.facing() : op.yaw,
                      .pitch = daggers ? 0.0f : op.pitch,
-                     .tint = operativeColour(std::hash<std::string>{}(op.name) + i * 97u),
-                     .light = friendly ? glm::vec3(0.35f, 0.95f, 1.0f) : glm::vec3(1.0f, 0.70f, 0.30f),
+                     // PHASE STEP: the Wraith's own gunmetal, lit violet.
+                     .tint = daggers ? glm::vec3(0.16f, 0.16f, 0.19f)
+                                     : operativeColour(std::hash<std::string>{}(op.name) + i * 97u),
+                     .light = daggers    ? kPhaseGlow
+                              : friendly ? glm::vec3(0.35f, 0.95f, 1.0f)
+                                         : glm::vec3(1.0f, 0.70f, 0.30f),
                      .weapon = gun != nullptr ? gun->def : nullptr,
                      .downed = op.downed(),
                      .walk = i < walk_.size() ? walk_[i] : 0.0f,
@@ -1175,10 +1291,11 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
   }
   if (phaseTint_ > 0.01f) {
     // PHASE STEP: violet closing in from the edges while it runs.
-    constexpr int kBands = 6;
-    const f32 band = screen.y * 0.025f;
+    constexpr int kBands = 16;
+    const f32 band = screen.y * 0.009f;
     for (int k = 0; k < kBands; ++k) {
-      const glm::vec4 c(kPhaseGlow, 0.30f * phaseTint_ * (1.0f - static_cast<f32>(k) / static_cast<f32>(kBands)));
+      const f32 out = 1.0f - static_cast<f32>(k) / static_cast<f32>(kBands);
+      const glm::vec4 c(kPhaseGlow * 0.6f, 0.22f * phaseTint_ * out * out);
       const f32 in = static_cast<f32>(k) * band;
       hud::rect(overlay, {0.0f, in}, {screen.x, band}, c);
       hud::rect(overlay, {0.0f, screen.y - in - band}, {screen.x, band}, c);

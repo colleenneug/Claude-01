@@ -172,6 +172,7 @@ class MissionScene final : public Scene {
 
   engine::ParticleSystem particles_;
   engine::EmitterId motes_;
+  engine::EmitterId phaseSparks_, phaseMotes_, phaseSmoke_;  // PHASE STEP's
 
   class ErebusAudio* audio_ = nullptr;
   f32 stepClock_ = 0.0f;
