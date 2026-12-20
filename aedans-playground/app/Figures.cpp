@@ -670,7 +670,7 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
     root = glm::rotate(root, glm::radians(-82.0f), glm::vec3(1, 0, 0));
   }
 
-  const Look plate{.type = MaterialType::Armour, .tint = op.tint, .metallic = 0.7f, .roughness = 0.35f, .wear = 0.6f};
+  Look plate{.type = MaterialType::Armour, .tint = op.tint, .metallic = 0.7f, .roughness = 0.35f, .wear = 0.6f};
   Look under = plate;
   under.tint = glm::vec3(0.10f, 0.11f, 0.13f);
   under.metallic = 0.2f;
@@ -680,6 +680,12 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
   lit.emissive = op.light;
   lit.emissiveIntensity = 2.2f;
   lit.castShadow = false;
+  if (op.ghost > 0.0f) {
+    // PHASE STEP's after-image: every part one fading glow, casting nothing.
+    const Look glow{.type = MaterialType::Emissive, .tint = op.bladeGlow, .emissive = op.bladeGlow,
+                    .emissiveIntensity = 2.5f * op.ghost, .castShadow = false};
+    plate = under = lit = glow;
+  }
 
   const f32 swing = std::sin(op.walk) * 28.0f;
   // Legs, hinged at the hip so they swing.
@@ -707,6 +713,35 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
   Look visor = lit;
   visor.emissiveIntensity = 1.4f;
   part(out, visor, box, neck, {0, 0.13f, -0.12f}, {0, 0, 0}, {0.20f, 0.07f, 0.05f});
+  if (op.daggers) {
+    // PHASE STEP: no gun, a glowing dagger in each hand. A slash sweeps
+    // both arms across the body, the left a beat behind the right; between
+    // slashes they are held low and out, blades forward. (A turn of + is to
+    // the figure's left, its front being -z; its right is +x.)
+    Look blade = lit;
+    blade.type = MaterialType::Emissive;
+    blade.emissive = op.bladeGlow;
+    blade.emissiveIntensity = op.ghost > 0.0f ? lit.emissiveIntensity : 3.0f;
+    blade.castShadow = false;
+    for (int s = -1; s <= 1; s += 2) {
+      const f32 side = static_cast<f32>(s);
+      f32 turn = -25.0f * side, lift = -35.0f;
+      if (op.slash >= 0.0f) {
+        const f32 k = std::clamp((op.slash - (s < 0 ? 0.15f : 0.0f)) / 0.85f, 0.0f, 1.0f);
+        const f32 e = k * k * (3.0f - 2.0f * k);
+        turn = side * std::lerp(-75.0f, 55.0f, e);
+        lift = std::lerp(-5.0f, -15.0f, e);
+      }
+      glm::mat4 shoulder = glm::translate(root, glm::vec3(0.27f * side, 1.40f, -0.02f));
+      shoulder = glm::rotate(shoulder, glm::radians(turn), glm::vec3(0, 1, 0));
+      shoulder = glm::rotate(shoulder, glm::radians(lift), glm::vec3(1, 0, 0));
+      part(out, under, box, shoulder, {0, 0, -0.26f}, {0, 0, 0}, {0.09f, 0.09f, 0.52f});  // the arm
+      part(out, under, box, shoulder, {0, 0, -0.56f}, {0, 0, 0}, {0.05f, 0.05f, 0.12f});  // the grip
+      part(out, plate, box, shoulder, {0, 0, -0.63f}, {0, 0, 0}, {0.16f, 0.03f, 0.03f});  // the guard
+      part(out, blade, box, shoulder, {0, 0, -0.88f}, {0, 0, 0}, {0.02f, 0.08f, 0.46f});  // the blade
+    }
+    return;
+  }
   // Arms up at the gun, which points where they aim.
   glm::mat4 aim = glm::translate(root, glm::vec3(0, 1.36f, 0));
   aim = glm::rotate(aim, glm::radians(std::clamp(pitchDeg, -80.0f, 80.0f)), glm::vec3(1, 0, 0));

@@ -194,7 +194,7 @@ std::optional<WorldSnapshot::Op> readOp(net::BitReader& in) {
   if (stage != static_cast<u8>(PhaseStage::None)) {
     o.phaseT = in.readF32();
     o.phaseYaw = in.readF32();
-    o.phaseLeg = std::min<u8>(in.readU8(), 2);  // the stroke being run: never past the last
+    o.phaseLeg = std::min<u8>(in.readU8(), 3);  // corners reached: never past the last
     for (glm::vec3& corner : o.phasePath) corner = readVec3(in);
   }
   o.harnessLeft = in.readI32();

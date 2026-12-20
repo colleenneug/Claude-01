@@ -136,8 +136,8 @@ class MissionScene final : public Scene {
   [[nodiscard]] engine::CameraPose playerPose(f32 alpha) const;
   // PHASE STEP, as the Wraith sees it (the world runs it: Operative::phase).
   [[nodiscard]] f32 phasePitchDegrees() const;      // the view tipping up while the finger draws
-  [[nodiscard]] glm::vec3 phaseBody(f32 alpha) const;  // where our own body is drawn and followed in third person
-  [[nodiscard]] f32 phaseBodyYaw() const;           // which way it runs (the stroke being run)
+  [[nodiscard]] glm::vec3 phaseBody(f32 alpha) const;    // where our own body is drawn in third person
+  [[nodiscard]] glm::vec3 phaseCamera(f32 alpha) const;  // the point the third-person view follows (smoothed)
   void extractPhase(render::FrameData& frame) const;
 
   render::Renderer& renderer_;
@@ -214,6 +214,19 @@ class MissionScene final : public Scene {
   game::erebus::PhaseStage phaseWas_ = game::erebus::PhaseStage::None;
   std::array<glm::vec3, 4> phaseTrail_{};
   f32 phaseTrailT_ = 0.0f;
+  // Each teleport (anyone's): a streak from where they left to where they
+  // landed, light at both ends, an after-image and a slash; the last one
+  // also a ring the size of what it put down. Per player, the corners
+  // already seen, so each teleport is shown once.
+  struct PhaseFlash {
+    glm::vec3 from{0.0f}, to{0.0f};
+    f32 life = 0.0f;
+    bool finish = false;
+  };
+  std::vector<PhaseFlash> phaseFlashes_;
+  std::vector<u8> phaseLegSeen_;
+  f32 phaseShake_ = 0.0f, phaseKick_ = 0.0f;  // our own teleports: the view shakes and widens, fading
+  f32 phaseTint_ = 0.0f;                      // the violet at the screen's edges while it runs
   [[nodiscard]] f32 fieldOfView() const noexcept;  // narrower down the sights, far narrower through a scope
   [[nodiscard]] bool scoped() const noexcept;
   // Escape in a mission: "LEAVE THE MISSION?" (main.cpp's leave confirm).

@@ -622,8 +622,9 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
 - [x] **The field ability** (Q or E): AEGIS BARRIER (60 shield, taken
   before health), SYSTEMS BREACH (stuns within 13 m), PHASE STEP (the
   Wraith's: the view tips up and the right finger draws a zigzag, the view
-  levels and goes to third person, and the Wraith runs the zigzag, putting
-  down everything within 2.5 m of it; the next shot counts as a headshot.
+  levels and goes to third person, and the Wraith teleports to each corner
+  of the zigzag with a dagger slash, putting down everything within 2.5 m
+  of the path; the next shot counts as a headshot.
   Its numbers are `kPhaseStep` in `MissionWorld.h`, the camera's
   `kPhaseCam*` in `app/MissionScene.cpp`).
 - [x] **Loot**: `maybeDropWeapon`'s odds and pool (field weapons up to the

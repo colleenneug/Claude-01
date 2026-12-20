@@ -593,16 +593,11 @@ void MissionWorld::movePlayers(f32 dt, std::span<const PlayerCommand> commands) 
     op.yaw = cmd.yaw;
     op.pitch = std::clamp(cmd.pitch, -1.5f, 1.5f);
     if (op.phase.stage == PhaseStage::Dash) {
-      // PHASE STEP's dash: straight at the end of the stroke being run, at
-      // the dash's speed (slowing only to stop on the corner), facing it.
-      const glm::vec3 to = op.phase.path[op.phase.leg + 1u] - op.feet;
-      const glm::vec2 flat(to.x, to.z);
-      const f32 left = glm::length(flat);
-      const glm::vec2 dir = left > 1e-4f ? flat / left : glm::vec2(0.0f);
-      const f32 speed = std::min(kPhaseStep.dashSpeed, left / dt);
-      cc.moveVelocity = {dir.x * speed, 0.0f, dir.y * speed};
-      cc.verticalVelocity = -2.0f;  // down a step or a slope, not off into the air
-      if (left > 1e-4f) op.yaw = std::atan2(dir.y, dir.x);
+      // PHASE STEP: between teleports (updatePhase) the Wraith stands,
+      // facing the next corner.
+      cc.moveVelocity = glm::vec3(0.0f);
+      cc.verticalVelocity = -2.0f;  // settles on what it landed on
+      op.yaw = op.phase.facing();
       continue;
     }
     // Drawing the zigzag (PHASE STEP), the Wraith stands where it is.
@@ -616,7 +611,7 @@ void MissionWorld::movePlayers(f32 dt, std::span<const PlayerCommand> commands) 
   for (usize i = 0; i < players_.size(); ++i) {
     if (i < commands.size() && commands[i].idle) continue;
     Operative& op = players_[i];
-    if (op.phase.stage == PhaseStage::Dash) continue;  // the motor sits the dash out (reset at its end)
+    if (op.phase.stage == PhaseStage::Dash) continue;  // the motor sits the teleports out (reset at the end)
     const engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
     op.motor.land(cc.ground == physics::GroundState::OnGround, cc.velocity);
   }
@@ -979,55 +974,62 @@ void MissionWorld::updatePhase(f32 dt) {
       run.t = 0.0f;
       const glm::vec3 drift = op.feet - run.path[0];  // nothing should have moved it, but if it did
       for (glm::vec3& corner : run.path) corner += drift;
-      phaseStrike(i);  // what stands where it starts
+      phaseStrike(i, op.feet, op.feet);  // what stands where it starts
       continue;
     }
-    phaseStrike(i);
-    const glm::vec3 to = run.path[run.leg + 1u] - op.feet;
-    const f32 left = glm::length(glm::vec2(to.x, to.z));
-    const glm::vec3 travelled = op.feet - op.previousFeet;
-    const f32 moved = glm::length(glm::vec2(travelled.x, travelled.z));
-    bool next = left < 0.05f;
-    if (!next) {
-      // A wall in the way: give it a moment, then go on to the next stroke
-      // from here (the rest of the zigzag moves along with us).
-      run.stuckT = moved < kPhaseStep.dashSpeed * dt * 0.25f ? run.stuckT + dt : 0.0f;
-      next = run.stuckT > 0.08f;
+    // The teleports, blinkSeconds apart, one to each corner; then the
+    // finishing slash, and it is over.
+    while (run.active() && run.leg < 3u && run.t >= kPhaseStep.blinkSeconds * static_cast<f32>(run.leg + 1u)) {
+      phaseBlink(i);
     }
-    // However it goes, a dash ends: twice its time on open ground at most.
-    const f32 longest = 2.0f * 3.0f * glm::length(glm::vec2(kPhaseStep.legForward, kPhaseStep.legSide)) /
-                        std::max(1.0f, kPhaseStep.dashSpeed);
-    if (run.t > longest + 0.5f) {
-      endPhase(i);
-      continue;
-    }
-    if (!next) continue;
-    ++run.leg;
-    run.stuckT = 0.0f;
-    if (run.leg >= 3u) {
-      endPhase(i);
-      continue;
-    }
-    const glm::vec3 shift(op.feet.x - run.path[run.leg].x, 0.0f, op.feet.z - run.path[run.leg].z);
-    for (usize k = run.leg; k < run.path.size(); ++k) run.path[k] += shift;
+    if (run.t >= kPhaseStep.dashSeconds()) endPhase(i);
   }
 }
 
-// Everything within killRadius of this step's stretch of the path goes down
-// (a boss takes bossDamage instead, once a dash). Structures (the taps a
+// One teleport, to the next corner: in pieces, so a wall stops it at the
+// wall rather than inside it. Everything on the way is struck.
+void MissionWorld::phaseBlink(usize player) {
+  Operative& op = players_[player];
+  PhaseRun& run = op.phase;
+  const glm::vec3 from = op.feet;
+  const glm::vec3 to(run.path[run.leg + 1u].x, from.y, run.path[run.leg + 1u].z);
+  constexpr i32 kPieces = 12;
+  const glm::vec3 piece = (to - from) / static_cast<f32>(kPieces);
+  glm::vec3 at = from;
+  for (i32 k = 0; k < kPieces; ++k) {
+    glm::vec3 next = at + piece;
+    resolveBody(colliders_, site_.floorY, next, movement::kRadius, movement::kHeight);
+    if (glm::length(glm::vec2(next.x - at.x, next.z - at.z)) < 0.02f) break;  // against a wall
+    at = next;
+  }
+  phaseStrike(player, from, at);
+  ++run.leg;
+  const glm::vec3 shift = at - run.path[run.leg];
+  for (usize k = run.leg; k < run.path.size(); ++k) run.path[k] += shift;
+  if (!replica_) {
+    engine::Transform3D& t = world_.get<engine::Transform3D>(op.body);
+    t.position = at;
+    t.hasPrevious = false;
+  }
+  op.feet = op.previousFeet = at;
+  op.yaw = run.facing();
+}
+
+// Everything within killRadius of the stretch from `from` to `to` goes down
+// (a boss takes bossDamage instead, once a use). Structures (the taps a
 // sequence breaks in order, the things a stage destroys) are left alone, so
-// a dash never solves a puzzle out of order.
-void MissionWorld::phaseStrike(usize player) {
+// it never solves a puzzle out of order.
+void MissionWorld::phaseStrike(usize player, glm::vec3 from, glm::vec3 to) {
   Operative& op = players_[player];
   PhaseRun& run = op.phase;
   if (run.struck.size() < hostiles_.size()) run.struck.resize(hostiles_.size(), 0);
-  const glm::vec2 a(op.previousFeet.x, op.previousFeet.z), b(op.feet.x, op.feet.z);
+  const glm::vec2 a(from.x, from.z), b(to.x, to.z);
   const glm::vec2 ab = b - a;
   const f32 len2 = glm::dot(ab, ab);
   for (usize h = 0; h < hostiles_.size(); ++h) {
     Hostile& foe = hostiles_[h];
     if (run.struck[h] != 0 || !foe.blocksShots() || foe.type == nullptr || foe.type->structure) continue;
-    if (std::abs(foe.pos.y - op.feet.y) > 3.0f) continue;  // a floor above or below
+    if (std::abs(foe.pos.y - from.y) > 3.0f) continue;  // a floor above or below
     const glm::vec2 p(foe.pos.x, foe.pos.z);
     const f32 along = len2 > 1e-8f ? std::clamp(glm::dot(p - a, ab) / len2, 0.0f, 1.0f) : 0.0f;
     if (glm::length(p - (a + ab * along)) > kPhaseStep.killRadius) continue;
@@ -1037,9 +1039,9 @@ void MissionWorld::phaseStrike(usize player) {
   }
 }
 
-// The dash is over: back in first person, standing, the next round primed
-// (as PHASE STEP always left it). Cut short by going down, a cutscene or
-// the end, it just stops.
+// The teleports are over: back in first person, standing, the next round
+// primed (as PHASE STEP always left it). Cut short by going down, a
+// cutscene or the end, it just stops.
 void MissionWorld::endPhase(usize player) {
   Operative& op = players_[player];
   const bool finished = op.phase.stage == PhaseStage::Dash && op.up() && !cutscenePlaying() && !complete_ && !failed_;

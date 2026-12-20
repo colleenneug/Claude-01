@@ -52,9 +52,10 @@
 //  SYSTEMS BREACH (everything within 13 m stunned 3.2 s, a boss 1.2 s) or
 //  PHASE STEP (the Wraith's: the view tips up and the right finger draws a
 //  zigzag, up-right, up-left, up-right; the view levels, goes to third
-//  person and the Wraith runs the zigzag on the ground, putting down
-//  everything on it and a little around it; the next round then lands as a
-//  headshot. Its numbers are kPhaseStep, below).
+//  person and the Wraith teleports to each corner of the zigzag on the
+//  ground in turn, daggers out, putting down everything on the way and a
+//  little around it; the next round then lands as a headshot. Its numbers
+//  are kPhaseStep, below).
 //
 //  LOOT (Game::maybeDropWeapon): a kill may drop a field weapon the killer
 //  does not own, up to their rank's tier (a boss always drops one, a tier
@@ -87,6 +88,7 @@
 #include "playground/platform/Input.h"
 
 #include <array>
+#include <cmath>
 #include <deque>
 #include <map>
 #include <memory>
@@ -146,16 +148,19 @@ struct PhaseStepTuning {
   f32 strokeSeconds = 0.22f;  // each of the three strokes
   f32 levelSeconds = 0.20f;
   f32 lookUpDegrees = 55.0f;  // how far the view tips up
-  // The dash: the same zigzag on the ground, run in third person.
-  f32 legForward = 6.0f;   // metres forward per stroke
-  f32 legSide = 3.0f;      // metres to the side per stroke: right, then left, then right
-  f32 dashSpeed = 24.0f;   // metres a second
-  f32 killRadius = 2.5f;   // metres either side of the path: everything inside goes down
-  f32 bossDamage = 400.0f; // a boss is not killed outright: it takes this much, once per dash
-  bool untouchable = true; // no damage lands on the Wraith while it runs
+  // The teleports: the same zigzag on the ground, seen in third person, a
+  // blink from corner to corner with a dagger slash at each.
+  f32 legForward = 6.0f;      // metres forward per stroke
+  f32 legSide = 3.0f;         // metres to the side per stroke: right, then left, then right
+  f32 blinkSeconds = 0.22f;   // the wind-up and slash before each teleport
+  f32 finishSeconds = 0.45f;  // after the last teleport: the finishing slash
+  f32 killRadius = 2.5f;      // metres either side of the path: everything inside goes down
+  f32 bossDamage = 400.0f;    // a boss is not killed outright: it takes this much, once per use
+  bool untouchable = true;    // no damage lands on the Wraith while it runs
   [[nodiscard]] constexpr f32 drawSeconds() const noexcept {
     return lookUpSeconds + 3.0f * strokeSeconds + levelSeconds;
   }
+  [[nodiscard]] constexpr f32 dashSeconds() const noexcept { return 3.0f * blinkSeconds + finishSeconds; }
 };
 inline constexpr PhaseStepTuning kPhaseStep{};
 
@@ -166,14 +171,20 @@ struct PhaseRun {
   f32 t = 0.0f;    // seconds into the stage
   f32 yaw = 0.0f;  // the look when it was cast (radians)
   // The zigzag's corners on the ground: where it started, then the end of
-  // each stroke. A stroke cut short by a wall moves the rest along with it,
-  // so the next one keeps its own direction and length.
+  // each stroke. A teleport cut short by a wall moves the rest along with
+  // it, so the next stroke keeps its own direction and length.
   std::array<glm::vec3, 4> path{};
-  u8 leg = 0;           // the stroke being run (0..2)
-  f32 stuckT = 0.0f;    // how long the stroke has not been getting anywhere
-  i32 downed = 0;       // what this dash has put down
-  std::vector<u8> struck;  // per Cyber: already hit by this dash
+  u8 leg = 0;           // corners teleported to so far (0..3); path[leg] is where it stands
+  i32 downed = 0;       // what this use has put down
+  std::vector<u8> struck;  // per Cyber: already hit by this use
   [[nodiscard]] bool active() const noexcept { return stage != PhaseStage::None; }
+  // Which way the Wraith faces: the next corner, or, after the last, the
+  // last stroke's way (radians, 0 down +x).
+  [[nodiscard]] f32 facing() const noexcept {
+    const usize from = leg < 3u ? leg : 2u;
+    const glm::vec3 d = path[from + 1] - path[from];
+    return std::atan2(d.z, d.x);
+  }
 };
 
 // Seconds on the ground before the trauma harness stands you up.
@@ -585,7 +596,8 @@ class MissionWorld {
   // dash, and what it puts down), and it ends.
   void startPhase(Operative& op);
   void updatePhase(f32 dt);
-  void phaseStrike(usize player);
+  void phaseBlink(usize player);
+  void phaseStrike(usize player, glm::vec3 from, glm::vec3 to);
   void endPhase(usize player);
   void maybeDropWeapon(const Hostile& h, usize byPlayer);
   usize addHostile(const EnemyType& type, glm::vec3 at, std::string group, std::string wakeOn = {},
