@@ -37,6 +37,7 @@ constexpr f32 kPhaseCamBack = 5.0f;     // metres behind the Wraith in third per
 constexpr f32 kPhaseCamUp = 2.4f;       // metres above its feet
 constexpr f32 kPhaseCamAhead = 4.0f;    // looks at a point this far ahead of it
 constexpr f32 kPhaseViewRate = 12.0f;   // how fast the view swings out and back (per second)
+constexpr f32 kPhaseShowBody = 0.5f;    // how far out the view must be before our own body is drawn
 constexpr f32 kPhaseTrailSeconds = 0.6f;  // the zigzag glows on the ground this long after the dash
 constexpr glm::vec3 kPhaseGlow{0.72f, 0.42f, 1.0f};  // the Wraith's violet
 constexpr f32 kEnvironmentIntensity = 0.35f;
@@ -774,7 +775,7 @@ void MissionScene::extractPhase(render::FrameData& frame) const {
     // Up-right, up-left, up-right (x right, y up, metres on that frame).
     constexpr std::array<glm::vec2, 4> kCorners{{{-0.06f, -0.27f}, {0.08f, -0.09f}, {-0.06f, 0.09f}, {0.08f, 0.27f}}};
     auto at = [&](glm::vec2 p) { return centre + r * p.x + u * p.y; };
-    const render::Material line = glowing(6.0f);
+    const render::Material line = glowing(2.2f);
     glm::vec3 tip = at(kCorners[0]);
     for (usize s = 0; s < 3; ++s) {
       const f32 done = std::clamp((run.t - k.lookUpSeconds - static_cast<f32>(s) * k.strokeSeconds) /
@@ -797,14 +798,14 @@ void MissionScene::extractPhase(render::FrameData& frame) const {
       const glm::vec3 knuckle = fingertip + r * 0.05f - u * 0.11f - f * 0.02f;
       bar(knuckle, fingertip, -f, 0.026f, 0.026f, glove);                                   // the finger
       bar(knuckle + r * 0.01f - u * 0.01f, knuckle + r * 0.06f - u * 0.14f, -f, 0.08f, 0.04f, glove);  // the hand
-      bar(fingertip - u * 0.012f, fingertip + u * 0.012f, -f, 0.024f, 0.024f, glowing(9.0f));  // the lit tip
+      bar(fingertip - u * 0.012f, fingertip + u * 0.012f, -f, 0.024f, 0.024f, glowing(3.5f));  // the lit tip
     }
     return;
   }
 
   // The zigzag on the ground, fading once the dash is over.
   const f32 fade = run.stage == erebus::PhaseStage::Dash ? 1.0f : phaseTrailT_ / kPhaseTrailSeconds;
-  const render::Material trail = glowing(4.0f * fade);
+  const render::Material trail = glowing(2.0f * fade);
   const glm::vec3 lift(0.0f, 0.06f, 0.0f);
   for (usize s = 0; s + 1 < phaseTrail_.size(); ++s) {
     bar(phaseTrail_[s] + lift, phaseTrail_[s + 1] + lift, glm::vec3(0.0f, 1.0f, 0.0f), 0.22f * fade + 0.04f, 0.04f,
@@ -830,9 +831,10 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
   // builds them (Figures.h).
   for (const erebus::Hostile& h : world_->hostiles()) appendHostile(frame.meshes, viewModel_, h);
   for (usize i = 0; i < world_->operatives().size(); ++i) {
-    // Ourselves only in PHASE STEP's third person.
+    // Ourselves only in PHASE STEP's third person, and only once the view
+    // is well out behind us (swinging back in, it would pass through our head).
     const bool self = i == local_;
-    if (self && phaseView_ <= 0.05f) continue;
+    if (self && phaseView_ < kPhaseShowBody) continue;
     const erebus::Operative& op = world_->operative(i);
     if (op.out) continue;
     // Squad mates wear the Division's cyan; in the Pit, anyone not on your
