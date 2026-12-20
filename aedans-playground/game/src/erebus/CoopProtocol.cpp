@@ -143,6 +143,14 @@ void writeOp(net::BitWriter& out, const WorldSnapshot::Op& o) {
   out.writeF32(o.overshieldMax);
   out.writeF32(o.abilityCool);
   out.writeBool(o.primed);
+  // PHASE STEP: only while it runs does the rest of it go out.
+  out.writeU8(static_cast<u8>(o.phaseStage));
+  if (o.phaseStage != PhaseStage::None) {
+    out.writeF32(o.phaseT);
+    out.writeF32(o.phaseYaw);
+    out.writeU8(o.phaseLeg);
+    for (const glm::vec3& corner : o.phasePath) writeVec3(out, corner);
+  }
   out.writeI32(o.harnessLeft);
   out.writeBool(o.out);
   out.writeI32(o.active);
@@ -181,6 +189,14 @@ std::optional<WorldSnapshot::Op> readOp(net::BitReader& in) {
   o.overshieldMax = in.readF32();
   o.abilityCool = in.readF32();
   o.primed = in.readBool();
+  const u8 stage = in.readU8();
+  o.phaseStage = stage <= static_cast<u8>(PhaseStage::Dash) ? static_cast<PhaseStage>(stage) : PhaseStage::None;
+  if (stage != static_cast<u8>(PhaseStage::None)) {
+    o.phaseT = in.readF32();
+    o.phaseYaw = in.readF32();
+    o.phaseLeg = std::min<u8>(in.readU8(), 2);  // the stroke being run: never past the last
+    for (glm::vec3& corner : o.phasePath) corner = readVec3(in);
+  }
   o.harnessLeft = in.readI32();
   o.out = in.readBool();
   o.active = in.readI32();

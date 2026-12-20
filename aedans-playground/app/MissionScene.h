@@ -46,6 +46,7 @@
 #include "playground/platform/Window.h"
 #include "playground/render/Renderer.h"
 
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <map>
@@ -133,6 +134,11 @@ class MissionScene final : public Scene {
   [[nodiscard]] game::erebus::PlayerCommand readCommand(const platform::InputState& input);
   [[nodiscard]] glm::vec3 lookDirection() const noexcept;
   [[nodiscard]] engine::CameraPose playerPose(f32 alpha) const;
+  // PHASE STEP, as the Wraith sees it (the world runs it: Operative::phase).
+  [[nodiscard]] f32 phasePitchDegrees() const;      // the view tipping up while the finger draws
+  [[nodiscard]] glm::vec3 phaseBody(f32 alpha) const;  // where our own body is drawn and followed in third person
+  [[nodiscard]] f32 phaseBodyYaw() const;           // which way it runs (the stroke being run)
+  void extractPhase(render::FrameData& frame) const;
 
   render::Renderer& renderer_;
   platform::Window& window_;
@@ -199,6 +205,15 @@ class MissionScene final : public Scene {
   f32 recoil_ = 0.0f, bobT_ = 0.0f;
   glm::vec2 sway_{0.0f};
   f32 lastYaw_ = 0.0f, lastPitch_ = 0.0f;
+  // PHASE STEP: 0 first person .. 1 behind the Wraith for the dash (eased
+  // both ways), our body smoothed between co-op snapshots, the stage last
+  // step, and the zigzag glowing on the ground through the dash and a
+  // moment after.
+  f32 phaseView_ = 0.0f;
+  glm::vec3 phaseFollow_{0.0f}, phaseFollowPrev_{0.0f};
+  game::erebus::PhaseStage phaseWas_ = game::erebus::PhaseStage::None;
+  std::array<glm::vec3, 4> phaseTrail_{};
+  f32 phaseTrailT_ = 0.0f;
   [[nodiscard]] f32 fieldOfView() const noexcept;  // narrower down the sights, far narrower through a scope
   [[nodiscard]] bool scoped() const noexcept;
   // Escape in a mission: "LEAVE THE MISSION?" (main.cpp's leave confirm).

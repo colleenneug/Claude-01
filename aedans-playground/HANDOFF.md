@@ -25,7 +25,7 @@ shipyard (`Posts.cpp`, `ErebusPosts.cpp`); **every sound** (`Sounds.cpp`,
 all 73 effects and 5 loops, `ErebusAudio`); **the gun in your hands** with
 each weapon's own look (`WeaponLooks.cpp`, `ViewModel.cpp`), aiming and
 sniper scopes; **radar**, the **leave-mission** screen, **graphics quality**
-(F9, `--quality`); and **online** (`Coop.cpp`, protocol 1005): copies of
+(F9, `--quality`); and **online** (`Coop.cpp`, protocol 1006): copies of
 places of up to 12, squads, friends, gamer tags (`Account.cpp`), the social
 screen (F2), join friend, space with everyone's ships and drop beams, the
 Pit and the Sump (PvP) and the Tuning, LAN discovery and auto-hosting
@@ -620,8 +620,12 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   waves are down (arena) or when you walk into its room (expedition), and
   the original's completion rules.
 - [x] **The field ability** (Q or E): AEGIS BARRIER (60 shield, taken
-  before health), SYSTEMS BREACH (stuns within 13 m), PHASE STEP (6.5 m
-  dash; the next shot counts as a headshot).
+  before health), SYSTEMS BREACH (stuns within 13 m), PHASE STEP (the
+  Wraith's: the view tips up and the right finger draws a zigzag, the view
+  levels and goes to third person, and the Wraith runs the zigzag, putting
+  down everything within 2.5 m of it; the next shot counts as a headshot.
+  Its numbers are `kPhaseStep` in `MissionWorld.h`, the camera's
+  `kPhaseCam*` in `app/MissionScene.cpp`).
 - [x] **Loot**: `maybeDropWeapon`'s odds and pool (field weapons up to the
   player's rank tier, none owned); picked up, or swept up at the end, and
   banked into the record like a pickup.

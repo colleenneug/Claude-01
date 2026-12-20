@@ -50,8 +50,11 @@
 //  THE FIELD ABILITY (Q or E; Game::useAbility), the doctrine's, on its
 //  cooldown: AEGIS BARRIER (60 points of shield that soak hits first),
 //  SYSTEMS BREACH (everything within 13 m stunned 3.2 s, a boss 1.2 s) or
-//  PHASE STEP (a 6.5 m dash along the look, stopping at walls, and the next
-//  round lands as a headshot).
+//  PHASE STEP (the Wraith's: the view tips up and the right finger draws a
+//  zigzag, up-right, up-left, up-right; the view levels, goes to third
+//  person and the Wraith runs the zigzag on the ground, putting down
+//  everything on it and a little around it; the next round then lands as a
+//  headshot. Its numbers are kPhaseStep, below).
 //
 //  LOOT (Game::maybeDropWeapon): a kill may drop a field weapon the killer
 //  does not own, up to their rank's tier (a boss always drops one, a tier
@@ -130,6 +133,47 @@ struct PlayerCommand {
   // where it is, as it was (motor untouched), and nothing is pressed, so a
   // late packet costs a pause, not a step the client never predicted.
   bool idle = false;
+};
+
+// PHASE STEP's numbers, all in one place to tune. The world runs the draw
+// (the player stands still) and then the dash; the scene (app/MissionScene)
+// tips the view up, draws the finger's strokes and follows the dash from
+// behind, all from these same numbers.
+struct PhaseStepTuning {
+  // The draw: the view tips up, the finger draws three strokes, the view
+  // comes back to level.
+  f32 lookUpSeconds = 0.25f;
+  f32 strokeSeconds = 0.22f;  // each of the three strokes
+  f32 levelSeconds = 0.20f;
+  f32 lookUpDegrees = 55.0f;  // how far the view tips up
+  // The dash: the same zigzag on the ground, run in third person.
+  f32 legForward = 6.0f;   // metres forward per stroke
+  f32 legSide = 3.0f;      // metres to the side per stroke: right, then left, then right
+  f32 dashSpeed = 24.0f;   // metres a second
+  f32 killRadius = 2.5f;   // metres either side of the path: everything inside goes down
+  f32 bossDamage = 400.0f; // a boss is not killed outright: it takes this much, once per dash
+  bool untouchable = true; // no damage lands on the Wraith while it runs
+  [[nodiscard]] constexpr f32 drawSeconds() const noexcept {
+    return lookUpSeconds + 3.0f * strokeSeconds + levelSeconds;
+  }
+};
+inline constexpr PhaseStepTuning kPhaseStep{};
+
+// Where a player's PHASE STEP is (Operative::phase).
+enum class PhaseStage : u8 { None, Draw, Dash };
+struct PhaseRun {
+  PhaseStage stage = PhaseStage::None;
+  f32 t = 0.0f;    // seconds into the stage
+  f32 yaw = 0.0f;  // the look when it was cast (radians)
+  // The zigzag's corners on the ground: where it started, then the end of
+  // each stroke. A stroke cut short by a wall moves the rest along with it,
+  // so the next one keeps its own direction and length.
+  std::array<glm::vec3, 4> path{};
+  u8 leg = 0;           // the stroke being run (0..2)
+  f32 stuckT = 0.0f;    // how long the stroke has not been getting anywhere
+  i32 downed = 0;       // what this dash has put down
+  std::vector<u8> struck;  // per Cyber: already hit by this dash
+  [[nodiscard]] bool active() const noexcept { return stage != PhaseStage::None; }
 };
 
 // Seconds on the ground before the trauma harness stands you up.
@@ -211,6 +255,7 @@ struct Operative {
   std::string abilityName;
   f32 abilityCool = 0.0f, abilityCooldown = 10.0f;  // seconds left, and the full wait
   bool abilityWas = false;            // the ability is a press, not a hold
+  PhaseRun phase;                     // PHASE STEP, while it runs
   i32 lootTierCap = 1;
   std::vector<std::string> ownedWeapons;  // owned before the mission (no loot of these)
   std::vector<std::string> found;         // loot picked up (or swept up at the end)
@@ -265,6 +310,11 @@ struct WorldSnapshot {
     f32 hp = 0.0f, maxHp = 100.0f, downT = 0.0f;
     f32 overshield = 0.0f, overshieldMax = 0.0f, abilityCool = 0.0f;
     bool primed = false;  // the gun in hand's next round
+    // PHASE STEP, while it runs (the rest only when the stage is not None).
+    PhaseStage phaseStage = PhaseStage::None;
+    f32 phaseT = 0.0f, phaseYaw = 0.0f;
+    u8 phaseLeg = 0;
+    std::array<glm::vec3, 4> phasePath{};
     i32 harnessLeft = 0;
     bool out = false;
     i32 active = -1;
@@ -531,6 +581,12 @@ class MissionWorld {
   void hurtPlayer(usize player, f32 damage, glm::vec3 from);
   void revive(Operative& op);
   void useAbility(usize player);
+  // PHASE STEP: the run starts (the draw), each step moves it on (the
+  // dash, and what it puts down), and it ends.
+  void startPhase(Operative& op);
+  void updatePhase(f32 dt);
+  void phaseStrike(usize player);
+  void endPhase(usize player);
   void maybeDropWeapon(const Hostile& h, usize byPlayer);
   usize addHostile(const EnemyType& type, glm::vec3 at, std::string group, std::string wakeOn = {},
                    bool boss = false, f32 hpMult = 1.0f);

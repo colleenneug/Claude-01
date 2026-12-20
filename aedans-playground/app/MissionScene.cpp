@@ -32,6 +32,13 @@ namespace erebus = game::erebus;
 constexpr f32 kLookDegreesPerPixel = 0.09f;
 constexpr f32 kPitchLimit = 89.0f;
 constexpr f32 kFovDegrees = 68.0f;
+// PHASE STEP's camera (the ability's own numbers are erebus::kPhaseStep).
+constexpr f32 kPhaseCamBack = 5.0f;     // metres behind the Wraith in third person
+constexpr f32 kPhaseCamUp = 2.4f;       // metres above its feet
+constexpr f32 kPhaseCamAhead = 4.0f;    // looks at a point this far ahead of it
+constexpr f32 kPhaseViewRate = 12.0f;   // how fast the view swings out and back (per second)
+constexpr f32 kPhaseTrailSeconds = 0.6f;  // the zigzag glows on the ground this long after the dash
+constexpr glm::vec3 kPhaseGlow{0.72f, 0.42f, 1.0f};  // the Wraith's violet
 constexpr f32 kEnvironmentIntensity = 0.35f;
 constexpr usize kMaxLamps = 64;  // the brightest lit panels get a lamp each (the renderer takes 256)
 const glm::vec3 kHudAccent{0.85f, 0.95f, 1.0f};
@@ -374,6 +381,31 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
     if (doneWatching) world_->skipCutscene();
     world_->step(dt, readCommand(input));
   }
+  {
+    // PHASE STEP: once the finger has drawn the zigzag, the view swings out
+    // behind the Wraith for the dash, and back in when it is over.
+    const erebus::Operative& me = world_->operative(local_);
+    const erebus::PhaseStage stage = me.phase.stage;
+    if (stage == erebus::PhaseStage::Dash && phaseWas_ != erebus::PhaseStage::Dash) {
+      pitchDegrees_ = 0.0f;  // the view came back to level before the dash: it stays there
+      lastPitch_ = 0.0f;
+      phaseFollow_ = phaseFollowPrev_ = me.feet;
+      sfx(erebus::Sfx::AbilityPhase, 0.9f, 1.35f);  // the dash's rush, higher than the cast
+    }
+    phaseWas_ = stage;
+    const f32 want = stage == erebus::PhaseStage::Dash ? 1.0f : 0.0f;
+    phaseView_ += (want - phaseView_) * std::min(1.0f, dt * kPhaseViewRate);
+    if (want == 0.0f && phaseView_ < 0.01f) phaseView_ = 0.0f;
+    phaseFollowPrev_ = phaseFollow_;
+    phaseFollow_ += (me.feet - phaseFollow_) * std::min(1.0f, dt * 20.0f);
+    if (phaseView_ <= 0.0f) phaseFollow_ = phaseFollowPrev_ = me.feet;
+    if (stage == erebus::PhaseStage::Dash) {
+      phaseTrail_ = me.phase.path;
+      phaseTrailT_ = kPhaseTrailSeconds;
+    } else {
+      phaseTrailT_ = std::max(0.0f, phaseTrailT_ - dt);
+    }
+  }
   muzzle_ = std::max(0.0f, muzzle_ - dt * 12.0f);
   {
     // Down the sights while the right button is held (main.cpp: eased at 10/s);
@@ -536,7 +568,9 @@ void MissionScene::update(const FrameTime& time, const platform::InputState& inp
     if (const erebus::SiteTerminal* t = world_->terminalInReach(local_)) interaction_ = t->id;
   }
   const glm::vec2 mouse{static_cast<f32>(input.mouseX()), static_cast<f32>(input.mouseY())};
-  if (window_.cursorCaptured() && haveLastMouse_ && !cutscene_.active()) {
+  // PHASE STEP holds the view (the draw, the dash, the swing back) until it is over.
+  const bool phasing = world_->operative(local_).phase.active() || phaseView_ > 0.0f;
+  if (window_.cursorCaptured() && haveLastMouse_ && !cutscene_.active() && !phasing) {
     const glm::vec2 moved = mouse - lastMouse_;
     yawDegrees_ += moved.x * kLookDegreesPerPixel;
     pitchDegrees_ = std::clamp(pitchDegrees_ - moved.y * kLookDegreesPerPixel, -kPitchLimit, kPitchLimit);
@@ -548,7 +582,7 @@ void MissionScene::update(const FrameTime& time, const platform::InputState& inp
 bool MissionScene::consumesEscape() const { return cutscene_.active() || window_.cursorCaptured() || leaveConfirm_; }
 
 glm::vec3 MissionScene::lookDirection() const noexcept {
-  const f32 yaw = glm::radians(yawDegrees_), pitch = glm::radians(pitchDegrees_);
+  const f32 yaw = glm::radians(yawDegrees_), pitch = glm::radians(phasePitchDegrees());
   return glm::normalize(
       glm::vec3(std::cos(yaw) * std::cos(pitch), std::sin(pitch), std::sin(yaw) * std::cos(pitch)));
 }
@@ -558,7 +592,54 @@ engine::CameraPose MissionScene::playerPose(f32 alpha) const {
   const erebus::Operative& me = world_->operative(local_);
   const glm::vec3 feet = glm::mix(me.previousFeet, me.feet, alpha);
   const glm::vec3 eye = feet + glm::vec3(0.0f, me.motor.eyeHeight(), 0.0f);
-  return {.position = eye, .rotation = engine::lookRotation(eye, eye + lookDirection()), .fovDegrees = fieldOfView()};
+  const glm::vec3 look = eye + lookDirection();
+  if (phaseView_ <= 0.0f) {
+    return {.position = eye, .rotation = engine::lookRotation(eye, look), .fovDegrees = fieldOfView()};
+  }
+  // PHASE STEP's dash, from behind and above the Wraith, facing the way the
+  // zigzag was drawn (not each stroke's way, so the view does not swing).
+  const f32 yaw = glm::radians(yawDegrees_);
+  const glm::vec3 forward(std::cos(yaw), 0.0f, std::sin(yaw));
+  const glm::vec3 body = phaseBody(alpha);
+  const glm::vec3 behind = body + glm::vec3(0.0f, kPhaseCamUp, 0.0f) - forward * kPhaseCamBack;
+  const glm::vec3 ahead = body + glm::vec3(0.0f, 1.1f, 0.0f) + forward * kPhaseCamAhead;
+  const f32 b = phaseView_ * phaseView_ * (3.0f - 2.0f * phaseView_);
+  const glm::vec3 position = glm::mix(eye, behind, b);
+  const glm::vec3 target = glm::mix(look, ahead, b);
+  return {.position = position, .rotation = engine::lookRotation(position, target), .fovDegrees = fieldOfView()};
+}
+
+// PHASE STEP's draw: the view tips up from where it was, holds while the
+// finger draws the three strokes, then comes down to level.
+f32 MissionScene::phasePitchDegrees() const {
+  const erebus::PhaseRun& run = world_->operative(local_).phase;
+  if (run.stage != erebus::PhaseStage::Draw) return pitchDegrees_;
+  const erebus::PhaseStepTuning& k = erebus::kPhaseStep;
+  const auto ease = [](f32 x) {
+    x = std::clamp(x, 0.0f, 1.0f);
+    return x * x * (3.0f - 2.0f * x);
+  };
+  const f32 strokesEnd = k.lookUpSeconds + 3.0f * k.strokeSeconds;
+  if (run.t < k.lookUpSeconds) {
+    return std::lerp(pitchDegrees_, k.lookUpDegrees, ease(run.t / std::max(1e-3f, k.lookUpSeconds)));
+  }
+  if (run.t < strokesEnd) return k.lookUpDegrees;
+  return std::lerp(k.lookUpDegrees, 0.0f, ease((run.t - strokesEnd) / std::max(1e-3f, k.levelSeconds)));
+}
+
+// Alone, our body between the last two steps; in co-op the dash comes in
+// snapshots, so a smoothed copy of it, to keep the view from jumping.
+glm::vec3 MissionScene::phaseBody(f32 alpha) const {
+  if (coop_ != nullptr) return glm::mix(phaseFollowPrev_, phaseFollow_, alpha);
+  const erebus::Operative& me = world_->operative(local_);
+  return glm::mix(me.previousFeet, me.feet, alpha);
+}
+
+f32 MissionScene::phaseBodyYaw() const {
+  const erebus::Operative& me = world_->operative(local_);
+  if (me.phase.stage != erebus::PhaseStage::Dash) return glm::radians(yawDegrees_);
+  const glm::vec3 d = me.phase.path[me.phase.leg + 1u] - me.phase.path[me.phase.leg];
+  return std::atan2(d.z, d.x);
 }
 
 // main.cpp: iron sights narrow the view to 42 degrees; a scope by its zoom.
@@ -617,7 +698,7 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   // where nobody walks round armed).
   if (const erebus::Operative& me = world_->operative(local_);
       !world_->site().station && !cutscene_.active() && me.up() && !scoped() && me.weapon() != nullptr &&
-      me.weapon()->def != nullptr) {
+      me.weapon()->def != nullptr && !me.phase.active() && phaseView_ <= 0.0f) {
     const erebus::Weapon& gun = *me.weapon();
     ViewModelPose vm;
     vm.eye = pose.position;
@@ -646,11 +727,94 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
     frame.meshes.push_back({.mesh = unitBox_, .material = glow, .transform = transform, .castsShadow = false});
   }
   extractCombat(frame, blend);
+  extractPhase(frame);
+}
+
+// PHASE STEP: while it is drawn, the right hand's finger and its three
+// strokes up in front of the raised view (they stay up there as the view
+// comes back to level); through the dash and a moment after, the same
+// zigzag glowing on the ground.
+void MissionScene::extractPhase(render::FrameData& frame) const {
+  const erebus::Operative& me = world_->operative(local_);
+  const erebus::PhaseRun& run = me.phase;
+  if (run.stage != erebus::PhaseStage::Draw && phaseTrailT_ <= 0.0f) return;
+  auto glowing = [](f32 strength) {
+    render::Material m{.type = render::MaterialType::Emissive, .baseColourFactor = glm::vec4(kPhaseGlow, 1.0f)};
+    m.emissiveFactor = kPhaseGlow * strength;
+    return m;
+  };
+  // A bar from a to b: `wide` across, `deep` along `facing` (the way its
+  // flat side looks).
+  auto bar = [&](glm::vec3 a, glm::vec3 b, glm::vec3 facing, f32 wide, f32 deep, const render::Material& material) {
+    const glm::vec3 d = b - a;
+    const f32 len = glm::length(d);
+    if (len < 1e-4f) return;
+    const glm::vec3 x = d / len;
+    glm::vec3 z = facing - x * glm::dot(facing, x);
+    z = glm::length(z) > 1e-4f ? glm::normalize(z) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 y = glm::cross(z, x);
+    glm::mat4 t(1.0f);
+    t[0] = glm::vec4(x * len, 0.0f);
+    t[1] = glm::vec4(y * wide, 0.0f);
+    t[2] = glm::vec4(z * deep, 0.0f);
+    t[3] = glm::vec4((a + b) * 0.5f, 1.0f);
+    frame.meshes.push_back({.mesh = unitBox_, .material = material, .transform = t, .castsShadow = false});
+  };
+
+  if (run.stage == erebus::PhaseStage::Draw) {
+    const erebus::PhaseStepTuning& k = erebus::kPhaseStep;
+    // The strokes hang where the raised view looked: a fixed frame in the
+    // sky, from the eye (which does not move while the zigzag is drawn).
+    const f32 yaw = glm::radians(yawDegrees_), up = glm::radians(k.lookUpDegrees);
+    const glm::vec3 f = glm::normalize(glm::vec3(std::cos(yaw) * std::cos(up), std::sin(up), std::sin(yaw) * std::cos(up)));
+    const glm::vec3 r = glm::normalize(glm::cross(f, glm::vec3(0.0f, 1.0f, 0.0f)));
+    const glm::vec3 u = glm::cross(r, f);
+    const glm::vec3 eye = me.feet + glm::vec3(0.0f, me.motor.eyeHeight(), 0.0f);
+    const glm::vec3 centre = eye + f * 1.1f + r * 0.08f;  // a little right of the middle: the right hand's
+    // Up-right, up-left, up-right (x right, y up, metres on that frame).
+    constexpr std::array<glm::vec2, 4> kCorners{{{-0.06f, -0.27f}, {0.08f, -0.09f}, {-0.06f, 0.09f}, {0.08f, 0.27f}}};
+    auto at = [&](glm::vec2 p) { return centre + r * p.x + u * p.y; };
+    const render::Material line = glowing(6.0f);
+    glm::vec3 tip = at(kCorners[0]);
+    for (usize s = 0; s < 3; ++s) {
+      const f32 done = std::clamp((run.t - k.lookUpSeconds - static_cast<f32>(s) * k.strokeSeconds) /
+                                      std::max(1e-3f, k.strokeSeconds),
+                                  0.0f, 1.0f);
+      if (done <= 0.0f) break;
+      const glm::vec3 a = at(kCorners[s]);
+      tip = glm::mix(a, at(kCorners[s + 1]), done);
+      bar(a, tip, -f, 0.014f, 0.006f, line);
+    }
+    // The finger, while it draws: raised into view as the view tips up,
+    // gone once the last stroke is done.
+    if (run.t < k.lookUpSeconds + 3.0f * k.strokeSeconds + 0.05f) {
+      const f32 raised = std::clamp(run.t / std::max(1e-3f, k.lookUpSeconds), 0.0f, 1.0f);
+      const glm::vec3 fingertip = tip + (r * 0.12f - u * 0.35f) * (1.0f - raised);
+      const render::Material glove{.type = render::MaterialType::Textured,
+                                   .baseColourFactor = glm::vec4(0.10f, 0.10f, 0.12f, 1.0f),
+                                   .metallicFactor = 0.4f,
+                                   .roughnessFactor = 0.45f};
+      const glm::vec3 knuckle = fingertip + r * 0.05f - u * 0.11f - f * 0.02f;
+      bar(knuckle, fingertip, -f, 0.026f, 0.026f, glove);                                   // the finger
+      bar(knuckle + r * 0.01f - u * 0.01f, knuckle + r * 0.06f - u * 0.14f, -f, 0.08f, 0.04f, glove);  // the hand
+      bar(fingertip - u * 0.012f, fingertip + u * 0.012f, -f, 0.024f, 0.024f, glowing(9.0f));  // the lit tip
+    }
+    return;
+  }
+
+  // The zigzag on the ground, fading once the dash is over.
+  const f32 fade = run.stage == erebus::PhaseStage::Dash ? 1.0f : phaseTrailT_ / kPhaseTrailSeconds;
+  const render::Material trail = glowing(4.0f * fade);
+  const glm::vec3 lift(0.0f, 0.06f, 0.0f);
+  for (usize s = 0; s + 1 < phaseTrail_.size(); ++s) {
+    bar(phaseTrail_[s] + lift, phaseTrail_[s + 1] + lift, glm::vec3(0.0f, 1.0f, 0.0f), 0.22f * fade + 0.04f, 0.04f,
+        trail);
+  }
 }
 
 // The Cybers (a body in their colour, a head that glows in their glow),
 // the other players, resupply, rounds in flight and where rounds struck.
-void MissionScene::extractCombat(render::FrameData& frame, f32 /*alpha*/) const {
+void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
   auto box = [&](glm::vec3 centre, glm::vec3 size, f32 yaw, const render::Material& material, bool shadow) {
     glm::mat4 t = glm::translate(glm::mat4(1.0f), centre);
     t = glm::rotate(t, yaw, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -666,17 +830,19 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 /*alpha*/) const 
   // builds them (Figures.h).
   for (const erebus::Hostile& h : world_->hostiles()) appendHostile(frame.meshes, viewModel_, h);
   for (usize i = 0; i < world_->operatives().size(); ++i) {
-    if (i == local_) continue;
+    // Ourselves only in PHASE STEP's third person.
+    const bool self = i == local_;
+    if (self && phaseView_ <= 0.05f) continue;
     const erebus::Operative& op = world_->operative(i);
     if (op.out) continue;
     // Squad mates wear the Division's cyan; in the Pit, anyone not on your
     // side is amber.
-    const bool friendly = !world_->pvp() || (op.team != 0 && op.team == world_->operative(local_).team);
+    const bool friendly = self || !world_->pvp() || (op.team != 0 && op.team == world_->operative(local_).team);
     const erebus::Weapon* gun = op.active >= 0 ? &op.guns[static_cast<usize>(op.active)] : nullptr;
     appendOperative(frame.meshes, viewModel_,
-                    {.feet = op.feet,
-                     .yaw = op.yaw,
-                     .pitch = op.pitch,
+                    {.feet = self ? phaseBody(alpha) : op.feet,
+                     .yaw = self ? phaseBodyYaw() : op.yaw,
+                     .pitch = self ? 0.0f : op.pitch,
                      .tint = operativeColour(std::hash<std::string>{}(op.name) + i * 97u),
                      .light = friendly ? glm::vec3(0.35f, 0.95f, 1.0f) : glm::vec3(1.0f, 0.70f, 0.30f),
                      .weapon = gun != nullptr ? gun->def : nullptr,
@@ -880,7 +1046,9 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
                      screen.y * 0.3f, 2.0f, glm::vec4(kHudAccent, std::min(1.0f, qualityNoteT_)));
   }
   if (leaveConfirm_) drawLeaveConfirm(overlay, screen);
-  if (!scoped() && !world_->site().station) drawCrosshair(overlay, centre);
+  if (!scoped() && !world_->site().station && phaseView_ <= 0.0f && !world_->operative(local_).phase.active()) {
+    drawCrosshair(overlay, centre);
+  }
   if (world_->site().station) {
     // Hud::drawStation draws the place's name.
   } else if (!world_->site().openWorld && !world_->pvp() && !world_->tuning()) {
