@@ -840,8 +840,27 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
   namespace hud = render::overlay;
   hud::letterbox(overlay, screen, cutscene_.letterbox(1.0f));
   if (cutscene_.active()) {
-    if (const engine::Subtitle* line = cutscene_.subtitle()) hud::subtitle(overlay, screen, line->speaker, line->text);
-    if (cutscene_.playing()) hud::skipPrompt(overlay, screen, "SPACE OR ESCAPE", cutscene_.skipProgress());
+    // Hud::draw's cutscene: the caption in the bottom bar, the skip key in
+    // the top one, and nothing else.
+    const f32 bar = std::round(screen.y * 0.12f * std::clamp(cutscene_.letterbox(1.0f), 0.0f, 1.0f));
+    if (const engine::Subtitle* line = cutscene_.subtitle()) {
+      std::string caption = line->speaker.empty() ? line->text : line->speaker + ": " + line->text;
+      std::transform(caption.begin(), caption.end(), caption.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+      f32 y = screen.y - bar + 22.0f;
+      for (const std::string& l : hud::wrap(caption, 2.1f, screen.x * 0.72f)) {
+        hud::textCentred(overlay, l, screen.x * 0.5f, y, 2.1f, {0.92f, 0.95f, 1.0f, 0.95f});
+        y += 26.0f;
+      }
+    }
+    if (cutscene_.playing()) {
+      const glm::vec4 dim{0.55f, 0.60f, 0.68f, 0.7f};
+      hud::textCentred(overlay, "SPACE TO SKIP", screen.x * 0.5f, bar * 0.5f - 7.0f, 1.5f, dim);
+      if (const f32 p = cutscene_.skipProgress(); p > 0.0f) {
+        const f32 w = hud::textWidth("SPACE TO SKIP", 1.5f);
+        hud::rect(overlay, {screen.x * 0.5f - w * 0.5f, bar * 0.5f + 7.0f}, {w * std::clamp(p, 0.0f, 1.0f), 2.0f},
+                  {1.0f, 0.85f, 0.35f, 0.9f});
+      }
+    }
     return;
   }
   if (coop_ != nullptr && world_->cutscenePlaying()) {
@@ -980,7 +999,7 @@ void MissionScene::drawStation(render::OverlayList& overlay, glm::vec2 screen) c
   }
 
   // What you are standing in front of.
-  if (const erebus::SiteTerminal* t = world_->terminalInReach(local_)) {
+  if (const erebus::SiteTerminal* t = talking_ ? nullptr : world_->terminalInReach(local_)) {
     const glm::vec4 col(t->colour, 0.98f);
     const std::string name = upper(t->name);
     const f32 w = hud::textWidth(name, 3.0f);
@@ -996,14 +1015,15 @@ void MissionScene::drawStation(render::OverlayList& overlay, glm::vec2 screen) c
     hud::textCentred(overlay, "PRESS E TO " + action, c.x, c.y + 116.0f, 2.0f, col);
   }
 
-  hud::textCentred(overlay,
+  if (!talking_) hud::textCentred(overlay,
                    !window_.cursorCaptured()  ? "CLICK TO LOOK AROUND"
                    : stationGuide_.canUndock ? "WASD MOVE   SHIFT SPRINT   SPACE JUMP   E USE   Q AIRLOCK"
                                               : "WASD MOVE   SHIFT SPRINT   SPACE JUMP   E USE",
                    c.x, screen.y - 40.0f, 1.9f, dim);
 
-  // Where the campaign wants you: the arrow, and the step in gold.
-  if (stationGuide_.waypoint) {
+  // Where the campaign wants you: the arrow, and the step in gold (not
+  // while somebody is talking to you).
+  if (stationGuide_.waypoint && !talking_) {
     const glm::vec3 at = *stationGuide_.waypoint;
     const f32 dist = glm::length(at - eye);
     const glm::vec4 clip = viewProj * glm::vec4(at, 1.0f);

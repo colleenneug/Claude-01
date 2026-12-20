@@ -97,9 +97,16 @@ class ErebusGame final : public Scene {
   enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Connecting, Playing, Debrief, Hub, Notice, Talk, Social };
   enum class HubTab : u8 { Route, Gear, Contracts, Upgrades, Appraisal, Shipyard };
   // One line of a post's list (ErebusPosts.cpp).
+  // One row of a post's list, as Hud::drawPost lays it out: the name and a
+  // smaller line under it on the left, a tag on the right (and a pay line
+  // under that on a bounty), a progress bar for a bounty under way, and the
+  // blurb shown along the bottom while the row is selected.
   struct HubLine {
-    std::string left, right, detail;
+    std::string left, sub, right, detail, pay;
     glm::vec4 colour{1.0f};
+    glm::vec4 subColour{1.0f};
+    glm::vec4 rightColour{1.0f};
+    i32 have = -1, need = 0;  // a bounty's progress (have < 0: no bar)
   };
 
   ErebusGame(render::Renderer& renderer, platform::Window& window, JobSystem& jobs, audio::AudioEngine* sound)
@@ -142,6 +149,12 @@ class ErebusGame final : public Scene {
   bool startMission(const std::string& missionId);
   bool startStation(const std::string& layout);
   void refreshStationGuide();
+  bool devPostOpened_ = false;
+  std::string promotedTo_;  // the rank the banner shows (Hud::drawPromotion)
+  f32 promotionT_ = 0.0f;   // seconds it has left
+  void drawPromotion(render::OverlayList& overlay, glm::vec2 screen) const;
+  game::erebus::Refusal hubRefusal_;  // the open post will not serve you yet: why
+  [[nodiscard]] HubTab refusedTab() const;
   bool startSpace(const std::string& nearBody);
   void depart(const Departure& d);
   [[nodiscard]] bool canUndockHere() const;
