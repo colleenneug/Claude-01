@@ -321,8 +321,9 @@ void drawBolt(const Shapes& s, glm::vec3 a, glm::vec3 b, u32 seed, f32 wander, f
       next += (side1 * jitter(seed, static_cast<u32>(k) * 2u) + side2 * jitter(seed, static_cast<u32>(k) * 2u + 1u)) *
               (wander * env);
     }
-    s.bar(prev, next, facing, 0.03f, 0.004f, glowing(0.8f * strength));   // the glow round it
-    s.bar(prev, next, facing, 0.008f, 0.008f, glowing(6.0f * strength));  // the white-hot line
+    // Fading thins it rather than dims it (a dim emissive surface is a dark one).
+    s.bar(prev, next, facing, 0.03f * strength, 0.004f, glowing(0.8f));   // the glow round it
+    s.bar(prev, next, facing, 0.008f * strength, 0.008f, glowing(6.0f));  // the white-hot line
     prev = next;
   }
 }
@@ -461,13 +462,20 @@ void MissionScene::extractBreach(render::FrameData& frame, const engine::CameraP
       if (a < 0.35f) s.ball(c, 0.5f * (1.0f - a / 0.35f) + 0.05f, glowing(10.0f * (1.0f - a / 0.35f)));
       // The wave: a ring out along the ground, two round it, out to the edge
       // of what it stuns.
+      // (An emissive surface that has faded is a dark one, so the rings thin
+      // to nothing rather than dim to black.)
       const f32 radius = k.stunRadius * std::sqrt(a);
-      s.ring(c, up, radius, 0.05f, glowing(3.0f * left * left), 56);
-      s.ring(c, up, radius * 0.92f, 0.02f, glowing(6.0f * left * left), 56);
+      const f32 thin = std::clamp((left - 0.15f) / 0.5f, 0.0f, 1.0f);
       const glm::vec3 across = glm::normalize(frame.cameraPosition - c);
-      const glm::vec3 side = orthoTo(across, up);
-      s.ring(c, side, radius * 0.8f, 0.025f, glowing(1.6f * left * left), 48);
-      s.ring(c, glm::cross(side, up), radius * 0.8f, 0.025f, glowing(1.6f * left * left), 48);
+      if (thin > 0.0f) {
+        s.ring(c, up, radius, 0.05f * thin, glowing(3.0f), 56);
+        s.ring(c, up, radius * 0.92f, 0.02f * thin, glowing(6.0f), 56);
+        // Round it: one ring facing the eye, one turned 60 degrees from it.
+        const glm::vec3 facing = orthoTo(across, up);
+        s.ring(c, facing, radius * 0.8f, 0.022f * thin, glowing(2.0f), 48);
+        s.ring(c, glm::normalize(facing * 0.5f + glm::cross(facing, up) * 0.866f), radius * 0.8f, 0.022f * thin,
+               glowing(2.0f), 48);
+      }
       // Lightning to every Cyber it reached, flickering.
       if (a < 0.8f) {
         const u32 flicker = static_cast<u32>(clock * 28.0f);
@@ -476,7 +484,7 @@ void MissionScene::extractBreach(render::FrameData& frame, const engine::CameraP
           if (!foe.blocksShots()) continue;
           const glm::vec3 to = foe.bodyCentre();
           if (glm::length(to - c) > k.stunRadius) continue;
-          drawBolt(s, c, to, flicker * 131u + static_cast<u32>(h), 0.35f, (1.0f - a / 0.8f), across);
+          drawBolt(s, c, to, flicker * 131u + static_cast<u32>(h), 0.35f, std::sqrt(1.0f - a / 0.8f), across);
         }
       }
       frame.pointLights.push_back({.position = c + up * 0.4f, .colour = kBreachGlow,
@@ -523,13 +531,13 @@ void MissionScene::extractBreach(render::FrameData& frame, const engine::CameraP
 
   // The right arm: from below the view, up across it with the back of the
   // hand to you (the screen showing); then turned palm up.
-  ArmPose rest{.wrist = v.at({0.22f, -0.52f, 0.36f}), .elbow = v.at({0.42f, -0.78f, 0.28f}),
+  ArmPose rest{.wrist = v.at({0.25f, -0.5f, 0.36f}), .elbow = v.at({0.46f, -0.7f, 0.3f}),
                .along = v.dir({-0.6f, 0.6f, 0.3f}), .back = v.dir({0.2f, 0.1f, -1.0f}),
                .curl = {0.5f, 0.55f, 0.6f, 0.65f}, .thumbCurl = 0.5f};
-  ArmPose showing{.wrist = v.at({0.035f, -0.15f, 0.43f}), .elbow = v.at({0.31f, -0.4f, 0.35f}),
-                  .along = v.dir({-0.88f, 0.36f, 0.12f}), .back = v.dir({0.06f, 0.24f, -1.0f}),
+  ArmPose showing{.wrist = v.at({-0.04f, -0.1f, 0.42f}), .elbow = v.at({0.3f, -0.21f, 0.36f}),
+                  .along = v.dir({-0.9f, 0.3f, 0.1f}), .back = v.dir({0.05f, 0.22f, -1.0f}),
                   .curl = {0.28f, 0.32f, 0.38f, 0.45f}, .thumbCurl = 0.3f};
-  ArmPose palmUp{.wrist = v.at({0.07f, -0.155f, 0.44f}), .elbow = v.at({0.27f, -0.42f, 0.33f}),
+  ArmPose palmUp{.wrist = v.at({0.04f, -0.14f, 0.44f}), .elbow = v.at({0.3f, -0.34f, 0.32f}),
                  .along = v.dir({-0.35f, 0.12f, 0.62f}), .back = v.dir({0.0f, -1.0f, 0.55f}),
                  .curl = {0.16f, 0.16f, 0.22f, 0.28f}, .thumbCurl = 0.12f};
   rest.back = orthoTo(rest.back, rest.along);
@@ -540,7 +548,7 @@ void MissionScene::extractBreach(render::FrameData& frame, const engine::CameraP
   else if (t < k.typeEnd()) right = showing;
   else right = showing.lerp(palmUp, ease((t - k.typeEnd()) / std::max(1e-3f, k.turnSeconds)));
   // After the flick, both arms drop out of the view.
-  const glm::vec3 drop = v.u * (-0.5f * ease(1.0f - breachLower_));
+  const glm::vec3 drop = inHand ? glm::vec3(0.0f) : v.u * (-0.5f * ease(1.0f - breachLower_));
 
   // The screen on the back of the gauntlet: on the forearm, just behind the
   // cuff, facing out of its back. Its right runs up the arm to the elbow.
@@ -628,7 +636,7 @@ void MissionScene::extractBreach(render::FrameData& frame, const engine::CameraP
     grip.curl = {0.55f, 0.6f, 0.62f, 0.66f};
     grip.thumbCurl = 0.7f;
     grip.wrist = hover - grip.along * 0.075f + grip.back * 0.012f + grip.toLittle(false) * 0.01f;
-    grip.elbow = grip.wrist - grip.along * 0.22f + v.dir({-0.35f, -0.85f, -0.2f}) * 0.2f;
+    grip.elbow = grip.wrist + v.dir({-0.7f, -0.65f, -0.2f}) * 0.28f;  // side on, not end on to the eye
     ArmPose reach = grip;
     reach.curl = {0.1f, 0.12f, 0.15f, 0.2f};
     reach.thumbCurl = 0.1f;
@@ -642,7 +650,7 @@ void MissionScene::extractBreach(render::FrameData& frame, const engine::CameraP
     flick.thumbCurl = 0.05f;
     const glm::vec3 release = v.at({0.1f, -0.08f, 0.55f});
     flick.wrist = release - flick.along * 0.075f + flick.back * 0.012f;
-    flick.elbow = flick.wrist - flick.along * 0.24f + v.dir({-0.3f, -0.8f, -0.2f}) * 0.2f;
+    flick.elbow = flick.wrist + v.dir({-0.6f, -0.75f, -0.25f}) * 0.28f;
     if (t < k.grabEnd()) {
       left = reach.lerp(grip, ease((t - k.popEnd()) / std::max(1e-3f, k.grabSeconds)));
       discAt = hover;
@@ -712,7 +720,7 @@ void MissionScene::extractBreach(render::FrameData& frame, const engine::CameraP
     down.curl = {0.05f, 0.08f, 0.1f, 0.15f};
     down.thumbCurl = 0.05f;
     down.wrist = v.at({0.1f, -0.08f, 0.55f}) - down.along * 0.075f + drop * 1.2f;
-    down.elbow = down.wrist - down.along * 0.24f + v.dir({-0.3f, -0.8f, -0.2f}) * 0.2f;
+    down.elbow = down.wrist + v.dir({-0.6f, -0.75f, -0.25f}) * 0.28f;
     drawArm(s, down, false, v.dir({-0.3f, -0.85f, -0.4f}));
   }
   if (discScale > 0.0f) {
