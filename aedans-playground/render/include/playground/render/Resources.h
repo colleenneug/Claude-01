@@ -29,6 +29,7 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
+#include <glm/gtc/type_precision.hpp>
 
 namespace playground::render {
 
@@ -46,10 +47,21 @@ struct Vertex {
 };
 static_assert(sizeof(Vertex) == 48, "the mesh pipeline's vertex layout expects 48 bytes");
 
+// How one vertex of a skinned mesh follows the skeleton: up to four joints
+// (indices into the skin's joint palette) and how much each pulls, as
+// 0..65535 fractions that add up to 65535. 16 bytes; the GPU reads them by
+// address (mesh_common.glsl), so the vertex layout above stays as it is.
+struct SkinVertex {
+  glm::u16vec4 joints{0};
+  glm::u16vec4 weights{65535, 0, 0, 0};
+};
+static_assert(sizeof(SkinVertex) == 16, "mesh_common.glsl reads skin vertices as 16 bytes");
+
 // A triangle list: every three indices make a triangle.
 struct MeshData {
   std::vector<Vertex> vertices;
   std::vector<u32> indices;
+  std::vector<SkinVertex> skin;  // empty, or one per vertex: a skinned mesh (MeshInstance::firstJoint)
 };
 
 // RGBA, 8 bits per channel, top row first: width * height * 4 bytes.
@@ -136,12 +148,19 @@ struct Material {
   f32 anisotropy = 0.0f;                           // 0 round highlights .. 1 stretched along world up
 };
 
+inline constexpr u32 kNotSkinned = ~0u;
+
 // One mesh to draw this frame.
 struct MeshInstance {
   MeshHandle mesh;
   Material material;
   glm::mat4 transform{1.0f};  // model -> world
   bool castsShadow = true;    // drawn into the sun's shadow map (it receives shadows either way)
+  // A skinned mesh (MeshData::skin): its joint palette starts at
+  // FrameData::joints[firstJoint]. Each matrix takes a vertex from the mesh's
+  // bind pose to where that joint has moved it, in the mesh's own space;
+  // `transform` then places the result. kNotSkinned: drawn as stored.
+  u32 firstJoint = kNotSkinned;
 };
 
 // Sunlight: parallel rays from far away.

@@ -29,7 +29,24 @@ Result<Mesh> Mesh::create(const gpu::Context& context, const MeshData& data, std
                 data.vertices.size() - 1);
   }
 
+  if (!data.skin.empty() && data.skin.size() != data.vertices.size()) {
+    return fail(Errc::InvalidArgument, "mesh \"{}\": {} skin entries for {} vertices", debugName, data.skin.size(),
+                data.vertices.size());
+  }
+
   Mesh mesh;
+  if (!data.skin.empty()) {
+    const std::string skinName = std::string(debugName) + " (skin)";
+    auto skin = gpu::createDeviceLocalBuffer(context, std::as_bytes(std::span(data.skin)),
+                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                                 VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                             skinName);
+    if (!skin) return tl::unexpected(std::move(skin.error()));
+    mesh.skin_ = std::move(*skin);
+    for (const SkinVertex& v : data.skin) {
+      for (int k = 0; k < 4; ++k) mesh.jointCount_ = std::max<u32>(mesh.jointCount_, u32{v.joints[k]} + 1u);
+    }
+  }
   const std::string vertexName = std::string(debugName) + " (vertices)";
   auto vertices = gpu::createDeviceLocalBuffer(context, std::as_bytes(std::span(data.vertices)),
                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertexName);

@@ -427,6 +427,10 @@ int main(int argc, char** argv) {
     log::warn(Category::Engine, "no sound: {}", created.error().message);
   }
 
+  // --scene mission's people and Cybers as 3D models (CharacterModels.h);
+  // --scene erebus keeps its own. Declared before the scene, which draws them.
+  std::unique_ptr<app::CharacterModels> missionCharacters;
+
   // The scene. Declared after the Application, so it is destroyed first;
   // shutdown() also drops the callbacks below that refer to it.
   std::unique_ptr<app::Scene> scene;
@@ -478,10 +482,13 @@ int main(int argc, char** argv) {
     }
     scene = std::move(*spaceScene);
   } else if (options->scene == SceneChoice::Mission) {
+    missionCharacters = std::make_unique<app::CharacterModels>(
+        renderer, jobs, exeDir / "assets" / "models" / "characters", app::quality() == app::Quality::Low ? 1024u : 0u);
     auto missionScene = app::MissionScene::create(
         renderer, application.window(), jobs, sound.get(),
         {.contentRoot = std::filesystem::path(argv[0]).parent_path() / "assets" / "erebus",
-         .missionId = options->mission});
+         .missionId = options->mission,
+         .characters = missionCharacters.get()});
     if (!missionScene) {
       log::critical(Category::Game, "mission could not start ({}): {}", describe(missionScene.error().code),
                     missionScene.error().message);
@@ -510,6 +517,7 @@ int main(int argc, char** argv) {
   TitleFpsCounter fpsCounter(application.window());
   application.setUpdate([&](const FrameTime& time, const platform::InputState& input) {
     (void)assets.update();  // finish a few loaded files; never waits for one
+    if (missionCharacters) missionCharacters->update();
     if (!welcomeShown && assets.state(welcome) != engine::AssetState::Loading) {
       welcomeShown = true;
       if (const engine::TextAsset* text = assets.get(welcome)) {

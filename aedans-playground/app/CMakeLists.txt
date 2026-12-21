@@ -20,4 +20,4 @@ add_custom_command(TARGET playground_app POST_BUILD
 # the station crew and counters, the online screens. Their own list, so they
 # merge cleanly alongside the mission work.
 target_sources(playground_app PRIVATE SpaceScene.cpp ErebusPosts.cpp ErebusAudio.cpp ViewModel.cpp ErebusOnline.cpp
-                                    Figures.cpp)
+                                    Figures.cpp CharacterModels.cpp)

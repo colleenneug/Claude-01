@@ -420,6 +420,7 @@ void StationCrew::init(std::string_view station, std::span<const erebus::CrewDef
   for (const erebus::CrewDef* def : crew) {
     if (def == nullptr) continue;
     Person p;
+    p.id = def->id;
     p.pos = def->position;
     p.yaw = glm::radians(def->facingDegrees);
     u32 idSeed = 2166136261u;
@@ -485,10 +486,12 @@ void StationCrew::update(f32 dt) {
   }
 }
 
-void StationCrew::append(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes) const {
+void StationCrew::append(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes,
+                         const std::vector<bool>* skip) const {
   const render::MeshHandle box = meshes.box, sph = meshes.sphere, cyl = meshes.cylinder, tpr = meshes.taper;
   for (usize i = 0; i < people_.size(); i++) {
     const Person& p = people_[i];
+    if (skip != nullptr && i < skip->size() && (*skip)[i]) continue;
 
     // Cloth and working plastic, not plate.
     Look base{.type = MaterialType::Armour, .tint = p.tint, .metallic = 0.08f, .roughness = 0.78f, .wear = 0.5f};

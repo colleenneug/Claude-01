@@ -1,5 +1,6 @@
 #version 460
 #extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_GOOGLE_include_directive : require
 // =============================================================================
 //  shadow.vert — a mesh as the sun sees it, for the shadow map.
@@ -14,5 +15,6 @@ layout(location = 0) in vec3 inPosition;
 
 void main() {
   MeshDraw draw = push.drawList.draws[gl_InstanceIndex];
-  gl_Position = frame.shadowViewProjection[push.cascade] * draw.model * vec4(inPosition, 1.0);
+  const vec4 posed = skinMatrix(draw, uint(gl_VertexIndex)) * vec4(inPosition, 1.0);  // skinned meshes cast posed shadows
+  gl_Position = frame.shadowViewProjection[push.cascade] * draw.model * posed;
 }

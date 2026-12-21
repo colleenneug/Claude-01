@@ -437,6 +437,7 @@ void ModelScene::pick(const platform::InputState& input) {
 }
 
 void ModelScene::update(const FrameTime& time, const platform::InputState& input) {
+  for (auto& [model, animator] : animators_) animator.update(static_cast<f32>(time.deltaSeconds));
   // Report each model once: ready (and, with --model, frame the camera on it) or failed.
   std::vector<std::pair<ecs::Entity, std::string>> pending;
   world_.each<engine::MeshRenderer>([&](ecs::Entity e, engine::MeshRenderer& renderer) {
@@ -558,7 +559,17 @@ void ModelScene::extract(render::FrameData& frame, f64 alpha) {
     const engine::Model* model = modelOf(renderer);
     if (model == nullptr) return;
     const usize first = frame.meshes.size();
-    model->extract(engine::interpolatedMatrix(t, blend), frame);
+    const engine::Pose* pose = nullptr;
+    if (!model->animations().empty()) {
+      auto it = animators_.find(model);
+      if (it == animators_.end()) {
+        it = animators_.emplace(model, engine::Animator(model->skeleton())).first;
+        it->second.addClip(model->animations()[0].name, model->animations()[0], true, true);  // in place: stays in view
+        it->second.play(0, 0.0f);
+      }
+      pose = &it->second.pose();
+    }
+    model->extract(engine::interpolatedMatrix(t, blend), frame, pose);
     const engine::Material* material = world_.tryGet<engine::Material>(e);
     for (usize i = first; i < frame.meshes.size(); ++i) {
       render::MeshInstance& instance = frame.meshes[i];

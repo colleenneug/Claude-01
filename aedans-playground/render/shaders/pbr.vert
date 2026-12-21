@@ -1,5 +1,6 @@
 #version 460
 #extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
 #extension GL_GOOGLE_include_directive : require
 // =============================================================================
 //  pbr.vert — one vertex of a mesh: into world space for lighting, and into
@@ -21,10 +22,15 @@ layout(location = 4) flat out uint outDrawIndex;
 
 void main() {
   MeshDraw draw = push.drawList.draws[gl_InstanceIndex];
-  vec4 world = draw.model * vec4(inPosition, 1.0);
+  // A skinned mesh is posed first (joints rotate and move, they do not
+  // stretch, so the skin matrix turns normals as it turns positions).
+  const mat4 skin = skinMatrix(draw, uint(gl_VertexIndex));
+  const vec3 normal = mat3(skin) * inNormal;
+  const vec3 tangent = mat3(skin) * inTangent.xyz;
+  vec4 world = draw.model * (skin * vec4(inPosition, 1.0));
   outWorldPosition = world.xyz;
-  outNormal = mat3(draw.normalMatrix) * inNormal;
-  outTangent = vec4(mat3(draw.model) * inTangent.xyz, inTangent.w);  // tangents follow the surface, like positions
+  outNormal = mat3(draw.normalMatrix) * normal;
+  outTangent = vec4(mat3(draw.model) * tangent, inTangent.w);  // tangents follow the surface, like positions
   outUv = inUv;
   outDrawIndex = gl_InstanceIndex;
   gl_Position = frame.viewProjection * world;

@@ -204,6 +204,40 @@ TEST_CASE("base colour factor tints the texture; a mesh with no texture shows th
   CHECK(render::gpuValidationCounts().errors == 0);
 }
 
+TEST_CASE("a skinned mesh follows its joint palette; the same mesh unskinned is drawn as stored") {
+  gpu::resetValidationCounts();
+  {
+    auto app = makeApp(3);
+    render::VulkanRenderer* renderer = attachRenderer(*app);
+    // Every vertex follows joint 1 alone; joint 0 is there to show the index is read.
+    render::MeshData data = quad(40.0f);
+    data.skin.assign(data.vertices.size(), render::SkinVertex{.joints = {0, 1, 0, 0}, .weights = {0, 65535, 0, 0}});
+    const render::MeshHandle mesh = createMesh(*renderer, data);
+    // And one split half and half between two joints: it lands between them.
+    render::MeshData split = quad(20.0f);
+    split.skin.assign(split.vertices.size(), render::SkinVertex{.joints = {0, 1, 0, 0}, .weights = {32768, 32767, 0, 0}});
+    const render::MeshHandle halves = createMesh(*renderer, split);
+
+    const auto frame = renderOnce(*app, *renderer, [&](render::FrameData& f) {
+      flatLighting(f);
+      f.joints = {glm::mat4(1.0f), glm::translate(glm::mat4(1.0f), {80.0f, 0.0f, 0.0f}),
+                  glm::translate(glm::mat4(1.0f), {0.0f, 160.0f, 0.0f})};
+      f.meshes.push_back({.mesh = mesh, .material = plastic({0.0f, 1.0f, 0.0f, 1.0f}), .firstJoint = 0});
+      f.meshes.push_back({.mesh = mesh, .material = plastic({1.0f, 0.0f, 0.0f, 1.0f}),
+                          .transform = glm::translate(glm::mat4(1.0f), {-80.0f, 0.0f, 0.0f})});
+      // Palette from joint 1: joint 0 = +80 x, joint 1 = +160 y, half each: (+40, +80) - 120 below.
+      f.meshes.push_back({.mesh = halves, .material = plastic({0.0f, 0.0f, 1.0f, 1.0f}),
+                          .transform = glm::translate(glm::mat4(1.0f), {0.0f, -120.0f, 0.0f}), .firstJoint = 1});
+    });
+    CHECK(renderer->lastMeshDrawCount() == 3);
+    checkColour(frame, 240, 120, 0, 255, 0);  // skinned: moved 80 right by joint 1
+    checkColour(frame, 80, 120, 255, 0, 0);   // plain: where its transform put it
+    CHECK(isBackground(frame, 160, 120));     // nothing left in the middle
+    checkColour(frame, 200, 160, 0, 0, 255);  // the split quad at (+40, -40): screen (200, 160)
+  }
+  CHECK(render::gpuValidationCounts().errors == 0);
+}
+
 TEST_CASE("back faces are culled: a triangle wound clockwise towards the viewer is not drawn") {
   gpu::resetValidationCounts();
   {

@@ -52,6 +52,11 @@ Result<std::unique_ptr<ErebusGame>> ErebusGame::create(render::Renderer& rendere
   if (!content) return tl::unexpected(std::move(content.error()));
   for (const erebus::ContentWarning& w : content->warnings()) log::warn(Category::Game, "{}:{}: {}", w.file, w.line, w.message);
   game->content_ = std::make_shared<const erebus::ContentLibrary>(std::move(*content));
+  // assets/models/characters next to assets/erebus. LOW graphics (a built-in
+  // GPU) halves big textures as they load.
+  game->characters_ = std::make_unique<CharacterModels>(renderer, jobs,
+                                                        desc.contentRoot.parent_path() / "models" / "characters",
+                                                        quality() == Quality::Low ? 1024u : 0u);
 
   std::error_code ec;
   std::filesystem::create_directories(desc.saveFolder, ec);
@@ -186,7 +191,7 @@ void ErebusGame::followServer() {
     return;
   }
   space_.reset();
-  auto scene = MissionScene::create(renderer_, window_, jobs_, sound_, {.content = content_, .coop = coop_.get()});
+  auto scene = MissionScene::create(renderer_, window_, jobs_, sound_, {.content = content_, .coop = coop_.get(), .characters = characters_.get()});
   if (!scene) {
     leaveServer(std::format("could not show \"{}\": {}", at.id, scene.error().message));
     return;
@@ -266,7 +271,10 @@ bool ErebusGame::canUndockHere() const {
 bool ErebusGame::startMission(const std::string& missionId) {
   place_.reset();  // the old place's GPU meshes go before the new one's are made
   space_.reset();
-  MissionSceneDesc desc{.content = content_, .loadout = erebus::loadoutFor(profile_, *content_), .missionId = missionId};
+  MissionSceneDesc desc{.content = content_,
+                        .loadout = erebus::loadoutFor(profile_, *content_),
+                        .missionId = missionId,
+                        .characters = characters_.get()};
   auto scene = MissionScene::create(renderer_, window_, jobs_, sound_, desc);
   if (!scene) {
     log::error(Category::Game, "mission \"{}\" could not start: {}", missionId, scene.error().message);
@@ -284,7 +292,8 @@ bool ErebusGame::startStation(const std::string& layout) {
   space_.reset();
   MissionSceneDesc desc{.content = content_,
                         .loadout = erebus::loadoutFor(profile_, *content_),
-                        .missionDef = erebus::stationVisit(layout)};
+                        .missionDef = erebus::stationVisit(layout),
+                        .characters = characters_.get()};
   auto scene = MissionScene::create(renderer_, window_, jobs_, sound_, desc);
   if (!scene) {
     log::error(Category::Game, "station \"{}\" could not start: {}", layout, scene.error().message);
@@ -445,6 +454,7 @@ void ErebusGame::fixedUpdate(const FixedStep& step, const platform::InputState& 
 }
 
 void ErebusGame::update(const FrameTime& time, const platform::InputState& input) {
+  if (characters_) characters_->update();
   for (Toast& t : toasts_) t.life -= static_cast<f32>(time.deltaSeconds);
   std::erase_if(toasts_, [](const Toast& t) { return t.life <= 0.0f; });
   if (screen_ == Screen::Playing) promotionT_ = std::max(0.0f, promotionT_ - static_cast<f32>(time.deltaSeconds));

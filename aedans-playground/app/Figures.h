@@ -19,6 +19,7 @@
 #include "playground/game/erebus/Content.h"
 
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -38,6 +39,7 @@ class StationCrew {
   enum class Posture : u8 { Neutral, ArmsCrossed, HandsBehindBack, HandOnHip };
 
   struct Person {
+    std::string id;  // a crew member's content id; empty for the walkers and idlers
     glm::vec3 pos{0.0f};
     f32 yaw = 0.0f;
     glm::vec3 tint{0.3f, 0.33f, 0.38f};
@@ -57,7 +59,10 @@ class StationCrew {
 
   void init(std::string_view station, std::span<const game::erebus::CrewDef* const> crew);
   void update(f32 dt);
-  void append(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes) const;
+  // `skip` (optional, one per person): true for someone drawn another way
+  // (as a 3D model, CharacterModels.h).
+  void append(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes,
+              const std::vector<bool>* skip = nullptr) const;
 
   [[nodiscard]] const std::vector<Person>& people() const noexcept { return people_; }
 

@@ -308,17 +308,48 @@ glm::mat4 localTransform(const tinygltf::Node& node) {
   return result;  // T * R * S
 }
 
+NodeTransform restTransform(const tinygltf::Node& node) {
+  NodeTransform t;
+  if (node.matrix.size() == 16) {
+    std::array<f32, 16> m{};
+    for (usize i = 0; i < 16; ++i) m[i] = static_cast<f32>(node.matrix[i]);
+    const glm::mat4 nodeMatrix = glm::make_mat4(m.data());
+    t.translation = glm::vec3(nodeMatrix[3]);
+    t.scale = {glm::length(glm::vec3(nodeMatrix[0])), glm::length(glm::vec3(nodeMatrix[1])), glm::length(glm::vec3(nodeMatrix[2]))};
+    const glm::mat3 rotation{glm::vec3(nodeMatrix[0]) / std::max(t.scale.x, 1e-12f), glm::vec3(nodeMatrix[1]) / std::max(t.scale.y, 1e-12f),
+                       glm::vec3(nodeMatrix[2]) / std::max(t.scale.z, 1e-12f)};
+    t.rotation = glm::normalize(glm::quat_cast(rotation));
+    return t;
+  }
+  if (node.translation.size() == 3) {
+    t.translation = {static_cast<f32>(node.translation[0]), static_cast<f32>(node.translation[1]),
+                     static_cast<f32>(node.translation[2])};
+  }
+  if (node.rotation.size() == 4) {
+    t.rotation = glm::normalize(glm::quat(static_cast<f32>(node.rotation[3]), static_cast<f32>(node.rotation[0]),
+                                          static_cast<f32>(node.rotation[1]), static_cast<f32>(node.rotation[2])));
+  }
+  if (node.scale.size() == 3) {
+    t.scale = {static_cast<f32>(node.scale[0]), static_cast<f32>(node.scale[1]), static_cast<f32>(node.scale[2])};
+  }
+  return t;
+}
+
 class Decoder {
  public:
-  Decoder(const tinygltf::Model& gltf, std::string fileName) : gltf_(gltf), file_(std::move(fileName)) {}
+  Decoder(const tinygltf::Model& gltf, std::string fileName, GltfOptions options)
+      : gltf_(gltf), file_(std::move(fileName)), options_(options) {}
 
   Result<ModelData> run() {
     if (Status s = images(); !s) return tl::unexpected(std::move(s.error()));
     if (Status s = materials(); !s) return tl::unexpected(std::move(s.error()));
     if (Status s = meshes(); !s) return tl::unexpected(std::move(s.error()));
+    if (Status s = nodes(); !s) return tl::unexpected(std::move(s.error()));
+    if (Status s = skins(); !s) return tl::unexpected(std::move(s.error()));
+    if (Status s = animations(); !s) return tl::unexpected(std::move(s.error()));
     if (Status s = scene(); !s) return tl::unexpected(std::move(s.error()));
-    if (out_.draws.empty()) {
-      return fail(Errc::InvalidArgument, "glTF \"{}\" has no triangles to draw", file_);
+    if (out_.draws.empty() && out_.animations.empty()) {
+      return fail(Errc::InvalidArgument, "glTF \"{}\" has no triangles to draw and no animations", file_);
     }
     return std::move(out_);
   }
@@ -332,6 +363,9 @@ class Decoder {
         data.height = static_cast<u32>(image.height);
         data.rgba.resize(image.image.size());
         std::memcpy(data.rgba.data(), image.image.data(), image.image.size());
+        if (options_.maxTextureSize > 0) {
+          while (data.width > options_.maxTextureSize || data.height > options_.maxTextureSize) data = halveImage(data);
+        }
       } else {
         log::warn(Category::Engine, "glTF \"{}\": image \"{}\" has no pixels (missing file?); its textures use defaults",
                   file_, image.uri.empty() ? image.name : image.uri);
@@ -476,6 +510,39 @@ class Decoder {
       for (usize i = 0; i < count; ++i) mesh.vertices[i].uv = {(*uvs)[i][0], (*uvs)[i][1]};
     }
 
+    // Skinning: the four joints and weights of each vertex (JOINTS_0,
+    // WEIGHTS_0), the weights made to add up to 1.
+    if (attribute("JOINTS_0") >= 0 && attribute("WEIGHTS_0") >= 0) {
+      auto joints = readFloats<4>(gltf_, attribute("JOINTS_0"), what + " JOINTS_0");
+      if (!joints) return tl::unexpected(std::move(joints.error()));
+      if (Status s = sameCount(joints->size(), "JOINTS_0"); !s) return tl::unexpected(std::move(s.error()));
+      auto weights = readFloats<4>(gltf_, attribute("WEIGHTS_0"), what + " WEIGHTS_0");
+      if (!weights) return tl::unexpected(std::move(weights.error()));
+      if (Status s = sameCount(weights->size(), "WEIGHTS_0"); !s) return tl::unexpected(std::move(s.error()));
+      mesh.skin.resize(count);
+      for (usize i = 0; i < count; ++i) {
+        glm::vec4 w((*weights)[i][0], (*weights)[i][1], (*weights)[i][2], (*weights)[i][3]);
+        w = glm::max(w, glm::vec4(0.0f));
+        const f32 total = w.x + w.y + w.z + w.w;
+        w = total > 1e-6f ? w / total : glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+        render::SkinVertex& v = mesh.skin[i];
+        u32 sum = 0;
+        for (int k = 0; k < 4; ++k) {
+          const f32 joint = (*joints)[i][static_cast<usize>(k)];
+          if (joint < 0.0f || joint > 65535.0f) {
+            return fail(Errc::InvalidArgument, "{}: JOINTS_0 holds joint {}", what, joint);
+          }
+          v.joints[k] = static_cast<u16>(joint);
+          v.weights[k] = static_cast<u16>(std::lround(w[k] * 65535.0f));
+          sum += v.weights[k];
+        }
+        // Rounding can leave the sum a step off 65535: the heaviest takes it.
+        int heaviest = 0;
+        for (int k = 1; k < 4; ++k) heaviest = v.weights[k] > v.weights[heaviest] ? k : heaviest;
+        v.weights[heaviest] = static_cast<u16>(static_cast<i32>(v.weights[heaviest]) + (65535 - static_cast<i32>(sum)));
+      }
+    }
+
     if (primitive.indices >= 0) {
       auto indices = readIndices(gltf_, primitive.indices, what + " indices");
       if (!indices) return tl::unexpected(std::move(indices.error()));
@@ -507,6 +574,124 @@ class Decoder {
       out.material = static_cast<u32>(out_.materials.size() - 1);  // the default
     }
     return std::optional<ModelData::Primitive>{std::move(out)};
+  }
+
+  // Every node, as the skeleton: names, parents, rest transforms, and an
+  // order with each parent before its children.
+  Status nodes() {
+    Skeleton& skeleton = out_.skeleton;
+    const usize n = gltf_.nodes.size();
+    skeleton.names.resize(n);
+    skeleton.parents.assign(n, -1);
+    skeleton.rest.resize(n);
+    for (usize i = 0; i < n; ++i) {
+      const tinygltf::Node& node = gltf_.nodes[i];
+      skeleton.names[i] = node.name.empty() ? std::format("node{}", i) : node.name;
+      skeleton.rest[i] = restTransform(node);
+      for (const int child : node.children) {
+        if (child < 0 || static_cast<usize>(child) >= n) {
+          return fail(Errc::InvalidArgument, "glTF \"{}\": node {} has child {}, which does not exist", file_, i, child);
+        }
+        if (skeleton.parents[static_cast<usize>(child)] >= 0) {
+          return fail(Errc::InvalidArgument, "glTF \"{}\": node {} has two parents", file_, child);
+        }
+        skeleton.parents[static_cast<usize>(child)] = static_cast<i32>(i);
+      }
+    }
+    // Parents first: from each root down. A node never reached is in a cycle.
+    std::vector<bool> placed(n, false);
+    for (usize i = 0; i < n; ++i) {
+      if (skeleton.parents[i] >= 0) continue;
+      std::vector<u32> stack{static_cast<u32>(i)};
+      while (!stack.empty()) {
+        const u32 node = stack.back();
+        stack.pop_back();
+        placed[node] = true;
+        skeleton.order.push_back(node);
+        for (const int child : gltf_.nodes[node].children) stack.push_back(static_cast<u32>(child));
+      }
+    }
+    if (skeleton.order.size() != n) {
+      return fail(Errc::InvalidArgument, "glTF \"{}\": the node tree has a cycle", file_);
+    }
+    return {};
+  }
+
+  Status skins() {
+    for (usize i = 0; i < gltf_.skins.size(); ++i) {
+      const tinygltf::Skin& skin = gltf_.skins[i];
+      ModelData::SkinData out;
+      for (const int joint : skin.joints) {
+        if (joint < 0 || static_cast<usize>(joint) >= gltf_.nodes.size()) {
+          return fail(Errc::InvalidArgument, "glTF \"{}\": skin {} names joint node {}, which does not exist", file_,
+                      i, joint);
+        }
+        out.joints.push_back(static_cast<u32>(joint));
+      }
+      if (skin.inverseBindMatrices >= 0) {
+        auto matrices =
+            readFloats<16>(gltf_, skin.inverseBindMatrices, std::format("glTF \"{}\" skin {} inverse bind matrices", file_, i));
+        if (!matrices) return tl::unexpected(std::move(matrices.error()));
+        if (matrices->size() < out.joints.size()) {
+          return fail(Errc::InvalidArgument, "glTF \"{}\": skin {} has {} inverse bind matrices for {} joints", file_,
+                      i, matrices->size(), out.joints.size());
+        }
+        for (usize j = 0; j < out.joints.size(); ++j) out.inverseBind.push_back(glm::make_mat4((*matrices)[j].data()));
+      } else {
+        out.inverseBind.assign(out.joints.size(), glm::mat4(1.0f));  // glTF: identity when absent
+      }
+      out_.skins.push_back(std::move(out));
+    }
+    return {};
+  }
+
+  Status animations() {
+    for (usize a = 0; a < gltf_.animations.size(); ++a) {
+      const tinygltf::Animation& animation = gltf_.animations[a];
+      AnimationClip clip{.name = animation.name.empty() ? std::format("animation{}", a) : animation.name};
+      const std::string what = std::format("glTF \"{}\" animation \"{}\"", file_, clip.name);
+      for (const tinygltf::AnimationChannel& channel : animation.channels) {
+        AnimChannel out;
+        if (channel.target_path == "translation") out.path = AnimPath::Translation;
+        else if (channel.target_path == "rotation") out.path = AnimPath::Rotation;
+        else if (channel.target_path == "scale") out.path = AnimPath::Scale;
+        else continue;  // morph target weights: not supported
+        if (channel.target_node < 0 || static_cast<usize>(channel.target_node) >= gltf_.nodes.size()) continue;
+        if (channel.sampler < 0 || static_cast<usize>(channel.sampler) >= animation.samplers.size()) {
+          return fail(Errc::InvalidArgument, "{}: a channel names sampler {}, which does not exist", what,
+                      channel.sampler);
+        }
+        out.node = out_.skeleton.names[static_cast<usize>(channel.target_node)];
+        const tinygltf::AnimationSampler& sampler = animation.samplers[static_cast<usize>(channel.sampler)];
+        if (sampler.interpolation == "STEP") out.interpolation = AnimInterpolation::Step;
+        else if (sampler.interpolation == "CUBICSPLINE") out.interpolation = AnimInterpolation::CubicSpline;
+        else out.interpolation = AnimInterpolation::Linear;
+        auto times = readFloats<1>(gltf_, sampler.input, what + " key times");
+        if (!times) return tl::unexpected(std::move(times.error()));
+        if (times->empty()) continue;
+        for (const auto& t : *times) out.times.push_back(t[0]);
+        for (usize k = 1; k < out.times.size(); ++k) {
+          if (out.times[k] < out.times[k - 1]) return fail(Errc::InvalidArgument, "{}: key times go backwards", what);
+        }
+        const usize perKey = out.interpolation == AnimInterpolation::CubicSpline ? 3 : 1;
+        if (out.path == AnimPath::Rotation) {
+          auto values = readFloats<4>(gltf_, sampler.output, what + " rotations");
+          if (!values) return tl::unexpected(std::move(values.error()));
+          for (const auto& v : *values) out.values.emplace_back(v[0], v[1], v[2], v[3]);
+        } else {
+          auto values = readFloats<3>(gltf_, sampler.output, what + " values");
+          if (!values) return tl::unexpected(std::move(values.error()));
+          for (const auto& v : *values) out.values.emplace_back(v[0], v[1], v[2], 0.0f);
+        }
+        if (out.values.size() != out.times.size() * perKey) {
+          return fail(Errc::InvalidArgument, "{}: {} values for {} keys", what, out.values.size(), out.times.size());
+        }
+        clip.duration = std::max(clip.duration, out.times.back());
+        clip.channels.push_back(std::move(out));
+      }
+      out_.animations.push_back(std::move(clip));
+    }
+    return {};
   }
 
   Status scene() {
@@ -556,7 +741,14 @@ class Decoder {
         return fail(Errc::InvalidArgument, "glTF \"{}\": node {} names mesh {}, which does not exist", file_, index,
                     node.mesh);
       }
-      for (const u32 p : meshPrimitives_[static_cast<usize>(node.mesh)]) addDraw(p, world);
+      // A skinned mesh is placed by its joints, not its node (glTF says to
+      // ignore the node's transform): its vertices are in model space.
+      const bool skinned = node.skin >= 0 && static_cast<usize>(node.skin) < out_.skins.size();
+      for (const u32 p : meshPrimitives_[static_cast<usize>(node.mesh)]) {
+        const bool hasWeights = !out_.primitives[p].mesh.skin.empty();
+        addDraw(p, skinned && hasWeights ? glm::mat4(1.0f) : world, static_cast<u32>(index),
+                skinned && hasWeights ? node.skin : -1);
+      }
     }
     for (const int child : node.children) {
       if (Status s = visit(child, world, depth + 1); !s) return s;
@@ -564,22 +756,66 @@ class Decoder {
     return {};
   }
 
-  void addDraw(u32 primitive, const glm::mat4& transform) {
-    out_.draws.push_back({.primitive = primitive, .transform = transform});
-    out_.bounds.add(out_.primitives[primitive].bounds.transformed(transform));
+  void addDraw(u32 primitive, const glm::mat4& transform, u32 node = 0, i32 skin = -1) {
+    out_.draws.push_back({.primitive = primitive, .transform = transform, .node = node, .skin = skin});
+    if (skin < 0) {
+      out_.bounds.add(out_.primitives[primitive].bounds.transformed(transform));
+      return;
+    }
+    // A skinned mesh's vertices are only where they belong once its joints
+    // place them: measure it as the rest pose bends it.
+    if (restNodes_.empty()) modelTransforms(out_.skeleton, out_.skeleton.rest, restNodes_);
+    const ModelData::SkinData& data = out_.skins[static_cast<usize>(skin)];
+    std::vector<glm::mat4> palette(data.joints.size());
+    for (usize j = 0; j < data.joints.size(); ++j) palette[j] = restNodes_[data.joints[j]] * data.inverseBind[j];
+    const render::MeshData& mesh = out_.primitives[primitive].mesh;
+    for (usize v = 0; v < mesh.vertices.size(); ++v) {
+      const render::SkinVertex& w = mesh.skin[v];
+      glm::mat4 m(0.0f);
+      for (int k = 0; k < 4; ++k) {
+        if (w.weights[k] == 0 || w.joints[k] >= palette.size()) continue;
+        m += palette[w.joints[k]] * (static_cast<f32>(w.weights[k]) / 65535.0f);
+      }
+      out_.bounds.add(glm::vec3(m * glm::vec4(mesh.vertices[v].position, 1.0f)));
+    }
   }
 
   const tinygltf::Model& gltf_;
   std::string file_;
+  GltfOptions options_;
   ModelData out_;
   std::vector<std::vector<u32>> meshPrimitives_;  // glTF mesh -> our primitive indices
+  std::vector<glm::mat4> restNodes_;               // every node in the rest pose (skinned bounds)
 };
 
 }  // namespace
 
 // --- Decode (worker thread) -----------------------------------------------------
 
-Result<ModelData> decodeGltf(std::span<const std::byte> file, const std::filesystem::path& path) {
+render::ImageData halveImage(const render::ImageData& image) {
+  if (image.width <= 1 && image.height <= 1) return image;
+  render::ImageData out{.width = std::max(image.width / 2, 1u), .height = std::max(image.height / 2, 1u)};
+  out.rgba.resize(usize{out.width} * out.height * 4);
+  for (u32 y = 0; y < out.height; ++y) {
+    const u32 y0 = std::min(y * 2, image.height - 1);
+    const u32 y1 = std::min(y * 2 + 1, image.height - 1);
+    for (u32 x = 0; x < out.width; ++x) {
+      const u32 x0 = std::min(x * 2, image.width - 1);
+      const u32 x1 = std::min(x * 2 + 1, image.width - 1);
+      for (u32 c = 0; c < 4; ++c) {
+        const auto at = [&](u32 px, u32 py) {
+          return std::to_integer<u32>(image.rgba[(usize{py} * image.width + px) * 4 + c]);
+        };
+        const u32 sum = at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1);
+        out.rgba[(usize{y} * out.width + x) * 4 + c] = static_cast<std::byte>((sum + 2) / 4);
+      }
+    }
+  }
+  return out;
+}
+
+Result<ModelData> decodeGltf(std::span<const std::byte> file, const std::filesystem::path& path,
+                             const GltfOptions& options) {
   const std::string name = path.generic_string();
   tinygltf::TinyGLTF loader;
   loader.SetImageLoader(&decodeImage, nullptr);
@@ -612,7 +848,7 @@ Result<ModelData> decodeGltf(std::span<const std::byte> file, const std::filesys
     return fail(Errc::Unsupported, "glTF \"{}\" requires extensions this engine does not have: {}", name, list);
   }
 
-  auto model = Decoder(gltf, name).run();
+  auto model = Decoder(gltf, name, options).run();
   if (!model) return model;
   usize triangles = 0;
   for (const ModelData::Primitive& p : model->primitives) triangles += p.mesh.indices.size() / 3;
@@ -630,6 +866,9 @@ Model::Model(Model&& other) noexcept
       textures_(std::move(other.textures_)),
       materials_(std::move(other.materials_)),
       draws_(std::move(other.draws_)),
+      skeleton_(std::move(other.skeleton_)),
+      skins_(std::move(other.skins_)),
+      animations_(std::move(other.animations_)),
       bounds_(other.bounds_) {}
 
 Model& Model::operator=(Model&& other) noexcept {
@@ -640,6 +879,9 @@ Model& Model::operator=(Model&& other) noexcept {
     textures_ = std::move(other.textures_);
     materials_ = std::move(other.materials_);
     draws_ = std::move(other.draws_);
+    skeleton_ = std::move(other.skeleton_);
+    skins_ = std::move(other.skins_);
+    animations_ = std::move(other.animations_);
     bounds_ = other.bounds_;
   }
   return *this;
@@ -656,10 +898,33 @@ void Model::release() noexcept {
   renderer_ = nullptr;
 }
 
-void Model::extract(const glm::mat4& transform, render::FrameData& frame) const {
+const AnimationClip* Model::animation(std::string_view name) const noexcept {
+  for (const AnimationClip& clip : animations_) {
+    if (clip.name == name) return &clip;
+  }
+  return nullptr;
+}
+
+void Model::extract(const glm::mat4& transform, render::FrameData& frame, const Pose* pose) const {
+  const bool posed = pose != nullptr && pose->size() == skeleton_.size();
+  const bool needNodes = posed || skinned();
+  if (needNodes) modelTransforms(skeleton_, posed ? *pose : skeleton_.rest, scratch_);
+  // Each skin's palette once: joint (as posed) * inverse bind.
+  std::vector<u32> firstJoint(skins_.size(), render::kNotSkinned);
+  for (usize s = 0; s < skins_.size(); ++s) {
+    firstJoint[s] = static_cast<u32>(frame.joints.size());
+    const ModelData::SkinData& skin = skins_[s];
+    for (usize j = 0; j < skin.joints.size(); ++j) frame.joints.push_back(scratch_[skin.joints[j]] * skin.inverseBind[j]);
+  }
   for (const Draw& draw : draws_) {
-    frame.meshes.push_back({.mesh = draw.mesh, .material = materials_[draw.material],
-                            .transform = transform * draw.transform});
+    render::MeshInstance instance{.mesh = draw.mesh, .material = materials_[draw.material]};
+    if (draw.skin >= 0) {
+      instance.transform = transform;
+      instance.firstJoint = firstJoint[static_cast<usize>(draw.skin)];
+    } else {
+      instance.transform = transform * (posed ? scratch_[draw.node] : draw.transform);
+    }
+    frame.meshes.push_back(instance);
   }
 }
 
@@ -711,16 +976,23 @@ Result<Model> uploadModel(render::Renderer& renderer, ModelData&& data, std::str
   for (const ModelData::Draw& draw : data.draws) {
     model.draws_.push_back({.mesh = model.meshes_[draw.primitive],
                             .material = data.primitives[draw.primitive].material,
-                            .transform = draw.transform});
+                            .transform = draw.transform,
+                            .node = draw.node,
+                            .skin = draw.skin});
   }
+  model.skeleton_ = std::move(data.skeleton);
+  model.skins_ = std::move(data.skins);
+  model.animations_ = std::move(data.animations);
   log::info(Category::Engine, "model \"{}\" uploaded: {} mesh(es), {} texture(s), {} draw(s)", name,
             model.meshes_.size(), model.textures_.size(), model.draws_.size());
   return model;
 }
 
-AssetLoader<Model, ModelData> gltfLoader(render::Renderer& renderer) {
+AssetLoader<Model, ModelData> gltfLoader(render::Renderer& renderer, GltfOptions options) {
   return {
-      .decode = [](std::span<const std::byte> file, const std::filesystem::path& path) { return decodeGltf(file, path); },
+      .decode = [options](std::span<const std::byte> file, const std::filesystem::path& path) {
+        return decodeGltf(file, path, options);
+      },
       .finalize = [&renderer](ModelData&& data, const std::filesystem::path& path) {
         return uploadModel(renderer, std::move(data), path.filename().generic_string());
       },

@@ -29,6 +29,7 @@
 //  player has voted.
 // =============================================================================
 
+#include "CharacterModels.h"
 #include "Scene.h"
 #include "Quality.h"
 #include "Figures.h"
@@ -71,6 +72,9 @@ struct MissionSceneDesc {
   // Co-op: play this client's current place (it must outlive the scene, and
   // `content` must be the one it was given). Mission and loadout are the server's.
   game::erebus::CoopClient* coop = nullptr;
+  // The 3D models for players, crew and Cybers (null: everyone in boxes).
+  // Must outlive the scene.
+  CharacterModels* characters = nullptr;
 };
 
 class MissionScene final : public Scene {
@@ -192,6 +196,15 @@ class MissionScene final : public Scene {
   f32 muzzle_ = 0.0f;       // the flash at your gun, fading
   ViewModelMeshes viewModel_;  // also the unit shapes the figures are built from (Figures.h)
   StationCrew crew_;           // a station's people: at posts, walking, standing about
+  // Who is drawn as a 3D model (CharacterModels.h) and their animation;
+  // anyone whose model does not exist (yet) keeps their boxes.
+  CharacterModels* characters_ = nullptr;
+  std::vector<CharacterRig> operativeRigs_, crewRigs_, hostileRigs_;
+  std::vector<f32> operativeSpeed_;
+  std::vector<bool> crewAsModel_;
+  std::vector<glm::vec3> crewLast_;
+  void updateCharacters(f32 dt);
+  void extractCharacters(render::FrameData& frame) const;
   StationGuide stationGuide_;
   bool talking_ = false;
   // The other players' strides and muzzle flashes (Figures.h OperativeLook).

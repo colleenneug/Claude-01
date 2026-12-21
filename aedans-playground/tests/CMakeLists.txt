@@ -25,6 +25,13 @@ playground_configure_target(playground_gltf_tests)
 add_test(NAME gltf_tests COMMAND playground_gltf_tests)
 set_tests_properties(gltf_tests PROPERTIES LABELS threads)
 
+# --- Skeletal animation: skins and clips from glTF, sampling, the animator. --
+add_executable(playground_animation_tests animation_tests.cpp)
+target_link_libraries(playground_animation_tests PRIVATE playground::engine doctest::doctest)
+target_compile_definitions(playground_animation_tests PRIVATE PLAYGROUND_TEST_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+playground_configure_target(playground_animation_tests)
+add_test(NAME animation_tests COMMAND playground_animation_tests)
+
 # --- Image-based lighting maths: no window, no GPU. White-box: render/src. ----
 add_executable(playground_ibl_tests ibl_tests.cpp)
 target_link_libraries(playground_ibl_tests PRIVATE playground::render doctest::doctest)
