@@ -159,6 +159,26 @@ TEST_CASE("co-op messages come back off the wire as they went on") {
   CHECK(s->world.hostiles[1].asleep);
   CHECK(s->world.hostiles[3].pos == snap.hostiles[3].pos);
   CHECK(s->world.supplies.size() == 1);
+  CHECK(s->world.operatives[0].phaseStage == PhaseStage::None);
+
+  // A Wraith mid PHASE STEP: the run travels with it.
+  WorldSnapshot phasing = snap;
+  WorldSnapshot::Op& wraith = phasing.operatives[1];
+  wraith.phaseStage = PhaseStage::Dash;
+  wraith.phaseT = 0.4f;
+  wraith.phaseYaw = 1.25f;
+  wraith.phaseLeg = 2;
+  wraith.phasePath = {glm::vec3(1.0f, 0.0f, 2.0f), glm::vec3(7.0f, 0.0f, 5.0f), glm::vec3(13.0f, 0.0f, 2.0f),
+                      glm::vec3(19.0f, 0.5f, 5.0f)};
+  const auto p = coop::decodeSnapshot(coop::encode(coop::Snapshot{.placeSerial = 3, .world = phasing}));
+  REQUIRE(p);
+  const WorldSnapshot::Op& back = p->world.operatives[1];
+  CHECK(back.phaseStage == PhaseStage::Dash);
+  CHECK(back.phaseT == 0.4f);
+  CHECK(back.phaseYaw == 1.25f);
+  CHECK(back.phaseLeg == 2);
+  CHECK(back.phasePath == wraith.phasePath);
+  CHECK(back.name == "TWO");  // and what follows it still reads right
 
   // Cut short anywhere, or read as another kind: refused.
   for (usize cut : {usize{1}, bytes.size() / 2, bytes.size() - 1}) {

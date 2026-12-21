@@ -274,17 +274,62 @@ TEST_CASE("the field abilities: barrier, breach and phase step") {
     const Hostile& h = world->hostiles()[static_cast<usize>(nearest)];
     CHECK((h.asleep() || h.stunT > 3.0f));
   }
-  SUBCASE("PHASE STEP: a dash forward and a primed shot") {
+  SUBCASE("PHASE STEP: the zigzag is drawn standing still, untouchable, then run") {
     auto world = make(*range);  // the default loadout's ability
     world->start();
     const glm::vec3 before = world->playerFeet();
-    PlayerCommand dash = press;
-    dash.yaw = world->operative(0).yaw;
-    world->step(kDt, dash);
-    CHECK(glm::length(world->playerFeet() - before) > 0.5f);
-    CHECK(world->operative(0).note == "PHASE STEP - NEXT SHOT PRIMED");
-    REQUIRE(world->operative(0).weapon() != nullptr);
-    CHECK(world->operative(0).weapon()->primed);
+    const Operative& me = world->operative(0);
+    PlayerCommand cast = press;
+    cast.yaw = me.yaw;
+    world->step(kDt, cast);
+    CHECK(me.note == "PHASE STEP");
+    CHECK(me.phase.stage == PhaseStage::Draw);
+    // While it is drawn: pushing forward does nothing, and nothing lands.
+    const f32 hp = me.hp;
+    world->hurtOperative(0, 50.0f);
+    CHECK(me.hp == doctest::Approx(hp));
+    PlayerCommand push{.yaw = cast.yaw};
+    push.move.move = {0.0f, 1.0f};
+    push.move.forwardHeld = true;
+    const int drawSteps = static_cast<int>(kPhaseStep.drawSeconds() / kDt) - 2;
+    for (int i = 0; i < drawSteps; ++i) world->step(kDt, push);
+    CHECK(me.phase.stage == PhaseStage::Draw);
+    CHECK(glm::length(world->playerFeet() - before) < 0.05f);
+    // Then the dash runs, ends, and leaves the next round primed.
+    for (int i = 0; i < 600 && me.phase.active(); ++i) world->step(kDt, PlayerCommand{.yaw = cast.yaw});
+    CHECK_FALSE(me.phase.active());
+    CHECK(glm::length(world->playerFeet() - before) > 2.0f);
+    CHECK(me.note.ends_with("NEXT SHOT PRIMED"));
+    REQUIRE(me.weapon() != nullptr);
+    CHECK(me.weapon()->primed);
+  }
+  SUBCASE("PHASE STEP: what stands on the zigzag goes down") {
+    auto world = make(*range);
+    world->start();
+    // The nearest Cyber that is not a structure, put on the first stroke:
+    // looking down +x, the first stroke runs from the feet to (+6, +3).
+    i32 target = -1;
+    f32 bestD = 1e9f;
+    for (usize i = 0; i < world->hostiles().size(); ++i) {
+      const Hostile& h = world->hostiles()[i];
+      if (!h.blocksShots() || h.type->structure) continue;
+      if (const f32 d = glm::length(h.pos - world->playerFeet()); d < bestD) {
+        bestD = d;
+        target = static_cast<i32>(i);
+      }
+    }
+    REQUIRE(target >= 0);
+    const Hostile& h = world->hostiles()[static_cast<usize>(target)];
+    world->teleport(h.pos - glm::vec3(kPhaseStep.legForward * 0.5f, 0.0f, kPhaseStep.legSide * 0.5f));
+    world->step(kDt, PlayerCommand{});
+    PlayerCommand cast = press;
+    cast.yaw = 0.0f;
+    world->step(kDt, cast);
+    const Operative& me = world->operative(0);
+    for (int i = 0; i < 900 && me.phase.active(); ++i) world->step(kDt, PlayerCommand{.yaw = 0.0f});
+    CHECK_FALSE(h.blocksShots());
+    CHECK(me.kills >= 1);
+    CHECK(me.note.starts_with("PHASE STEP - "));
   }
 }
 

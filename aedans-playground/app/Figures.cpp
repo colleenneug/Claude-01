@@ -665,12 +665,13 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
   glm::mat4 root = glm::translate(glm::mat4(1.0f), op.feet);
   // Erebus Cradle turns its rig by -(yaw + 90 degrees): front (-z) along the look.
   root = glm::rotate(root, -(op.yaw + glm::radians(90.0f)), glm::vec3(0, 1, 0));
+  if (op.daggers && !op.downed) root = glm::rotate(root, glm::radians(-9.0f), glm::vec3(1, 0, 0));  // leaning in
   if (op.downed) {
     root = glm::translate(root, glm::vec3(0, 0.25f, 0));
     root = glm::rotate(root, glm::radians(-82.0f), glm::vec3(1, 0, 0));
   }
 
-  const Look plate{.type = MaterialType::Armour, .tint = op.tint, .metallic = 0.7f, .roughness = 0.35f, .wear = 0.6f};
+  Look plate{.type = MaterialType::Armour, .tint = op.tint, .metallic = 0.7f, .roughness = 0.35f, .wear = 0.6f};
   Look under = plate;
   under.tint = glm::vec3(0.10f, 0.11f, 0.13f);
   under.metallic = 0.2f;
@@ -680,6 +681,12 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
   lit.emissive = op.light;
   lit.emissiveIntensity = 2.2f;
   lit.castShadow = false;
+  if (op.ghost > 0.0f) {
+    // PHASE STEP's after-image: every part one fading glow, casting nothing.
+    const Look glow{.type = MaterialType::Emissive, .tint = op.bladeGlow, .emissive = op.bladeGlow,
+                    .emissiveIntensity = 2.5f * op.ghost, .castShadow = false};
+    plate = under = lit = glow;
+  }
 
   const f32 swing = std::sin(op.walk) * 28.0f;
   // Legs, hinged at the hip so they swing.
@@ -707,6 +714,54 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
   Look visor = lit;
   visor.emissiveIntensity = 1.4f;
   part(out, visor, box, neck, {0, 0.13f, -0.12f}, {0, 0, 0}, {0.20f, 0.07f, 0.05f});
+  if (op.daggers) {
+    // PHASE STEP: no gun, a dagger in each hand: a wrapped grip and pommel,
+    // a steel guard, a steel blade narrowing to its point and a rune lit
+    // along its spine. A slash sweeps both arms across the body, the left a
+    // beat behind the right; between slashes they are held low and out,
+    // blades forward. (A turn of + is to the figure's left, its front being
+    // -z; its right is +x.)
+    Look grip = under;
+    Look steel = plate;
+    Look rune = lit;
+    rune.emissive = op.bladeGlow;
+    rune.emissiveIntensity = op.ghost > 0.0f ? lit.emissiveIntensity : 2.4f;
+    if (op.ghost <= 0.0f) {
+      grip = {.type = MaterialType::Textured, .tint = {0.05f, 0.04f, 0.04f}, .metallic = 0.0f, .roughness = 0.8f};
+      steel = {.type = MaterialType::Textured, .tint = {0.72f, 0.73f, 0.76f}, .metallic = 1.0f, .roughness = 0.18f};
+    }
+    Look guard = steel;
+    if (op.ghost <= 0.0f) {
+      guard.tint = {0.30f, 0.29f, 0.32f};
+      guard.roughness = 0.35f;
+    }
+    for (int s = -1; s <= 1; s += 2) {
+      const f32 side = static_cast<f32>(s);
+      f32 turn = -25.0f * side, lift = -35.0f;
+      if (op.slash >= 0.0f) {
+        const f32 k = std::clamp((op.slash - (s < 0 ? 0.15f : 0.0f)) / 0.85f, 0.0f, 1.0f);
+        const f32 e = k * k * (3.0f - 2.0f * k);
+        turn = side * std::lerp(-75.0f, 55.0f, e);
+        lift = std::lerp(-5.0f, -15.0f, e);
+      }
+      glm::mat4 shoulder = glm::translate(root, glm::vec3(0.27f * side, 1.40f, -0.02f));
+      shoulder = glm::rotate(shoulder, glm::radians(turn), glm::vec3(0, 1, 0));
+      shoulder = glm::rotate(shoulder, glm::radians(lift), glm::vec3(1, 0, 0));
+      part(out, under, box, shoulder, {0, 0, -0.14f}, {0, 0, 0}, {0.10f, 0.10f, 0.28f});   // the upper arm
+      part(out, plate, sph, shoulder, {0, 0, -0.29f}, {0, 0, 0}, {0.10f, 0.10f, 0.10f});   // the elbow
+      part(out, plate, box, shoulder, {0, 0, -0.42f}, {0, 0, 0}, {0.085f, 0.085f, 0.24f}); // the forearm, plated
+      part(out, under, sph, shoulder, {0, 0, -0.55f}, {0, 0, 0}, {0.075f, 0.07f, 0.08f});  // the fist
+      part(out, grip, box, shoulder, {0, 0, -0.56f}, {0, 0, 0}, {0.032f, 0.032f, 0.11f});  // the grip
+      part(out, guard, sph, shoulder, {0, 0, -0.495f}, {0, 0, 0}, {0.04f, 0.04f, 0.04f});  // the pommel
+      part(out, guard, box, shoulder, {0, 0, -0.62f}, {0, 0, 0}, {0.13f, 0.022f, 0.028f}); // the guard
+      part(out, steel, box, shoulder, {0, 0, -0.71f}, {0, 0, 0}, {0.011f, 0.055f, 0.16f}); // the blade, broad
+      part(out, steel, box, shoulder, {0, 0, -0.86f}, {0, 0, 0}, {0.009f, 0.042f, 0.15f}); // narrower
+      part(out, steel, box, shoulder, {0, 0, -0.98f}, {0, 0, 0}, {0.007f, 0.024f, 0.10f}); // to the point
+      part(out, steel, box, shoulder, {0, 0, -1.045f}, {0, 0, 0}, {0.005f, 0.01f, 0.04f});
+      part(out, rune, box, shoulder, {0, 0.006f, -0.82f}, {0, 0, 0}, {0.013f, 0.006f, 0.30f});  // the rune
+    }
+    return;
+  }
   // Arms up at the gun, which points where they aim.
   glm::mat4 aim = glm::translate(root, glm::vec3(0, 1.36f, 0));
   aim = glm::rotate(aim, glm::radians(std::clamp(pitchDeg, -80.0f, 80.0f)), glm::vec3(1, 0, 0));

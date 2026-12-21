@@ -77,6 +77,14 @@ struct OperativeLook {
   bool downed = false;
   f32 walk = 0.0f;   // stride phase
   f32 fired = 0.0f;  // > 0: their muzzle flash
+  // PHASE STEP: a glowing dagger in each hand instead of the gun; `slash`
+  // 0..1 sweeps both across the body (-1: held low between slashes).
+  bool daggers = false;
+  f32 slash = -1.0f;
+  glm::vec3 bladeGlow{0.72f, 0.42f, 1.0f};
+  // > 0: drawn as a glowing after-image in bladeGlow, this bright (0..1),
+  // where a teleport left from.
+  f32 ghost = 0.0f;
 };
 
 // A colour of their own for a player, from any number that tells them apart.

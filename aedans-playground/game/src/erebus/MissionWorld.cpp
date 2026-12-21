@@ -45,7 +45,6 @@ constexpr f32 kCoreHeight = 0.8f;
 constexpr f32 kBarrier = 60.0f;         // AEGIS BARRIER: points of shield
 constexpr f32 kBreachRadius = 13.0f;    // SYSTEMS BREACH: metres
 constexpr f32 kBreachStun = 3.2f, kBreachStunBoss = 1.2f;
-constexpr f32 kPhaseDistance = 6.5f;    // PHASE STEP: metres
 constexpr f32 kAbilityNoteSeconds = 1.4f;
 constexpr f32 kPrimedBlast = 1.5f;      // a primed launcher round
 constexpr usize kMaxReinforcementsAwake = 6;
@@ -593,7 +592,16 @@ void MissionWorld::movePlayers(f32 dt, std::span<const PlayerCommand> commands) 
     }
     op.yaw = cmd.yaw;
     op.pitch = std::clamp(cmd.pitch, -1.5f, 1.5f);
-    const bool still = cutscenePlaying() || !op.up() || complete_ || failed_;
+    if (op.phase.stage == PhaseStage::Dash) {
+      // PHASE STEP: between teleports (updatePhase) the Wraith stands,
+      // facing the next corner.
+      cc.moveVelocity = glm::vec3(0.0f);
+      cc.verticalVelocity = -2.0f;  // settles on what it landed on
+      op.yaw = op.phase.facing();
+      continue;
+    }
+    // Drawing the zigzag (PHASE STEP), the Wraith stands where it is.
+    const bool still = cutscenePlaying() || !op.up() || complete_ || failed_ || op.phase.active();
     const glm::vec3 v = op.motor.update(dt, still ? MotorInput{} : cmd.move, cmd.yaw, op.feet, colliders_);
     cc.moveVelocity = {v.x, 0.0f, v.z};
     cc.verticalVelocity = v.y;
@@ -603,9 +611,11 @@ void MissionWorld::movePlayers(f32 dt, std::span<const PlayerCommand> commands) 
   for (usize i = 0; i < players_.size(); ++i) {
     if (i < commands.size() && commands[i].idle) continue;
     Operative& op = players_[i];
+    if (op.phase.stage == PhaseStage::Dash) continue;  // the motor sits the teleports out (reset at the end)
     const engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
     op.motor.land(cc.ground == physics::GroundState::OnGround, cc.velocity);
   }
+  if (!replica_) updatePhase(dt);
 }
 
 void MissionWorld::predictLocal(f32 dt, usize local, const PlayerCommand& command) {
@@ -613,7 +623,9 @@ void MissionWorld::predictLocal(f32 dt, usize local, const PlayerCommand& comman
   Operative& op = players_[local];
   op.yaw = command.yaw;
   op.pitch = std::clamp(command.pitch, -1.5f, 1.5f);
-  const bool still = cutscenePlaying() || !op.up() || complete_ || failed_;
+  // PHASE STEP runs on the server: the body stands still here, and each
+  // snapshot puts it where the dash has got to.
+  const bool still = cutscenePlaying() || !op.up() || complete_ || failed_ || op.phase.active();
   engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
   const glm::vec3 v = op.motor.update(dt, still ? MotorInput{} : command.move, command.yaw, op.feet, colliders_);
   cc.moveVelocity = {v.x, 0.0f, v.z};
@@ -655,6 +667,7 @@ void MissionWorld::setAbsent(usize player) {
   op.out = true;
   op.hp = 0.0f;
   op.downT = 0.0f;
+  op.phase = {};
   if (!replica_) {  // a body nobody steers stops where it is
     engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
     cc.moveVelocity = glm::vec3(0.0f);
@@ -704,6 +717,7 @@ void MissionWorld::stepReplica(f32 dt) {
     Operative& op = players_[i];
     op.hurtFlash = std::max(0.0f, op.hurtFlash - dt * 1.6f);
     op.hitMarker = std::max(0.0f, op.hitMarker - dt * 7.0f);
+    if (op.phase.active()) op.phase.t += dt;  // PHASE STEP's clock runs on; the next snapshot sets it right
     if (i == local_ || i >= opTargets_.size()) continue;
     op.previousFeet = op.feet;
     ease(op.feet, opTargets_[i]);
@@ -732,7 +746,8 @@ void MissionWorld::updateWeapons(f32 dt, std::span<const PlayerCommand> commands
     }
     op.abilityCool = std::max(0.0f, op.abilityCool - dt);
     if (cmd.idle) continue;  // nothing pressed, nothing let go
-    const bool canAct = op.up() && !cutscenePlaying();
+    // No guns while PHASE STEP runs (both hands are busy drawing, then running).
+    const bool canAct = op.up() && !cutscenePlaying() && !op.phase.active();
     const bool reloadPressed = cmd.reload && !op.reloadWas;
     op.reloadWas = cmd.reload;
     const bool firePressed = cmd.fire && !op.fireWas;
@@ -871,6 +886,7 @@ void MissionWorld::maybeDropWeapon(const Hostile& h, usize byPlayer) {
 // Hits take the barrier first, then health, less armour (Player::takeDamage).
 void MissionWorld::hurtPlayer(usize player, f32 damage, glm::vec3 from) {
   Operative& op = players_[player];
+  if (kPhaseStep.untouchable && op.phase.active()) return;  // PHASE STEP: out of reach while it runs
   f32 dmg = damage * (1.0f - op.damageReduction);
   const bool hadShield = op.overshield > 0.0f;
   const f32 soaked = std::min(op.overshield, dmg);
@@ -909,32 +925,139 @@ void MissionWorld::useAbility(usize player) {
       said = std::format("SYSTEMS BREACH - {} STUNNED", caught);
       break;
     }
-    case AbilityKind::Phase: {
-      // A dash along the look, flattened, in pieces so it stops against a
-      // crate rather than inside it; the next round lands as a headshot.
-      glm::vec3 flat(std::cos(op.yaw), 0.0f, std::sin(op.yaw));
-      glm::vec3 probe = op.feet;
-      constexpr i32 kSteps = 8;
-      for (i32 k = 0; k < kSteps; ++k) {
-        glm::vec3 next = probe + flat * (kPhaseDistance / static_cast<f32>(kSteps));
-        resolveBody(colliders_, site_.floorY, next, movement::kRadius, movement::kHeight);
-        if (glm::length(glm::vec2(next.x - probe.x, next.z - probe.z)) < 0.02f) break;
-        probe = next;
-      }
-      if (!replica_) {
-        engine::Transform3D& t = world_.get<engine::Transform3D>(op.body);
-        t.position = probe;
-        t.hasPrevious = false;
-      }
-      op.feet = op.previousFeet = probe;
-      if (Weapon* w = op.weapon()) w->primed = true;
-      said = "PHASE STEP - NEXT SHOT PRIMED";
+    case AbilityKind::Phase:
+      // The draw first (the player stands still); the dash follows on its
+      // own (updatePhase), and its end says what it put down.
+      startPhase(op);
+      said = "PHASE STEP";
       break;
-    }
   }
   op.note = said;
   op.noteTime = kAbilityNoteSeconds;
   emit({.kind = MissionEvent::Kind::AbilityUsed, .text = said, .player = static_cast<u8>(player), .at = op.feet});
+}
+
+// ------------------------------------------------------------- PHASE STEP
+
+// The zigzag is laid out on the ground from where the Wraith stands and the
+// way it looks (flattened): three strokes, each legForward on and legSide
+// across, right, then left, then right, as the finger draws them.
+void MissionWorld::startPhase(Operative& op) {
+  PhaseRun run;
+  run.stage = PhaseStage::Draw;
+  run.yaw = op.yaw;
+  const glm::vec3 forward(std::cos(op.yaw), 0.0f, std::sin(op.yaw));
+  const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
+  constexpr std::array<f32, 3> kSide{1.0f, -1.0f, 1.0f};
+  run.path[0] = op.feet;
+  for (usize k = 0; k < kSide.size(); ++k) {
+    run.path[k + 1] = run.path[k] + forward * kPhaseStep.legForward + right * (kSide[k] * kPhaseStep.legSide);
+  }
+  op.phase = std::move(run);
+}
+
+// After the physics step: the draw's clock, then the dash: what it passed
+// goes down, and a stroke ends on its corner (or against a wall).
+void MissionWorld::updatePhase(f32 dt) {
+  for (usize i = 0; i < players_.size(); ++i) {
+    Operative& op = players_[i];
+    PhaseRun& run = op.phase;
+    if (!run.active()) continue;
+    if (!op.up() || cutscenePlaying() || complete_ || failed_) {
+      endPhase(i);
+      continue;
+    }
+    run.t += dt;
+    if (run.stage == PhaseStage::Draw) {
+      if (run.t < kPhaseStep.drawSeconds()) continue;
+      run.stage = PhaseStage::Dash;
+      run.t = 0.0f;
+      const glm::vec3 drift = op.feet - run.path[0];  // nothing should have moved it, but if it did
+      for (glm::vec3& corner : run.path) corner += drift;
+      phaseStrike(i, op.feet, op.feet);  // what stands where it starts
+      continue;
+    }
+    // The teleports, blinkSeconds apart, one to each corner; then the
+    // finishing slash, and it is over.
+    while (run.active() && run.leg < 3u && run.t >= kPhaseStep.blinkSeconds * static_cast<f32>(run.leg + 1u)) {
+      phaseBlink(i);
+    }
+    if (run.t >= kPhaseStep.dashSeconds()) endPhase(i);
+  }
+}
+
+// One teleport, to the next corner: in pieces, so a wall stops it at the
+// wall rather than inside it. Everything on the way is struck.
+void MissionWorld::phaseBlink(usize player) {
+  Operative& op = players_[player];
+  PhaseRun& run = op.phase;
+  const glm::vec3 from = op.feet;
+  const glm::vec3 to(run.path[run.leg + 1u].x, from.y, run.path[run.leg + 1u].z);
+  constexpr i32 kPieces = 12;
+  const glm::vec3 piece = (to - from) / static_cast<f32>(kPieces);
+  glm::vec3 at = from;
+  for (i32 k = 0; k < kPieces; ++k) {
+    glm::vec3 next = at + piece;
+    resolveBody(colliders_, site_.floorY, next, movement::kRadius, movement::kHeight);
+    if (glm::length(glm::vec2(next.x - at.x, next.z - at.z)) < 0.02f) break;  // against a wall
+    at = next;
+  }
+  phaseStrike(player, from, at);
+  ++run.leg;
+  const glm::vec3 shift = at - run.path[run.leg];
+  for (usize k = run.leg; k < run.path.size(); ++k) run.path[k] += shift;
+  if (!replica_) {
+    engine::Transform3D& t = world_.get<engine::Transform3D>(op.body);
+    t.position = at;
+    t.hasPrevious = false;
+  }
+  op.feet = op.previousFeet = at;
+  op.yaw = run.facing();
+}
+
+// Everything within killRadius of the stretch from `from` to `to` goes down
+// (a boss takes bossDamage instead, once a use). Structures (the taps a
+// sequence breaks in order, the things a stage destroys) are left alone, so
+// it never solves a puzzle out of order.
+void MissionWorld::phaseStrike(usize player, glm::vec3 from, glm::vec3 to) {
+  Operative& op = players_[player];
+  PhaseRun& run = op.phase;
+  if (run.struck.size() < hostiles_.size()) run.struck.resize(hostiles_.size(), 0);
+  const glm::vec2 a(from.x, from.z), b(to.x, to.z);
+  const glm::vec2 ab = b - a;
+  const f32 len2 = glm::dot(ab, ab);
+  for (usize h = 0; h < hostiles_.size(); ++h) {
+    Hostile& foe = hostiles_[h];
+    if (run.struck[h] != 0 || !foe.blocksShots() || foe.type == nullptr || foe.type->structure) continue;
+    if (std::abs(foe.pos.y - from.y) > 3.0f) continue;  // a floor above or below
+    const glm::vec2 p(foe.pos.x, foe.pos.z);
+    const f32 along = len2 > 1e-8f ? std::clamp(glm::dot(p - a, ab) / len2, 0.0f, 1.0f) : 0.0f;
+    if (glm::length(p - (a + ab * along)) > kPhaseStep.killRadius) continue;
+    run.struck[h] = 1;
+    damageHostile(h, foe.isBoss ? kPhaseStep.bossDamage : foe.hp + 1.0f, false, foe.bodyCentre(), player);
+    if (!hostiles_[h].blocksShots()) ++run.downed;
+  }
+}
+
+// The teleports are over: back in first person, standing, the next round
+// primed (as PHASE STEP always left it). Cut short by going down, a
+// cutscene or the end, it just stops.
+void MissionWorld::endPhase(usize player) {
+  Operative& op = players_[player];
+  const bool finished = op.phase.stage == PhaseStage::Dash && op.up() && !cutscenePlaying() && !complete_ && !failed_;
+  const i32 downed = op.phase.downed;
+  op.phase = {};
+  op.motor.reset();
+  if (!replica_) {
+    engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
+    cc.moveVelocity = glm::vec3(0.0f);
+    cc.verticalVelocity = 0.0f;
+  }
+  if (!finished) return;
+  if (Weapon* w = op.weapon()) w->primed = true;
+  op.note = downed > 0 ? std::format("PHASE STEP - {} DOWN - NEXT SHOT PRIMED", downed)
+                       : std::string("PHASE STEP - NEXT SHOT PRIMED");
+  op.noteTime = kAbilityNoteSeconds;
 }
 
 // Each Cyber goes for the nearest player who is up; what it lands is that
@@ -1514,6 +1637,11 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
                         .overshieldMax = op.overshieldMax,
                         .abilityCool = op.abilityCool,
                         .primed = op.weapon() != nullptr && op.weapon()->primed,
+                        .phaseStage = op.phase.stage,
+                        .phaseT = op.phase.t,
+                        .phaseYaw = op.phase.yaw,
+                        .phaseLeg = op.phase.leg,
+                        .phasePath = op.phase.path,
                         .harnessLeft = op.harnessLeft,
                         .out = op.out,
                         .active = op.active,
@@ -1598,6 +1726,11 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     op.overshield = o.overshield;
     op.overshieldMax = o.overshieldMax;
     op.abilityCool = o.abilityCool;
+    op.phase.stage = o.phaseStage;
+    op.phase.t = o.phaseT;
+    op.phase.yaw = o.phaseYaw;
+    op.phase.leg = o.phaseLeg;
+    op.phase.path = o.phasePath;
     op.found = o.found;
     op.harnessLeft = o.harnessLeft;
     op.out = o.out;
