@@ -43,8 +43,6 @@ constexpr f32 kHealthDrop = 25.0f;
 constexpr f32 kSupplyHeight = 0.55f;    // a resupply sits this high off the floor
 constexpr f32 kCoreHeight = 0.8f;
 constexpr f32 kBarrier = 60.0f;         // AEGIS BARRIER: points of shield
-constexpr f32 kBreachRadius = 13.0f;    // SYSTEMS BREACH: metres
-constexpr f32 kBreachStun = 3.2f, kBreachStunBoss = 1.2f;
 constexpr f32 kAbilityNoteSeconds = 1.4f;
 constexpr f32 kPrimedBlast = 1.5f;      // a primed launcher round
 constexpr usize kMaxReinforcementsAwake = 6;
@@ -601,7 +599,9 @@ void MissionWorld::movePlayers(f32 dt, std::span<const PlayerCommand> commands) 
       continue;
     }
     // Drawing the zigzag (PHASE STEP), the Wraith stands where it is.
-    const bool still = cutscenePlaying() || !op.up() || complete_ || failed_ || op.phase.active();
+    // (SYSTEMS BREACH keeps the legs going unless kBreach says otherwise.)
+    const bool still = cutscenePlaying() || !op.up() || complete_ || failed_ || op.phase.active() ||
+                       (!kBreach.walkWhileKeying && op.breach.handsBusy());
     const glm::vec3 v = op.motor.update(dt, still ? MotorInput{} : cmd.move, cmd.yaw, op.feet, colliders_);
     cc.moveVelocity = {v.x, 0.0f, v.z};
     cc.verticalVelocity = v.y;
@@ -615,7 +615,10 @@ void MissionWorld::movePlayers(f32 dt, std::span<const PlayerCommand> commands) 
     const engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
     op.motor.land(cc.ground == physics::GroundState::OnGround, cc.velocity);
   }
-  if (!replica_) updatePhase(dt);
+  if (!replica_) {
+    updatePhase(dt);
+    updateBreach(dt);
+  }
 }
 
 void MissionWorld::predictLocal(f32 dt, usize local, const PlayerCommand& command) {
@@ -625,7 +628,8 @@ void MissionWorld::predictLocal(f32 dt, usize local, const PlayerCommand& comman
   op.pitch = std::clamp(command.pitch, -1.5f, 1.5f);
   // PHASE STEP runs on the server: the body stands still here, and each
   // snapshot puts it where the dash has got to.
-  const bool still = cutscenePlaying() || !op.up() || complete_ || failed_ || op.phase.active();
+  const bool still = cutscenePlaying() || !op.up() || complete_ || failed_ || op.phase.active() ||
+                     (!kBreach.walkWhileKeying && op.breach.handsBusy());
   engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
   const glm::vec3 v = op.motor.update(dt, still ? MotorInput{} : command.move, command.yaw, op.feet, colliders_);
   cc.moveVelocity = {v.x, 0.0f, v.z};
@@ -668,6 +672,7 @@ void MissionWorld::setAbsent(usize player) {
   op.hp = 0.0f;
   op.downT = 0.0f;
   op.phase = {};
+  op.breach = {};
   if (!replica_) {  // a body nobody steers stops where it is
     engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
     cc.moveVelocity = glm::vec3(0.0f);
@@ -718,6 +723,13 @@ void MissionWorld::stepReplica(f32 dt) {
     op.hurtFlash = std::max(0.0f, op.hurtFlash - dt * 1.6f);
     op.hitMarker = std::max(0.0f, op.hitMarker - dt * 7.0f);
     if (op.phase.active()) op.phase.t += dt;  // PHASE STEP's clock runs on; the next snapshot sets it right
+    if (op.breach.active()) {  // and SYSTEMS BREACH's, the disc flying on as it was thrown
+      op.breach.t += dt;
+      if (op.breach.stage == BreachStage::Flight) {
+        op.breach.discVel.y -= kBreach.gravity * dt;
+        op.breach.disc += op.breach.discVel * dt;
+      }
+    }
     if (i == local_ || i >= opTargets_.size()) continue;
     op.previousFeet = op.feet;
     ease(op.feet, opTargets_[i]);
@@ -746,8 +758,9 @@ void MissionWorld::updateWeapons(f32 dt, std::span<const PlayerCommand> commands
     }
     op.abilityCool = std::max(0.0f, op.abilityCool - dt);
     if (cmd.idle) continue;  // nothing pressed, nothing let go
-    // No guns while PHASE STEP runs (both hands are busy drawing, then running).
-    const bool canAct = op.up() && !cutscenePlaying() && !op.phase.active();
+    // No guns while PHASE STEP runs (both hands are busy drawing, then
+    // running), or while SYSTEMS BREACH is in the hands (keying, the throw).
+    const bool canAct = op.up() && !cutscenePlaying() && !op.phase.active() && !op.breach.handsBusy();
     const bool reloadPressed = cmd.reload && !op.reloadWas;
     op.reloadWas = cmd.reload;
     const bool firePressed = cmd.fire && !op.fireWas;
@@ -914,17 +927,13 @@ void MissionWorld::useAbility(usize player) {
       op.overshieldMax = op.overshield = kBarrier;
       said = "AEGIS BARRIER";
       break;
-    case AbilityKind::Breach: {
-      // An EMP pulse: everything near stops where it is. No damage.
-      i32 caught = 0;
-      for (Hostile& h : hostiles_) {
-        if (!h.blocksShots() || h.asleep() || glm::length(h.pos - op.feet) > kBreachRadius) continue;
-        h.stunT = h.isBoss ? kBreachStunBoss : kBreachStun;
-        ++caught;
-      }
-      said = std::format("SYSTEMS BREACH - {} STUNNED", caught);
+    case AbilityKind::Breach:
+      // The hands first (keying the code, the disc, the throw); the flight
+      // and the burst follow on their own (updateBreach), and the burst says
+      // what it stunned.
+      op.breach = {.stage = BreachStage::Hand};
+      said = "SYSTEMS BREACH";
       break;
-    }
     case AbilityKind::Phase:
       // The draw first (the player stands still); the dash follows on its
       // own (updatePhase), and its end says what it put down.
@@ -1057,6 +1066,77 @@ void MissionWorld::endPhase(usize player) {
   if (Weapon* w = op.weapon()) w->primed = true;
   op.note = downed > 0 ? std::format("PHASE STEP - {} DOWN - NEXT SHOT PRIMED", downed)
                        : std::string("PHASE STEP - NEXT SHOT PRIMED");
+  op.noteTime = kAbilityNoteSeconds;
+}
+
+// ---------------------------------------------------------- SYSTEMS BREACH
+
+// After the physics step: the hands' clock, then the disc's flight, then
+// the burst's (the scene's flash), and it is over.
+void MissionWorld::updateBreach(f32 dt) {
+  for (usize i = 0; i < players_.size(); ++i) {
+    Operative& op = players_[i];
+    BreachRun& run = op.breach;
+    if (!run.active()) continue;
+    if (cutscenePlaying() || complete_ || failed_ || (run.stage == BreachStage::Hand && !op.up())) {
+      run = {};  // a disc already thrown flies on if its thrower goes down; the rest just stops
+      continue;
+    }
+    run.t += dt;
+    switch (run.stage) {
+      case BreachStage::Hand: {
+        if (run.t < kBreach.handSeconds()) break;
+        // The flick: out of the left hand, a little right of the middle of
+        // the view, along the look.
+        const glm::vec3 aim = op.aim();
+        const glm::vec3 up(0.0f, 1.0f, 0.0f);
+        const glm::vec3 across = glm::cross(aim, up);
+        const glm::vec3 right = glm::length(across) > 1e-4f ? glm::normalize(across) : glm::vec3(1.0f, 0.0f, 0.0f);
+        run.disc = op.eye() + aim * 0.55f + right * 0.1f - up * 0.08f;
+        run.discVel = aim * kBreach.throwSpeed + up * kBreach.throwLift;
+        run.stage = BreachStage::Flight;
+        run.t = 0.0f;
+        break;
+      }
+      case BreachStage::Flight: {
+        Projectile disc{.pos = run.disc, .vel = run.discVel, .gravity = kBreach.gravity,
+                        .life = std::max(1e-3f, kBreach.maxFlightSeconds - run.t + dt), .owner = static_cast<u8>(i)};
+        glm::vec3 at{0.0f};
+        i32 direct = -1;
+        if (stepProjectile(disc, dt, colliders_, site_.floorY, hostiles_, at, direct)) {
+          run.disc = at;
+          breachBurst(i);
+        } else {
+          run.disc = disc.pos;
+          run.discVel = disc.vel;
+        }
+        break;
+      }
+      case BreachStage::Burst:
+        if (run.t >= kBreach.burstSeconds) run = {};
+        break;
+      case BreachStage::None: break;
+    }
+  }
+}
+
+// Where the disc goes off: everything within stunRadius stands where it is
+// (a boss for less). No damage, and a sleeper stays asleep.
+void MissionWorld::breachBurst(usize player) {
+  Operative& op = players_[player];
+  BreachRun& run = op.breach;
+  run.stage = BreachStage::Burst;
+  run.t = 0.0f;
+  run.discVel = glm::vec3(0.0f);
+  i32 caught = 0;
+  for (Hostile& h : hostiles_) {
+    if (!h.blocksShots() || h.asleep()) continue;
+    if (glm::length(h.bodyCentre() - run.disc) > kBreach.stunRadius) continue;
+    h.stunT = std::max(h.stunT, h.isBoss ? kBreach.stunBossSeconds : kBreach.stunSeconds);
+    ++caught;
+  }
+  run.caught = caught;
+  op.note = std::format("SYSTEMS BREACH - {} STUNNED", caught);
   op.noteTime = kAbilityNoteSeconds;
 }
 
@@ -1642,6 +1722,11 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
                         .phaseYaw = op.phase.yaw,
                         .phaseLeg = op.phase.leg,
                         .phasePath = op.phase.path,
+                        .breachStage = op.breach.stage,
+                        .breachT = op.breach.t,
+                        .breachDisc = op.breach.disc,
+                        .breachDiscVel = op.breach.discVel,
+                        .breachCaught = op.breach.caught,
                         .harnessLeft = op.harnessLeft,
                         .out = op.out,
                         .active = op.active,
@@ -1731,6 +1816,11 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     op.phase.yaw = o.phaseYaw;
     op.phase.leg = o.phaseLeg;
     op.phase.path = o.phasePath;
+    op.breach.stage = o.breachStage;
+    op.breach.t = o.breachT;
+    op.breach.disc = o.breachDisc;
+    op.breach.discVel = o.breachDiscVel;
+    op.breach.caught = o.breachCaught;
     op.found = o.found;
     op.harnessLeft = o.harnessLeft;
     op.out = o.out;

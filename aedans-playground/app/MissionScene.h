@@ -140,6 +140,13 @@ class MissionScene final : public Scene {
   [[nodiscard]] glm::vec3 phaseBody(f32 alpha) const;    // where our own body is drawn in third person
   [[nodiscard]] glm::vec3 phaseCamera(f32 alpha) const;  // the point the third-person view follows (smoothed)
   void extractPhase(render::FrameData& frame) const;
+  // SYSTEMS BREACH, as the Oracle sees it (the world runs it: Operative::breach;
+  // drawn in MissionSceneBreach.cpp).
+  [[nodiscard]] glm::vec2 breachViewDegrees() const;  // the view turned to the right hand: (right, down)
+  void makeBreachEmitters();
+  void updateBreach(f32 dt);  // each step: the keys' beeps, the disc's trail, the burst, the crackle
+  void extractBreach(render::FrameData& frame, const engine::CameraPose& pose) const;
+  [[nodiscard]] static i32 breachDigit(i32 key);  // the code the left finger keys
 
   render::Renderer& renderer_;
   platform::Window& window_;
@@ -174,6 +181,7 @@ class MissionScene final : public Scene {
   engine::ParticleSystem particles_;
   engine::EmitterId motes_;
   engine::EmitterId phaseSparks_, phaseMotes_, phaseSmoke_;  // PHASE STEP's
+  engine::EmitterId breachSparks_, breachTrail_;              // SYSTEMS BREACH's
 
   class ErebusAudio* audio_ = nullptr;
   f32 stepClock_ = 0.0f;
@@ -230,6 +238,19 @@ class MissionScene final : public Scene {
   std::vector<u8> phaseLegSeen_;
   f32 phaseShake_ = 0.0f, phaseKick_ = 0.0f;  // our own teleports: the view shakes and widens, fading
   f32 phaseTint_ = 0.0f;                      // the violet at the screen's edges while it runs
+  // SYSTEMS BREACH: each player's stage last step; our own keys already
+  // beeped and the disc's chime; the arms going down after the flick (1 ..
+  // 0); and where a disc went off, while what it stunned is stunned.
+  std::vector<game::erebus::BreachStage> breachWas_;
+  i32 breachKeysHeard_ = 0;
+  bool breachPopHeard_ = false;
+  f32 breachLower_ = 0.0f;
+  struct BreachZap {
+    glm::vec3 at{0.0f};
+    f32 life = 0.0f;
+  };
+  std::vector<BreachZap> breachZaps_;
+  f32 breachCrackleT_ = 0.0f;
   [[nodiscard]] f32 fieldOfView() const noexcept;  // narrower down the sights, far narrower through a scope
   [[nodiscard]] bool scoped() const noexcept;
   // Escape in a mission: "LEAVE THE MISSION?" (main.cpp's leave confirm).

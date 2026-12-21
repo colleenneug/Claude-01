@@ -49,7 +49,7 @@
 
 namespace playground::game::erebus::coop {
 
-inline constexpr u16 kVersion = 1006;  // 1006: PHASE STEP's run in each player's snapshot
+inline constexpr u16 kVersion = 1007;  // 1007: SYSTEMS BREACH's run (1006: PHASE STEP's) in each player's snapshot
 inline constexpr u32 kMaxRewindTicks = 36;  // lag compensation looks back at most 300 ms  // not the 2D playfield's (protocol::kVersion)
 inline constexpr u16 kDefaultPort = protocol::kDefaultPort;
 inline constexpr u16 kDiscoveryPort = protocol::kDefaultPort + 1;  // LAN discovery (net/Discovery.h), every server
