@@ -35,11 +35,6 @@ std::string upper(std::string text) {
   return text;
 }
 
-void panel(render::OverlayList& overlay, glm::vec2 at, glm::vec2 size, glm::vec4 edge = kAccent) {
-  hud::rect(overlay, at, size, {0.02f, 0.03f, 0.05f, 0.82f});
-  hud::rect(overlay, at, {3.0f, size.y}, edge);
-}
-
 bool pressedAny(const platform::InputState& input, std::initializer_list<platform::Key> keys) {
   return std::any_of(keys.begin(), keys.end(), [&](platform::Key k) { return input.pressed(k); });
 }
@@ -82,35 +77,41 @@ void ErebusGame::updateTalk(const platform::InputState& input) {
   }
 }
 
+// Hud::drawStation's conversation: along the bottom, where a subtitle goes,
+// in the speaker's colour.
 void ErebusGame::drawTalk(render::OverlayList& overlay, glm::vec2 screen) const {
   const erebus::CrewDef* crew = content_->crew(talkCrew_);
   if (crew == nullptr || talkIndex_ >= crew->say.size()) return;
-  const glm::vec4 colour{crew->colour, 1.0f};
-  const f32 width = std::min(820.0f, screen.x - 48.0f), left = screen.x * 0.5f - width * 0.5f;
-  const std::vector<std::string> lines = hud::wrap(upper(crew->say[talkIndex_]), 2.0f, width - 48.0f);
-  const f32 height = 116.0f + 24.0f * static_cast<f32>(lines.size());
-  const f32 top = screen.y - height - 60.0f;
-  panel(overlay, {left, top}, {width, height}, colour);
-  hud::text(overlay, crew->name, {left + 24.0f, top + 18.0f}, 3.0f, colour);
-  hud::text(overlay, upper(crew->title), {left + 24.0f + hud::textWidth(crew->name, 3.0f) + 18.0f, top + 24.0f}, 2.0f, kDim);
-  f32 y = top + 62.0f;
-  for (const std::string& l : lines) {
-    hud::text(overlay, l, {left + 24.0f, y}, 2.0f, kAccent);
+  const glm::vec4 dim{0.58f, 0.64f, 0.72f, 0.85f};
+  const glm::vec4 col{crew->colour, 0.98f};
+  const f32 boxTop = screen.y - 214.0f;
+  hud::rect(overlay, {48.0f, boxTop}, {screen.x - 96.0f, 132.0f}, {0.04f, 0.05f, 0.07f, 0.86f});
+  hud::rect(overlay, {48.0f, boxTop}, {4.0f, 132.0f}, col);
+  const std::string name = upper(crew->name);
+  hud::text(overlay, name, {72.0f, boxTop + 18.0f}, 2.6f, col);
+  if (!crew->title.empty()) {
+    hud::text(overlay, upper(crew->title), {72.0f + hud::textWidth(name, 2.6f) + 18.0f, boxTop + 24.0f}, 1.6f, dim);
+  }
+  f32 y = boxTop + 58.0f;
+  for (const std::string& l : hud::wrap(upper(crew->say[talkIndex_]), 2.0f, screen.x - 192.0f)) {
+    hud::text(overlay, l, {72.0f, y}, 2.0f, {0.90f, 0.94f, 1.0f, 0.97f});
     y += 24.0f;
   }
-  const std::string more = talkIndex_ + 1 < crew->say.size()
-                               ? std::format("ENTER  ({}/{})", talkIndex_ + 1, crew->say.size())
-                               : (hasPost(*crew) ? "ENTER  -  TO THE COUNTER" : "ENTER");
-  hud::text(overlay, more, {left + 24.0f, top + height - 30.0f}, 2.0f, kDim);
+  const std::string count = std::format("{} / {}", talkIndex_ + 1, crew->say.size());
+  hud::text(overlay, count, {screen.x - 72.0f - hud::textWidth(count, 1.6f), boxTop + 20.0f}, 1.6f, dim);
+  const std::string more = talkIndex_ + 1 < crew->say.size() ? "E CONTINUE   ESC LEAVE"
+                           : hasPost(*crew)                  ? "E TO THE DESK   ESC LEAVE"
+                                                             : "E LEAVE";
+  hud::text(overlay, more, {screen.x - 72.0f - hud::textWidth(more, 1.7f), boxTop + 104.0f}, 1.7f, col);
+  hud::textCentred(overlay, "E CONTINUE   ESC LEAVE", screen.x * 0.5f, screen.y - 40.0f, 1.9f, dim);
 }
 
 // ------------------------------------------------------------------ posts
 
 void ErebusGame::openPost(const erebus::CrewDef& crew) {
-  if (const erebus::Refusal r = erebus::counterRefusal(crew, station_, profile_, *content_); r.refused()) {
-    notice(std::format("{} - {}", crew.name, r.heading), r.why);
-    return;
-  }
+  // A counter that will not serve you yet still opens, saying why where its
+  // stock would be (Hud::drawPost); the board beside it still works.
+  hubRefusal_ = erebus::counterRefusal(crew, station_, profile_, *content_);
   using Shop = erebus::CrewShop;
   switch (crew.shop) {
     case Shop::Route: hubTab_ = HubTab::Route; break;
@@ -139,33 +140,71 @@ void ErebusGame::openPost(const erebus::CrewDef& crew) {
   ui(erebus::Sfx::UiSelect);
 }
 
+// Hud::drawPost's colours.
+namespace {
+const glm::vec4 kPostDim{0.58f, 0.64f, 0.72f, 0.9f};
+const glm::vec4 kPostBright{0.90f, 0.95f, 1.0f, 0.98f};
+const glm::vec4 kPostGold{0.95f, 0.85f, 0.35f, 0.98f};
+const glm::vec4 kPostGreen{0.45f, 0.95f, 0.60f, 0.98f};
+const glm::vec4 kPostBlue{0.45f, 0.70f, 1.00f, 0.95f};
+const glm::vec4 kPostGrey{0.55f, 0.58f, 0.62f, 0.85f};
+const glm::vec4 kPostViolet{0.72f, 0.60f, 0.95f, 0.95f};
+const glm::vec4 kPostRed{0.85f, 0.35f, 0.32f, 0.9f};
+glm::vec4 faded(glm::vec4 c) { return {c.r, c.g, c.b, c.a * 0.75f}; }
+}  // namespace
+
+// The tab a refusal stands on: the post's service (a contracts post that
+// also runs missions refuses the missions, not its board).
+ErebusGame::HubTab ErebusGame::refusedTab() const {
+  if (hubTabs_.empty()) return HubTab::Contracts;
+  return hubTabs_.front() == HubTab::Contracts && hubTabs_.size() > 1 ? hubTabs_[1] : hubTabs_.front();
+}
+
 std::vector<ErebusGame::HubLine> ErebusGame::hubLines() const {
   std::vector<HubLine> out;
   const erebus::ContentLibrary& c = *content_;
+  if (hubRefusal_.refused() && hubTab_ == refusedTab()) return out;
   switch (hubTab_) {
     case HubTab::Route: {
       using S = erebus::RouteEntry::Status;
       for (const erebus::RouteEntry& e : erebus::routeFor(profile_, c, station_, hubStock_)) {
-        const char* status = e.side ? (e.status == S::Done ? "DONE - AGAIN" : e.status == S::Next ? "OPEN" : "AFTER THE CAMPAIGN")
-                             : e.status == S::Done ? "DONE"
-                             : e.status == S::Next ? "NEXT"
-                                                   : "LOCKED";
+        std::string tag = e.side ? (e.status == S::Done ? "DONE - AGAIN" : e.status == S::Next ? "OPEN" : "AFTER THE CAMPAIGN")
+                          : e.status == S::Done ? "DONE"
+                          : e.status == S::Next ? "OPEN"
+                                                : "LOCKED";
+        if (!e.playable) tag += " - NOT PORTED";
         const std::string label = e.side ? (e.mission->mode == "pvp" ? "PVP" : e.mission->mode == "tuning" ? "TEAM"
                                             : e.mission->mode == "world" ? "WORLD" : "SIDE")
-                                         : std::format("{:>2}", e.mission->campaignIndex);
-        out.push_back({.left = std::format("{:<5} {}", label, e.mission->name),
-                       .right = e.playable ? std::string(status) : std::format("{} - NOT PORTED", status),
-                       .detail = upper(e.mission->brief),
-                       .colour = !erebus::canLaunch(e) ? kDim : e.status == S::Next ? kGood : kAccent});
+                                         : std::format("{:02}", e.mission->campaignIndex);
+        const glm::vec4 col = !erebus::canLaunch(e) ? kPostGrey : e.status == S::Next ? kPostBright : kPostGreen;
+        out.push_back({.left = std::format("{} {}", label, upper(e.mission->name)),
+                       .sub = upper(e.mission->objective),
+                       .right = tag,
+                       .detail = e.mission->brief,
+                       .colour = col,
+                       .subColour = faded(col),
+                       .rightColour = e.status == S::Next && erebus::canLaunch(e) ? kPostGold : faded(col)});
       }
       break;
     }
     case HubTab::Gear:
       for (const erebus::GearEntry& e : erebus::gearFor(profile_, c, hubStock_)) {
-        out.push_back({.left = upper(e.weapon->name),
-                       .right = e.equipped ? "EQUIPPED" : e.owned ? "OWNED" : std::format("{} CHITS", e.weapon->cost),
-                       .detail = upper(e.weapon->blurb),
-                       .colour = e.equipped ? kGood : e.owned ? kAccent : e.affordable ? kWarn : kDim});
+        const erebus::WeaponDef& w = *e.weapon;
+        const bool rankOk = c.rankReached(w.rankRequired, profile_.xp);
+        const glm::vec4 col = e.equipped || e.owned ? kPostGreen : !rankOk ? kPostGrey : e.affordable ? kPostBright : kPostRed;
+        std::string tag = e.equipped ? "EQUIPPED" : e.owned ? "IN YOUR KIT" : std::format("{} CHITS", w.cost);
+        glm::vec4 tagCol = e.equipped || e.owned ? kPostGreen : e.affordable ? kPostGold : kPostRed;
+        if (!e.owned && !rankOk) {
+          tag = rankName(c, w.rankRequired);
+          tagCol = kPostViolet;
+        }
+        out.push_back({.left = upper(w.name),
+                       .sub = std::format("{} - TIER {}", w.maker.empty() ? std::string("UNMARKED") : upper(w.maker), w.tier),
+                       .right = tag,
+                       .detail = w.blurb,
+                       .colour = col,
+                       .subColour = faded(col),
+                       .rightColour = tagCol});
       }
       break;
     case HubTab::Contracts:
@@ -173,18 +212,30 @@ std::vector<ErebusGame::HubLine> ErebusGame::hubLines() const {
         const erebus::BountyDef& b = *c.bounty(id);
         using S = erebus::BountyStatus;
         const S status = erebus::bountyStatus(profile_, c, id);
-        std::string right;
-        glm::vec4 colour = kAccent;
+        const glm::vec4 col = status == S::Ready ? kPostGold : status == S::Active ? kPostBlue
+                              : status == S::Available ? kPostBright : kPostGrey;
+        std::string tag;
+        glm::vec4 tagCol = kPostGold;
         switch (status) {
-          case S::Ready: right = "READY - TURN IN"; colour = kGood; break;
-          case S::Active: right = std::format("{} / {}", erebus::bountyProgress(profile_, id), b.count); break;
-          case S::Available: right = "TAKE"; colour = kWarn; break;
-          case S::RankLocked: right = rankName(c, b.rankRequired); colour = kDim; break;
-          case S::Done: right = "PAID"; colour = kDim; break;
+          case S::Ready: tag = "TURN IN"; break;
+          case S::Active: tag = "TAKEN"; tagCol = kPostBlue; break;
+          case S::Available: tag = "TAKE"; tagCol = kPostBright; break;
+          case S::RankLocked: tag = rankName(c, b.rankRequired); tagCol = kPostViolet; break;
+          case S::Done: tag = "PAID"; tagCol = kPostGreen; break;
         }
-        std::string reward = std::format("{} X {}  -  {} CHITS, {} XP", b.count, erebus::bountyGoalLabel(b, c),
-                                         b.rewardChits, b.rewardXp);
-        out.push_back({.left = upper(b.name), .right = right, .detail = upper(b.blurb) + "  -  " + reward, .colour = colour});
+        std::string pay = std::format("{} CHITS  {} XP", b.rewardChits, b.rewardXp);
+        if (!b.rewardItem.empty()) pay += "  + GEAR";
+        const bool going = status == S::Active || status == S::Ready;
+        out.push_back({.left = upper(b.name),
+                       .sub = std::format("{} {}", b.count, erebus::bountyGoalLabel(b, c)),
+                       .right = tag,
+                       .detail = b.blurb,
+                       .pay = pay,
+                       .colour = col,
+                       .subColour = faded(col),
+                       .rightColour = tagCol,
+                       .have = going ? erebus::bountyProgress(profile_, id) : -1,
+                       .need = b.count});
       }
       break;
     case HubTab::Upgrades:
@@ -192,50 +243,80 @@ std::vector<ErebusGame::HubLine> ErebusGame::hubLines() const {
         const erebus::UpgradeDef& u = *c.upgrade(id);
         using S = erebus::UpgradeStatus;
         const S status = erebus::upgradeStatus(profile_, c, id);
-        std::string right;
-        glm::vec4 colour = kWarn;
+        const glm::vec4 col = status == S::Owned ? kPostGreen : status == S::Affordable ? kPostBright
+                              : status == S::TooPoor ? kPostRed : kPostGrey;
+        std::string tag;
+        glm::vec4 tagCol = kPostGold;
         switch (status) {
-          case S::Owned: right = "OWNED"; colour = kGood; break;
-          case S::Affordable: right = std::format("{} CHITS", u.cost); break;
-          case S::TooPoor: right = std::format("{} CHITS", u.cost); colour = kDim; break;
-          case S::RankLocked: right = rankName(c, u.rankRequired); colour = kDim; break;
-          case S::NeedsPrior: right = "AFTER THE ONE BEFORE"; colour = kDim; break;
+          case S::Owned: tag = "ON YOUR RECORD"; tagCol = kPostGreen; break;
+          case S::NeedsPrior: {
+            const erebus::UpgradeDef* prior = c.upgrade(u.prerequisite);
+            tag = "AFTER " + upper(prior != nullptr ? prior->name : u.prerequisite);
+            tagCol = kPostGrey;
+            break;
+          }
+          case S::RankLocked: tag = rankName(c, u.rankRequired); tagCol = kPostViolet; break;
+          case S::TooPoor: tag = std::format("{} CHITS", u.cost); tagCol = kPostRed; break;
+          case S::Affordable: tag = std::format("{} CHITS", u.cost); break;
         }
-        out.push_back({.left = upper(u.name), .right = right,
-                       .detail = erebus::upgradeEffectLabel(u) + "  -  " + upper(u.blurb), .colour = colour});
+        out.push_back({.left = upper(u.name), .sub = erebus::upgradeEffectLabel(u), .right = tag, .detail = u.blurb,
+                       .colour = col, .subColour = faded(col), .rightColour = tagCol});
       }
       break;
-    case HubTab::Appraisal:
-      for (const erebus::Appraisal& a : erebus::appraisable(profile_, c)) {
-        out.push_back({.left = "SELL  " + upper(a.name), .right = std::format("+{} CHITS", a.value),
-                       .detail = "HALF WHAT YOU PAID. NOT WHAT YOU WEAR OR CARRY.", .colour = kAccent});
-      }
+    case HubTab::Appraisal: {
+      // The black market first (the Rook selling to you), then what you can
+      // sell to the Rook.
       for (const std::string& id : erebus::blackMarket(c)) {
         const erebus::WeaponDef& w = *c.weapon(id);
         const bool owned = profile_.ownsWeapon(id);
-        out.push_back({.left = "BUY   " + upper(w.name), .right = owned ? "OWNED" : std::format("{} CHITS", w.cost),
-                       .detail = upper(w.blurb),
-                       .colour = owned ? kDim : profile_.chits >= w.cost ? kWarn : kDim});
+        const bool rankOk = c.rankReached(w.rankRequired, profile_.xp);
+        const bool docOk = w.classRequired.empty() || w.classRequired == profile_.classId;
+        const bool rich = profile_.chits >= w.cost;
+        const glm::vec4 col = owned ? kPostGreen : (!rankOk || !docOk) ? kPostGrey : rich ? kPostBright : kPostRed;
+        std::string tag;
+        glm::vec4 tagCol = kPostGold;
+        if (owned) { tag = "IN YOUR KIT"; tagCol = kPostGreen; }
+        else if (!docOk) { tag = "NOT YOUR DOCTRINE"; tagCol = kPostGrey; }
+        else if (!rankOk) { tag = rankName(c, w.rankRequired); tagCol = kPostViolet; }
+        else { tag = std::format("BUY {} CHITS", w.cost); tagCol = rich ? kPostGold : kPostRed; }
+        out.push_back({.left = upper(w.name),
+                       .sub = std::format("BLACK MARKET - {} - TIER {}", w.maker.empty() ? std::string("UNMARKED") : upper(w.maker), w.tier),
+                       .right = tag,
+                       .detail = w.blurb.empty() ? std::string("Nobody asks where it came from. That is the price.") : w.blurb,
+                       .colour = col,
+                       .subColour = {0.82f, 0.62f, 1.0f, 0.8f},
+                       .rightColour = tagCol});
+      }
+      for (const erebus::Appraisal& a : erebus::appraisable(profile_, c)) {
+        const char* kind = a.kind == erebus::Appraisal::Kind::Weapon ? "SELL - WEAPON"
+                           : a.kind == erebus::Appraisal::Kind::Armour ? "SELL - ARMOUR" : "SELL - SHADER";
+        out.push_back({.left = upper(a.name), .sub = kind, .right = std::format("SELL FOR {} CHITS", a.value),
+                       .detail = "Half what you paid. You can buy it back, at full price, from whoever sold it to you.",
+                       .colour = kPostBright, .subColour = kPostDim, .rightColour = kPostGold});
       }
       break;
+    }
     case HubTab::Shipyard:
       for (const std::string& id : c.shipIds()) {
         const erebus::ShipDef& d = *c.ship(id);
         using S = erebus::ShipStatus;
         const S status = erebus::shipStatus(profile_, c, id);
-        std::string right;
-        glm::vec4 colour = kWarn;
+        const glm::vec4 col = status == S::Flying ? kPostGreen : status == S::Owned ? kPostBlue
+                              : status == S::Affordable ? kPostBright : status == S::TooPoor ? kPostRed : kPostGrey;
+        std::string tag;
+        glm::vec4 tagCol = kPostGold;
         switch (status) {
-          case S::Flying: right = "FLYING"; colour = kGood; break;
-          case S::Owned: right = "OWNED - FLY IT"; colour = kAccent; break;
-          case S::Affordable: right = std::format("{} CHITS", d.cost); break;
-          case S::TooPoor: right = std::format("{} CHITS", d.cost); colour = kDim; break;
-          case S::RankLocked: right = rankName(c, d.rankRequired); colour = kDim; break;
-          case S::NotRated: right = "AFTER THE CAMPAIGN"; colour = kDim; break;
+          case S::Flying: tag = "YOUR SHIP"; tagCol = kPostGreen; break;
+          case S::Owned: tag = "IN THE HANGAR"; tagCol = kPostBlue; break;
+          case S::NotRated: tag = d.starter ? "ISSUED AFTER THE CAMPAIGN" : "AFTER THE CAMPAIGN"; tagCol = kPostGrey; break;
+          case S::RankLocked: tag = rankName(c, d.rankRequired); tagCol = kPostViolet; break;
+          case S::TooPoor: tag = std::format("{} CHITS", d.cost); tagCol = kPostRed; break;
+          case S::Affordable: tag = std::format("{} CHITS", d.cost); break;
         }
-        out.push_back({.left = upper(d.name), .right = right,
-                       .detail = std::format("{}  -  SPEED {:.0f}, REACH {:.0f}", upper(d.blurb), d.speed, d.reach),
-                       .colour = colour});
+        out.push_back({.left = upper(d.name),
+                       .sub = std::format("{} U/S   BOOST X{:.1f}   HANDLING {:.1f}   REACH {}", static_cast<int>(std::lround(d.speed)),
+                                          d.boost, d.handling, static_cast<int>(std::lround(d.reach))),
+                       .right = tag, .detail = d.blurb, .colour = col, .subColour = faded(col), .rightColour = tagCol});
       }
       break;
   }
@@ -303,12 +384,12 @@ void ErebusGame::activateHubLine(usize index) {
       hubNote_ = note;
       break;
     case HubTab::Appraisal: {
-      const std::vector<erebus::Appraisal> selling = erebus::appraisable(profile_, c);
-      if (index < selling.size()) {
-        ui(erebus::sellToAppraiser(profile_, c, selling[index], &note) ? erebus::Sfx::Sell : erebus::Sfx::UiDeny);
+      const std::vector<std::string> market = erebus::blackMarket(c);
+      if (index < market.size()) {
+        ui(erebus::buyWeaponOutright(profile_, c, market[index], &note) ? erebus::Sfx::Buy : erebus::Sfx::UiDeny);
       } else {
-        const bool bought = erebus::buyWeaponOutright(profile_, c, erebus::blackMarket(c)[index - selling.size()], &note);
-        ui(bought ? erebus::Sfx::Buy : erebus::Sfx::UiDeny);
+        const std::vector<erebus::Appraisal> selling = erebus::appraisable(profile_, c);
+        ui(erebus::sellToAppraiser(profile_, c, selling[index - market.size()], &note) ? erebus::Sfx::Sell : erebus::Sfx::UiDeny);
       }
       hubNote_ = note;
       break;
@@ -349,57 +430,111 @@ void ErebusGame::updateHub(const platform::InputState& input) {
   if (pressedAny(input, {Key::Enter, Key::Space})) activateHubLine(cursor_);
 }
 
+// Hud::drawPost: the whole screen dimmed, the host's name and title on a
+// bar of their colour, chits and rank top-right, the tabs as boxes, the
+// list in two-line rows with a caret and tags on the right, the selected
+// row's blurb along the bottom, and the keys under it.
 void ErebusGame::drawHub(render::OverlayList& overlay, glm::vec2 screen) const {
-  const f32 width = std::min(820.0f, screen.x - 48.0f), left = screen.x * 0.5f - width * 0.5f, top = 60.0f;
-  panel(overlay, {left, top}, {width, screen.y - top * 2.0f});
-  hud::text(overlay, hubHost_, {left + 24.0f, top + 18.0f}, 4.0f, kAccent);
-  hud::text(overlay, hubTitle_, {left + 24.0f, top + 60.0f}, 2.0f, kDim);
+  const erebus::CrewDef* host = content_->crew(hubCrew_);
+  const glm::vec4 accent(host != nullptr ? host->colour : glm::vec3(0.85f, 0.95f, 1.0f), 0.98f);
+  const f32 cx = screen.x * 0.5f, left = 48.0f, right = screen.x - 48.0f;
+  hud::rect(overlay, {0.0f, 0.0f}, screen, {0.02f, 0.03f, 0.05f, 0.84f});
+
+  hud::rect(overlay, {left, 40.0f}, {6.0f, 52.0f}, accent);
+  hud::text(overlay, upper(hubHost_), {left + 18.0f, 40.0f}, 4.0f, accent);
+  if (host != nullptr) hud::text(overlay, upper(host->title), {left + 18.0f, 76.0f}, 1.8f, kPostDim);
   const std::string chits = std::format("{} CHITS", profile_.chits);
-  hud::text(overlay, chits, {left + width - 24.0f - hud::textWidth(chits, 2.0f), top + 24.0f}, 2.0f, kWarn);
-  const bool padTabs = hubTabs_.size() > 1;
-  if (padTabs) {
-    auto name = [](HubTab t) -> std::string {
-      switch (t) {
-        case HubTab::Route: return "ROUTE";
-        case HubTab::Gear: return "GEAR";
-        case HubTab::Contracts: return "CONTRACTS";
-        case HubTab::Upgrades: return "TRAINING";
-        case HubTab::Appraisal: return "APPRAISAL";
-        case HubTab::Shipyard: return "SHIPYARD";
+  hud::text(overlay, chits, {right - hud::textWidth(chits, 2.6f), 42.0f}, 2.6f, kPostGold);
+  if (const i32 rank = content_->rankIndexForXp(profile_.xp); rank >= 0) {
+    const std::string name = upper(content_->ranks()[static_cast<usize>(rank)].name);
+    hud::text(overlay, name, {right - hud::textWidth(name, 1.9f), 72.0f}, 1.9f, {0.62f, 0.88f, 1.0f, 0.98f});
+  }
+  hud::rect(overlay, {left, 104.0f}, {right - left, 2.0f}, {0.35f, 0.45f, 0.55f, 0.5f});
+
+  // The tabs: their service by its name, and the board with how many are ready.
+  i32 ready = 0;
+  for (const std::string& id : content_->bountyIds(hubCrew_)) {
+    if (erebus::bountyStatus(profile_, *content_, id) == erebus::BountyStatus::Ready) ++ready;
+  }
+  {
+    f32 x = left;
+    for (const HubTab t : hubTabs_) {
+      std::string label;
+      glm::vec4 lit = accent;
+      if (t == HubTab::Contracts) {
+        label = ready > 0 ? std::format("BOUNTIES - {} READY", ready) : std::string("BOUNTIES");
+        lit = ready > 0 ? kPostGold : kPostBright;
+      } else if (t == HubTab::Route && hubTab_ != HubTab::Route && hubTabs_.front() != HubTab::Route) {
+        label = "ROUTE";
+      } else {
+        label = hubTitle_;
       }
-      return {};
-    };
-    std::string tabs;
-    for (const HubTab t : hubTabs_) tabs += t == hubTab_ ? "[ " + name(t) + " ]   " : "  " + name(t) + "     ";
-    hud::text(overlay, tabs, {left + 24.0f, top + 96.0f}, 2.0f, kAccent);
+      const bool active = t == hubTab_;
+      const f32 w = hud::textWidth(label, 2.0f) + 28.0f;
+      hud::rect(overlay, {x, 116.0f}, {w, 32.0f}, active ? glm::vec4(0.12f, 0.17f, 0.24f, 0.95f) : glm::vec4(0.06f, 0.08f, 0.11f, 0.7f));
+      if (active) hud::rect(overlay, {x, 146.0f}, {w, 2.0f}, lit);
+      hud::text(overlay, label, {x + 14.0f, 125.0f}, 2.0f, active ? lit : glm::vec4(lit.r, lit.g, lit.b, 0.5f));
+      x += w + 10.0f;
+    }
   }
 
   const std::vector<HubLine> lines = hubLines();
-  // A window of the list round the cursor, so a long one scrolls.
-  const f32 listTop = top + 136.0f, listBottom = screen.y - top - 170.0f;
-  const auto visible = static_cast<usize>(std::max(1.0f, (listBottom - listTop) / 32.0f));
+  constexpr f32 kTop = 172.0f, kRowH = 46.0f;
+  const auto fit = static_cast<usize>(std::max(3.0f, (screen.y - 170.0f - kTop) / kRowH));
   usize first = 0;
-  if (cursor_ >= visible) first = cursor_ + 1 - visible;
-  f32 y = listTop;
-  if (lines.empty()) hud::text(overlay, "NOTHING HERE FOR YOU YET", {left + 24.0f, y}, 2.0f, kDim);
-  for (usize i = first; i < lines.size() && i < first + visible; ++i) {
-    const HubLine& l = lines[i];
-    if (i == cursor_) hud::rect(overlay, {left + 12.0f, y - 6.0f}, {width - 24.0f, 30.0f}, {0.85f, 0.95f, 1.0f, 0.1f});
-    hud::text(overlay, l.left, {left + 24.0f, y}, 2.0f, l.colour);
-    hud::text(overlay, l.right, {left + width - 24.0f - hud::textWidth(l.right, 2.0f), y}, 2.0f, l.colour);
-    y += 32.0f;
+  if (lines.size() > fit) first = std::min(cursor_ > fit / 2 ? cursor_ - fit / 2 : 0, lines.size() - fit);
+  if (lines.empty() && hubRefusal_.refused() && hubTab_ == refusedTab()) {
+    hud::text(overlay, upper(hubRefusal_.heading), {left, kTop}, 2.6f, kPostRed);
+    f32 ry = kTop + 34.0f;
+    for (const std::string& l : hud::wrap(upper(hubRefusal_.why), 1.7f, right - left)) {
+      hud::text(overlay, l, {left, ry}, 1.7f, kPostDim);
+      ry += 22.0f;
+    }
+  } else if (lines.empty()) {
+    const bool board = hubTab_ == HubTab::Contracts;
+    hud::text(overlay, board ? "NOTHING ON THE BOARD" : "NOTHING HERE FOR YOU YET", {left, kTop}, 2.4f, kPostGrey);
+    if (board) hud::text(overlay, "EVERYTHING THEY HAD FOR YOU HAS BEEN PAID", {left, kTop + 34.0f}, 1.7f, kPostDim);
   }
-  if (cursor_ < lines.size()) {
-    f32 dy = listBottom + 10.0f;
-    for (const std::string& l : hud::wrap(lines[cursor_].detail, 2.0f, width - 48.0f)) {
-      if (dy > screen.y - top - 90.0f) break;
-      hud::text(overlay, l, {left + 24.0f, dy}, 2.0f, kDim);
-      dy += 22.0f;
+  f32 y = kTop;
+  for (usize i = first; i < lines.size() && i < first + fit; ++i) {
+    const HubLine& l = lines[i];
+    if (i == cursor_) {
+      hud::rect(overlay, {left - 6.0f, y - 8.0f}, {right - left + 12.0f, kRowH - 6.0f}, {0.16f, 0.23f, 0.32f, 0.9f});
+      hud::text(overlay, ">", {left - 2.0f, y}, 2.0f, kPostBright);
+    }
+    hud::text(overlay, l.left, {left + 18.0f, y}, 2.0f, l.colour);
+    if (!l.sub.empty()) hud::text(overlay, upper(l.sub), {left + 18.0f, y + 20.0f}, 1.5f, l.subColour);
+    if (l.have >= 0 && l.need > 0) {
+      const f32 bw = 160.0f, bx = cx + 40.0f;
+      hud::rect(overlay, {bx, y + 6.0f}, {bw, 8.0f}, {0.12f, 0.15f, 0.20f, 0.9f});
+      hud::rect(overlay, {bx, y + 6.0f}, {bw * std::clamp(static_cast<f32>(l.have) / static_cast<f32>(l.need), 0.0f, 1.0f), 8.0f}, l.colour);
+      hud::text(overlay, std::format("{}/{}", l.have, l.need), {bx + bw + 10.0f, y + 4.0f}, 1.5f, l.colour);
+    }
+    if (l.pay.empty()) {
+      hud::text(overlay, l.right, {right - hud::textWidth(l.right, 1.7f), y + 4.0f}, 1.7f, l.rightColour);
+    } else {
+      hud::text(overlay, l.right, {right - hud::textWidth(l.right, 1.7f), y}, 1.7f, l.rightColour);
+      hud::text(overlay, l.pay, {right - hud::textWidth(l.pay, 1.4f), y + 22.0f}, 1.4f, {0.85f, 0.80f, 0.55f, 0.8f});
+    }
+    y += kRowH;
+  }
+
+  if (cursor_ < lines.size() && !lines[cursor_].detail.empty()) {
+    hud::rect(overlay, {left, screen.y - 150.0f}, {right - left, 2.0f}, {0.35f, 0.45f, 0.55f, 0.4f});
+    f32 dy = screen.y - 136.0f;
+    for (const std::string& l : hud::wrap(upper(lines[cursor_].detail), 1.6f, right - left)) {
+      if (dy > screen.y - 96.0f) break;
+      hud::text(overlay, l, {left, dy}, 1.6f, {0.72f, 0.80f, 0.90f, 0.92f});
+      dy += 20.0f;
     }
   }
-  if (!hubNote_.empty()) hud::text(overlay, hubNote_, {left + 24.0f, screen.y - top - 76.0f}, 2.0f, kWarn);
-  const char* keys = padTabs ? "UP DOWN  -  ENTER  -  TAB SWITCHES  -  Q OR ESCAPE LEAVES" : "UP DOWN  -  ENTER  -  Q OR ESCAPE LEAVES";
-  hud::text(overlay, keys, {left + 24.0f, screen.y - top - 40.0f}, 2.0f, kDim);
+  if (!hubNote_.empty()) hud::textCentred(overlay, hubNote_, cx, screen.y - 84.0f, 2.0f, {0.95f, 0.88f, 0.55f, 0.95f});
+  hud::textCentred(overlay,
+                   hubTabs_.size() > 1 ? "TAB OR LEFT RIGHT  SWITCH    UP DOWN  SELECT    ENTER  TAKE / TURN IN / BUY    ESC  LEAVE"
+                                       : "UP DOWN  SELECT    ENTER  TAKE / TURN IN / BUY    ESC  LEAVE",
+                   cx, screen.y - 44.0f, 1.7f, kPostDim);
+  hud::textCentred(overlay, "BOUNTIES COUNT ACROSS EVERY MISSION YOU FLY - COME BACK HERE TO BE PAID", cx, screen.y - 22.0f,
+                   1.4f, {0.62f, 0.80f, 0.95f, 0.8f});
 }
 
 // ------------------------------------------------------------------ bounties

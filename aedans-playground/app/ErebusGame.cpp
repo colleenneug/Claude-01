@@ -10,6 +10,7 @@
 #include "playground/render/Overlay.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cctype>
 #include <format>
 
@@ -446,6 +447,7 @@ void ErebusGame::fixedUpdate(const FixedStep& step, const platform::InputState& 
 void ErebusGame::update(const FrameTime& time, const platform::InputState& input) {
   for (Toast& t : toasts_) t.life -= static_cast<f32>(time.deltaSeconds);
   std::erase_if(toasts_, [](const Toast& t) { return t.life <= 0.0f; });
+  if (screen_ == Screen::Playing) promotionT_ = std::max(0.0f, promotionT_ - static_cast<f32>(time.deltaSeconds));
   if (coop_) {
     for (std::string& n : coop_->takeNotices()) toast(std::move(n));
     if (input.pressed(platform::Key::F2) && (screen_ == Screen::Playing || screen_ == Screen::Social)) {
@@ -474,6 +476,16 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
       if (!inMission_) {
         if (std::optional<std::string> id = place_->takeInteraction()) openTerminal(*id);
         refreshStationGuide();
+        // PLAYGROUND_OPEN_POST=<crew id> opens that crew member's post on
+        // arrival, for headless screenshots (the original's EREBUS_POST_SCRIPT).
+        if (!devPostOpened_) {
+          devPostOpened_ = true;
+          if (const char* id = std::getenv("PLAYGROUND_OPEN_POST"); id != nullptr) {
+            const std::string_view want(id);
+            if (want.starts_with("talk:")) openTerminal(std::string(want.substr(5)));  // as pressing E at them
+            else if (const erebus::CrewDef* crew = content_->crew(want)) openPost(*crew);
+          }
+        }
       }
       break;
     case Screen::Connecting:
@@ -484,6 +496,11 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
       break;
     case Screen::Debrief:
       if (pressedAny(input, {platform::Key::Enter, platform::Key::Space})) {
+        // A promotion is announced where you are standing, after (main.cpp).
+        if (!result_.promotedTo.empty()) {
+          promotedTo_ = result_.promotedTo;
+          promotionT_ = 6.0f;
+        }
         if (coop_) {  // the server has us at the hideout already
           screen_ = Screen::Playing;
           window_.setCursorCaptured(true);
@@ -586,8 +603,11 @@ bool ErebusGame::consumesEscape() const {
 
 void ErebusGame::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
   if (space_) space_->drawHud(overlay, screen);
-  else if (place_) place_->drawHud(overlay, screen);
-  if (screen_ != Screen::Playing) {
+  else if (place_ && screen_ != Screen::Hub) {  // a post has the screen to itself
+    place_->setTalking(screen_ == Screen::Talk);  // the conversation replaces the prompt and the keys
+    place_->drawHud(overlay, screen);
+  }
+  if (screen_ != Screen::Playing && screen_ != Screen::Hub && screen_ != Screen::Talk) {  // a post dims the screen itself
     // Over a place, a veil; with nothing behind, the night sky's colour.
     hud::rect(overlay, {0.0f, 0.0f}, screen, place_ || space_ ? glm::vec4(0.0f, 0.0f, 0.0f, 0.55f) : glm::vec4(0.03f, 0.035f, 0.05f, 1.0f));
   }
@@ -608,106 +628,181 @@ void ErebusGame::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
       }
       break;
   }
+  if (screen_ == Screen::Playing) drawPromotion(overlay, screen);
   drawToasts(overlay, screen);
 }
 
+// Hud::drawSlotSelect: three rows, the selected one lit with a caret,
+// chits, missions cleared and the equipped weapon on a used one.
 void ErebusGame::drawSlotSelect(render::OverlayList& overlay, glm::vec2 screen) const {
+  const glm::vec4 dim{0.58f, 0.64f, 0.72f, 0.9f};
+  const glm::vec4 bright{0.90f, 0.95f, 1.0f, 0.98f};
+  const glm::vec4 gold{0.95f, 0.85f, 0.35f, 0.98f};
+  const glm::vec4 live{0.45f, 0.95f, 0.6f, 0.98f};
+  const glm::vec4 warn{0.98f, 0.45f, 0.4f, 0.98f};
   const f32 cx = screen.x * 0.5f;
-  hud::textCentred(overlay, "EREBUS CRADLE", cx, 70.0f, 5.0f, kAccent);
-  hud::textCentred(overlay, "SELECT A RECORD", cx, 130.0f, 2.0f, kDim);
-  const f32 width = std::min(640.0f, screen.x - 48.0f), left = cx - width * 0.5f;
+  hud::textCentred(overlay, "EREBUS CRADLE", cx, 92.0f, 6.0f, bright);
+  hud::textCentred(overlay, "SELECT AN OPERATIVE RECORD", cx, 150.0f, 2.0f, dim);
+  const f32 x = std::max(60.0f, cx - 320.0f), w = std::min(640.0f, screen.x - 120.0f);
+  f32 y = 212.0f;
+  constexpr f32 kRowH = 96.0f;
   for (u32 i = 0; i < erebus::ProfileStore::kSlots; ++i) {
-    const f32 top = 180.0f + static_cast<f32>(i) * 96.0f;
-    panel(overlay, {left, top}, {width, 80.0f});
-    if (i == cursor_) hud::rect(overlay, {left, top}, {width, 80.0f}, {0.85f, 0.95f, 1.0f, 0.08f});
-    hud::text(overlay, std::format("{}", i + 1), {left + 18.0f, top + 22.0f}, 4.0f, i == cursor_ ? kAccent : kDim);
+    const bool sel = i == cursor_;
+    hud::rect(overlay, {x, y}, {w, kRowH - 14.0f}, sel ? glm::vec4(0.16f, 0.22f, 0.30f, 0.85f) : glm::vec4(0.10f, 0.12f, 0.15f, 0.7f));
+    hud::rect(overlay, {x, y}, {4.0f, kRowH - 14.0f}, sel ? bright : glm::vec4(0.3f, 0.35f, 0.4f, 0.8f));
+    if (sel) hud::text(overlay, ">", {x - 26.0f, y + 26.0f}, 2.6f, bright);
+    hud::text(overlay, std::format("SLOT {}", i + 1), {x + 22.0f, y + 14.0f}, 2.4f, sel ? bright : dim);
     const std::optional<erebus::Profile>& p = slots_[i];
     if (!p || p->classId.empty()) {
-      hud::text(overlay, "EMPTY - A NEW RECORD", {left + 70.0f, top + 28.0f}, 2.0f, kDim);
-      continue;
+      hud::text(overlay, "EMPTY - START A NEW RECORD", {x + 22.0f, y + 46.0f}, 2.0f, dim);
+    } else {
+      hud::text(overlay, std::format("{} CHITS", p->chits), {x + 22.0f, y + 46.0f}, 2.0f, gold);
+      hud::text(overlay, std::format("{} CLEARED", p->completedMissions.size()), {x + 200.0f, y + 46.0f}, 2.0f, live);
+      const erebus::WeaponDef* wd = p->equippedWeapon.empty() ? nullptr : content_->weapon(p->equippedWeapon);
+      const std::string weapon = wd != nullptr ? upper(wd->name) : upper(p->equippedWeapon);
+      if (!weapon.empty()) hud::text(overlay, weapon, {x + 380.0f, y + 46.0f}, 2.0f, dim);
     }
-    const erebus::ClassDef* doctrine = content_->playerClass(p->classId);
-    const i32 rank = content_->rankIndexForXp(p->xp);
-    const std::string rankName = rank >= 0 ? content_->ranks()[static_cast<usize>(rank)].name : std::string();
-    hud::text(overlay, upper(p->name), {left + 70.0f, top + 14.0f}, 3.0f, kAccent);
-    hud::text(overlay,
-              std::format("{}  {}  -  {} XP  -  {} CHITS  -  {} DONE", doctrine ? doctrine->name : upper(p->classId),
-                          upper(rankName), p->xp, p->chits, p->completedMissions.size()),
-              {left + 70.0f, top + 48.0f}, 2.0f, kDim);
+    y += kRowH;
   }
-  const f32 bottom = 180.0f + 3.0f * 96.0f + 20.0f;
   if (screen_ == Screen::ConfirmDelete) {
-    hud::textCentred(overlay, std::format("DELETE RECORD {}?  Y / N", cursor_ + 1), cx, bottom, 3.0f, kBad);
+    hud::textCentred(overlay, std::format("DELETE SLOT {}? Y TO CONFIRM, N TO CANCEL", cursor_ + 1), cx, screen.y - 108.0f,
+                     2.4f, warn);
   } else {
-    hud::textCentred(overlay, "1 2 3 OR UP DOWN AND ENTER  -  D DELETES  -  ESCAPE QUITS", cx, bottom, 2.0f, kDim);
+    hud::textCentred(overlay, "1 2 3 SELECT   ENTER CONTINUE   D DELETE", cx, screen.y - 108.0f, 2.0f, dim);
+    // This build's own: playing online, and who you are there.
     const std::string online = coopAddress_ ? std::format("ONLINE: {}:{}", coopAddress_->host, coopAddress_->port)
                                : onlineMode_ ? std::string("O  ONLINE - ON  (FINDS A GAME ON YOUR NETWORK, OR HOSTS ONE)")
                                              : std::string("O  ONLINE - OFF  (PLAY ALONE)");
-    hud::textCentred(overlay, online, cx, bottom + 30.0f, 2.0f, onlineMode_ || coopAddress_ ? kGood : kDim);
-    if (!account_.tag.empty()) hud::textCentred(overlay, "GAMER TAG  " + account_.tag, cx, bottom + 56.0f, 2.0f, kDim);
+    hud::textCentred(overlay, online, cx, screen.y - 78.0f, 1.7f, onlineMode_ || coopAddress_ ? live : dim);
+    if (!account_.tag.empty()) hud::textCentred(overlay, "GAMER TAG  " + account_.tag, cx, screen.y - 54.0f, 1.7f, dim);
   }
 }
 
+// Hud::drawCreate: three columns read against each other, the selected one
+// lit along its edge in its doctrine's colour.
 void ErebusGame::drawNewRecord(render::OverlayList& overlay, glm::vec2 screen) const {
-  const f32 cx = screen.x * 0.5f;
-  hud::textCentred(overlay, "NEW RECORD", cx, 70.0f, 4.0f, kAccent);
-  hud::textCentred(overlay, "CHOOSE A DOCTRINE. IT IS FOR GOOD.", cx, 120.0f, 2.0f, kDim);
+  const glm::vec4 dim{0.58f, 0.64f, 0.72f, 0.9f};
+  const glm::vec4 bright{0.90f, 0.95f, 1.0f, 0.98f};
+  const f32 x = 64.0f;
+  hud::text(overlay, "RECOVERY DIVISION", {x, 46.0f}, 2.0f, dim);
+  hud::text(overlay, "SELECT A DOCTRINE", {x, 72.0f}, 4.2f, bright);
+  hud::rect(overlay, {x, 126.0f}, {screen.x - 128.0f, 2.0f}, {0.35f, 0.45f, 0.55f, 0.5f});
   const std::vector<erebus::ClassDef>& classes = content_->classes();
-  const f32 cardW = std::min(300.0f, (screen.x - 64.0f) / static_cast<f32>(std::max<usize>(1, classes.size())) - 16.0f);
-  const f32 total = static_cast<f32>(classes.size()) * (cardW + 16.0f) - 16.0f;
+  if (classes.empty()) {
+    hud::textCentred(overlay, "NO DOCTRINES IN CONTENT/CLASSES", screen.x * 0.5f, screen.y * 0.5f, 2.4f, bright);
+    return;
+  }
+  const auto n = static_cast<f32>(classes.size());
+  constexpr f32 kGap = 24.0f;
+  const f32 colW = (screen.x - 128.0f - kGap * (n - 1.0f)) / n;
+  auto wrapped = [&](f32 left, f32 top, f32 width, const std::string& text, f32 scale, glm::vec4 colour, f32 lineH) {
+    for (const std::string& line : hud::wrap(upper(text), scale, width)) {
+      hud::text(overlay, line, {left, top}, scale, colour);
+      top += lineH;
+    }
+    return top;
+  };
   for (usize i = 0; i < classes.size(); ++i) {
     const erebus::ClassDef& c = classes[i];
-    const f32 left = cx - total * 0.5f + static_cast<f32>(i) * (cardW + 16.0f), top = 170.0f;
-    panel(overlay, {left, top}, {cardW, 300.0f});
+    const f32 cx = x + static_cast<f32>(i) * (colW + kGap);
     const bool on = i == cursor_;
-    if (on) hud::rect(overlay, {left, top}, {cardW, 300.0f}, glm::vec4(c.accent, 0.12f));
-    hud::text(overlay, std::format("{}  {}", i + 1, c.name), {left + 16.0f, top + 16.0f}, 3.0f,
-              on ? glm::vec4(c.accent, 1.0f) : kDim);
-    hud::text(overlay, upper(c.role), {left + 16.0f, top + 52.0f}, 2.0f, kDim);
-    f32 y = top + 84.0f;
-    for (const std::string& line : hud::wrap(upper(c.tagline), 2.0f, cardW - 32.0f)) {
-      hud::text(overlay, line, {left + 16.0f, y}, 2.0f, kAccent);
-      y += 20.0f;
-    }
-    y += 10.0f;
+    hud::rect(overlay, {cx, 152.0f}, {colW, screen.y - 240.0f},
+              on ? glm::vec4(0.13f, 0.17f, 0.23f, 0.9f) : glm::vec4(0.07f, 0.08f, 0.11f, 0.7f));
+    hud::rect(overlay, {cx, 152.0f}, {on ? 5.0f : 2.0f, screen.y - 240.0f}, glm::vec4(c.accent, on ? 0.95f : 0.35f));
+    f32 ty = 174.0f;
+    hud::text(overlay, std::format("[{}]", i + 1), {cx + 18.0f, ty}, 1.8f, dim);
+    hud::text(overlay, upper(c.name), {cx + 60.0f, ty - 4.0f}, 3.0f, glm::vec4(c.accent, on ? 1.0f : 0.75f));
+    ty += 34.0f;
+    hud::text(overlay, upper(c.role), {cx + 18.0f, ty}, 1.7f, dim);
+    ty += 28.0f;
+    ty = wrapped(cx + 18.0f, ty, colW - 36.0f, c.tagline, 1.7f, {0.80f, 0.86f, 0.93f, on ? 0.95f : 0.6f}, 20.0f);
+    ty += 18.0f;
+    const glm::vec4 lit(c.accent, on ? 0.95f : 0.6f);
+    const glm::vec4 body{0.72f, 0.78f, 0.86f, on ? 0.9f : 0.55f};
+    hud::text(overlay, "ISSUED", {cx + 18.0f, ty}, 1.5f, dim);
+    ty += 20.0f;
     const erebus::WeaponDef* w = content_->weapon(c.weaponId);
-    hud::text(overlay, std::format("INTEGRITY {}", static_cast<i32>(c.hp)), {left + 16.0f, y}, 2.0f, kDim);
-    hud::text(overlay, std::format("ARMOUR {}%", static_cast<i32>(c.damageReduction * 100.0f)), {left + 16.0f, y + 22.0f}, 2.0f, kDim);
-    hud::text(overlay, w ? upper(w->name) : upper(c.weaponId), {left + 16.0f, y + 44.0f}, 2.0f, kDim);
-    hud::text(overlay, upper(c.abilityName), {left + 16.0f, y + 66.0f}, 2.0f, kDim);
+    hud::text(overlay, upper(w != nullptr ? w->name : c.weaponId), {cx + 18.0f, ty}, 2.2f, lit);
+    ty += 30.0f;
+    hud::text(overlay, "ABILITY", {cx + 18.0f, ty}, 1.5f, dim);
+    ty += 20.0f;
+    hud::text(overlay, upper(c.abilityName), {cx + 18.0f, ty}, 2.0f, lit);
+    ty += 24.0f;
+    ty = wrapped(cx + 18.0f, ty, colW - 36.0f, c.abilityDesc, 1.5f, body, 18.0f);
+    ty += 18.0f;
+    hud::text(overlay, "PASSIVE", {cx + 18.0f, ty}, 1.5f, dim);
+    ty += 20.0f;
+    hud::text(overlay, upper(c.perkName), {cx + 18.0f, ty}, 2.0f, lit);
+    ty += 24.0f;
+    wrapped(cx + 18.0f, ty, colW - 36.0f, c.perk, 1.5f, body, 18.0f);
   }
-  hud::textCentred(overlay, "1 2 3 OR LEFT RIGHT  -  ENTER CHOOSES  -  ESCAPE BACK", cx, 500.0f, 2.0f, kDim);
+  hud::textCentred(overlay, "1 2 3 OR LEFT RIGHT SELECT   ENTER CONFIRM   ESC BACK", screen.x * 0.5f, screen.y - 58.0f, 2.0f,
+                   dim);
 }
 
+// Hud::draw's end of a mission: the screen tinted green or red, a dark band
+// across the middle with the verdict, the experience under it, then what
+// else came of it, and the key to go back.
 void ErebusGame::drawDebrief(render::OverlayList& overlay, glm::vec2 screen) const {
-  const f32 cx = screen.x * 0.5f, width = std::min(560.0f, screen.x - 48.0f), left = cx - width * 0.5f;
-  const erebus::MissionDef* m = content_->mission(result_.missionId);
-  panel(overlay, {left, 120.0f}, {width, 320.0f});
-  hud::textCentred(overlay, result_.completed ? "MISSION COMPLETE" : leftEarly_ ? "LEFT THE MISSION" : "MISSION FAILED",
-                   cx, 140.0f, 4.0f, result_.completed ? kGood : leftEarly_ ? kWarn : kBad);
-  if (m != nullptr) hud::textCentred(overlay, m->name, cx, 190.0f, 3.0f, kAccent);
-  f32 y = 240.0f;
+  const f32 cx = screen.x * 0.5f, cy = screen.y * 0.5f;
+  const bool won = result_.completed;
+  const glm::vec4 dim{0.62f, 0.68f, 0.74f, 0.85f};
+  hud::rect(overlay, {0.0f, 0.0f}, screen,
+            won ? glm::vec4(0.15f, 0.5f, 0.3f, 0.18f) : leftEarly_ ? glm::vec4(0.4f, 0.3f, 0.1f, 0.2f) : glm::vec4(0.5f, 0.1f, 0.1f, 0.22f));
+  const glm::vec4 banner = won ? glm::vec4(0.6f, 1.0f, 0.75f, 0.98f)
+                           : leftEarly_ ? glm::vec4(1.0f, 0.82f, 0.45f, 0.98f)
+                                        : glm::vec4(1.0f, 0.55f, 0.5f, 0.98f);
+  hud::rect(overlay, {0.0f, cy - 46.0f}, {screen.x, 92.0f}, {0.0f, 0.0f, 0.0f, 0.5f});
+  hud::textCentred(overlay, won ? "MISSION COMPLETE" : leftEarly_ ? "LEFT THE MISSION" : "MISSION FAILED", cx, cy - 28.0f, 5.0f, banner);
+  hud::textCentred(overlay, std::format("+{} XP", result_.xp), cx, cy + 18.0f, 2.4f, {0.62f, 0.88f, 1.0f, 0.98f});
+  f32 y = cy + 70.0f;
   auto line = [&](const std::string& text, glm::vec4 colour) {
-    hud::textCentred(overlay, text, cx, y, 2.0f, colour);
-    y += 28.0f;
+    hud::textCentred(overlay, text, cx, y, 1.8f, colour);
+    y += 24.0f;
   };
-  line(std::format("CYBERS DOWN  {}", result_.kills), kAccent);
-  line(std::format("+{} XP", result_.xp), kAccent);
-  if (result_.chits > 0) line(std::format("+{} CHITS", result_.chits), kGood);
+  if (const erebus::MissionDef* m = content_->mission(result_.missionId)) line(upper(m->name), dim);
+  line(std::format("CYBERS DOWN  {}", result_.kills), dim);
+  if (result_.chits > 0) line(std::format("+{} CHITS", result_.chits), {0.95f, 0.85f, 0.35f, 0.95f});
   for (const std::string& id : result_.weapons) {
     const erebus::WeaponDef* w = content_->weapon(id);
     line(std::format("NEW WEAPON - {}", w ? upper(w->name) : upper(id)), kWarn);
   }
-  if (!result_.promotedTo.empty()) line(std::format("PROMOTED - {}", upper(result_.promotedTo)), kGood);
-  if (!result_.shipIssued.empty()) line(std::format("SHIP ISSUED - {}. THE AIRLOCK IS OPEN", upper(result_.shipIssued)), kGood);
+  if (!result_.shipIssued.empty()) line(std::format("SHIP ISSUED - {} - THE AIRLOCK ON DECK A IS OPEN", upper(result_.shipIssued)), kGood);
   for (const std::string& id : bountiesReady_) {
     const erebus::BountyDef* b = content_->bounty(id);
     const erebus::CrewDef* who = b != nullptr ? content_->crew(b->giver) : nullptr;
-    line(std::format("BOUNTY READY - {}{}", b ? upper(b->name) : upper(id), who ? " - SEE " + who->name : std::string()), kGood);
+    line(std::format("BOUNTY READY - {}{}", b ? upper(b->name) : upper(id), who ? " - SEE " + who->name : std::string()),
+         {0.98f, 0.86f, 0.40f, 0.98f});
   }
-  hud::textCentred(overlay, "ENTER TO CONTINUE", cx, 410.0f, 2.0f, kDim);
+  hud::textCentred(overlay, "PRESS ENTER TO RETURN", cx, std::max(y + 16.0f, screen.y - 60.0f), 2.0f, dim);
 }
 
+// Hud::drawPromotion: a band across the upper screen for six seconds, the
+// new rank large, what it opens and the stipend it paid; the last second fades.
+void ErebusGame::drawPromotion(render::OverlayList& overlay, glm::vec2 screen) const {
+  if (promotionT_ <= 0.0f || promotedTo_.empty()) return;
+  const f32 a = std::clamp(promotionT_, 0.0f, 1.0f);
+  const f32 cx = screen.x * 0.5f, top = screen.y * 0.14f;
+  hud::rect(overlay, {0.0f, top}, {screen.x, 132.0f}, {0.02f, 0.05f, 0.08f, 0.82f * a});
+  hud::rect(overlay, {0.0f, top}, {screen.x, 2.0f}, {0.40f, 0.78f, 1.0f, 0.95f * a});
+  hud::rect(overlay, {0.0f, top + 130.0f}, {screen.x, 2.0f}, {0.40f, 0.78f, 1.0f, 0.95f * a});
+  hud::textCentred(overlay, "PROMOTED", cx, top + 18.0f, 2.0f, {0.62f, 0.88f, 1.0f, 0.9f * a});
+  hud::textCentred(overlay, upper(promotedTo_), cx, top + 44.0f, 5.0f, {0.95f, 0.98f, 1.0f, 0.98f * a});
+  const erebus::RankDef* rank = nullptr;
+  for (const erebus::RankDef& r : content_->ranks()) {
+    if (r.name == promotedTo_ || r.id == promotedTo_) rank = &r;
+  }
+  if (rank != nullptr && !rank->unlock.empty()) {
+    f32 y = top + 92.0f;
+    for (const std::string& l : hud::wrap(upper(rank->unlock), 1.7f, screen.x * 0.7f)) {
+      hud::textCentred(overlay, l, cx, y, 1.7f, {0.70f, 0.80f, 0.90f, 0.9f * a});
+      y += 22.0f;
+    }
+  }
+  if (rank != nullptr && rank->stipend > 0) {
+    hud::textCentred(overlay, std::format("+{} CHITS", rank->stipend), cx, top + 114.0f, 1.8f, {0.95f, 0.85f, 0.35f, 0.95f * a});
+  }
+}
 
 void ErebusGame::drawNotice(render::OverlayList& overlay, glm::vec2 screen) const {
   const f32 cx = screen.x * 0.5f, width = std::min(620.0f, screen.x - 48.0f), left = cx - width * 0.5f;

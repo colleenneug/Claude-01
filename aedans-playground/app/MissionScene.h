@@ -102,6 +102,7 @@ class MissionScene final : public Scene {
     bool canUndock = true;                  // a ship through the airlock
   };
   void setStationGuide(StationGuide guide) { stationGuide_ = std::move(guide); }
+  void setTalking(bool talking) noexcept { talking_ = talking; }
   [[nodiscard]] bool consumesEscape() const override;
 
   // Over: complete and its closing scene done, or failed and the news read.
@@ -199,6 +200,7 @@ class MissionScene final : public Scene {
   ViewModelMeshes viewModel_;  // also the unit shapes the figures are built from (Figures.h)
   StationCrew crew_;           // a station's people: at posts, walking, standing about
   StationGuide stationGuide_;
+  bool talking_ = false;
   // The other players' strides and muzzle flashes (Figures.h OperativeLook).
   std::vector<f32> walk_, fired_;
   std::vector<u32> lastShots_;
