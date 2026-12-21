@@ -176,6 +176,7 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
                                        .drag = 2.5f, .startSize = 0.25f, .endSize = 1.0f,
                                        .startColour = {0.03f, 0.02f, 0.05f, 0.55f},
                                        .endColour = {0.02f, 0.02f, 0.03f, 0.0f}, .fadeIn = 0.1f, .fadeOut = 0.7f});
+  makeBreachEmitters();
   if (site.station) {
     const std::string& layout = world_->mission().layout;
     const std::vector<const erebus::CrewDef*> crew = world_->content().crewAt(layout);
@@ -346,7 +347,8 @@ void MissionScene::handleEvents(u64 tick) {
           ++abilitiesUsed_;
           switch (world_->operative(local_).ability) {
             case erebus::AbilityKind::Barrier: sfx(erebus::Sfx::AbilityBarrier); break;
-            case erebus::AbilityKind::Breach: sfx(erebus::Sfx::AbilityBreach); break;
+            // SYSTEMS BREACH: the gauntlet wakes (the burst is where the disc goes off).
+            case erebus::AbilityKind::Breach: sfx(erebus::Sfx::UiSelect, 0.7f, 0.85f); break;
             case erebus::AbilityKind::Phase: sfx(erebus::Sfx::AbilityPhase); break;
           }
         }
@@ -493,6 +495,7 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
       phaseLegSeen_[i] = reached;
     }
   }
+  updateBreach(dt);
   muzzle_ = std::max(0.0f, muzzle_ - dt * 12.0f);
   {
     // Down the sights while the right button is held (main.cpp: eased at 10/s);
@@ -669,7 +672,10 @@ void MissionScene::update(const FrameTime& time, const platform::InputState& inp
 bool MissionScene::consumesEscape() const { return cutscene_.active() || window_.cursorCaptured() || leaveConfirm_; }
 
 glm::vec3 MissionScene::lookDirection() const noexcept {
-  const f32 yaw = glm::radians(yawDegrees_), pitch = glm::radians(phasePitchDegrees());
+  // SYSTEMS BREACH turns the view down and right, to the gauntlet, on top of
+  // where you look (the throw goes where you look, not where the view is).
+  const glm::vec2 breach = breachViewDegrees();
+  const f32 yaw = glm::radians(yawDegrees_ + breach.x), pitch = glm::radians(phasePitchDegrees() - breach.y);
   return glm::normalize(
       glm::vec3(std::cos(yaw) * std::cos(pitch), std::sin(pitch), std::sin(yaw) * std::cos(pitch)));
 }
@@ -785,7 +791,8 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   // where nobody walks round armed).
   if (const erebus::Operative& me = world_->operative(local_);
       !world_->site().station && !cutscene_.active() && me.up() && !scoped() && me.weapon() != nullptr &&
-      me.weapon()->def != nullptr && !me.phase.active() && phaseView_ <= 0.0f) {
+      me.weapon()->def != nullptr && !me.phase.active() && phaseView_ <= 0.0f && !me.breach.handsBusy() &&
+      breachLower_ <= 0.0f) {
     const erebus::Weapon& gun = *me.weapon();
     ViewModelPose vm;
     vm.eye = pose.position;
@@ -815,6 +822,7 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   }
   extractCombat(frame, blend);
   extractPhase(frame);
+  extractBreach(frame, pose);
 }
 
 // PHASE STEP: while it is drawn, the right arm, its gauntlet and the

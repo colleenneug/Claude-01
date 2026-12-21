@@ -8,7 +8,7 @@
 //     collect, destroy, champion, sequence) and every boss;
 //   - an arena ends when its waves are down and its boss has come and fallen;
 //   - the three field abilities: the barrier soaks hits before health, the
-//     breach stuns what is near, the phase step moves you and primes a headshot;
+//     breach is keyed, thrown and stuns what is near where it lands, the phase step moves you and primes a headshot;
 //   - loot: a kill drops a field weapon you do not own, you pick it up, and
 //     whatever is left on the floor at the end is swept up for you.
 
@@ -258,21 +258,60 @@ TEST_CASE("the field abilities: barrier, breach and phase step") {
     world->step(kDt, press);
     CHECK(me.note == "AEGIS BARRIER");
   }
-  SUBCASE("SYSTEMS BREACH: everything near stops where it is") {
+  SUBCASE("SYSTEMS BREACH: keyed on the gauntlet, thrown, and what is near where it lands stops") {
     Loadout l = sturdy();
     l.ability = AbilityKind::Breach;
     l.abilityName = "SYSTEMS BREACH";
     auto world = make(*range, l);
     world->start();
-    // Wake the nearest Cyber by bringing it next to us.
+    // Stand 6 m short of the nearest Cyber, looking straight at it (+x).
     const i32 nearest = nearestHostile(*world, world->playerFeet());
     REQUIRE(nearest >= 0);
-    world->teleport(world->hostiles()[static_cast<usize>(nearest)].pos + glm::vec3(2.0f, 0.0f, 0.0f));
-    world->step(kDt, PlayerCommand{});
-    world->step(kDt, press);
-    CHECK(world->operative(0).note.starts_with("SYSTEMS BREACH - "));
     const Hostile& h = world->hostiles()[static_cast<usize>(nearest)];
-    CHECK((h.asleep() || h.stunT > 3.0f));
+    world->teleport(glm::vec3(h.pos.x - 6.0f, world->playerFeet().y, h.pos.z));
+    world->step(kDt, PlayerCommand{});
+    const Operative& me = world->operative(0);
+    world->step(kDt, press);
+    CHECK(me.note == "SYSTEMS BREACH");
+    CHECK(me.breach.stage == BreachStage::Hand);
+    // While the hands are busy keying the code: no guns.
+    REQUIRE(me.weapon() != nullptr);
+    const i32 mag = me.weapon()->ammoInMag;
+    const int handSteps = static_cast<int>(kBreach.handSeconds() / kDt) - 3;
+    for (int i = 0; i < handSteps; ++i) world->step(kDt, PlayerCommand{.fire = (i % 2) == 0});
+    CHECK(me.breach.stage == BreachStage::Hand);
+    CHECK(me.weapon()->ammoInMag == mag);
+    // Then it is thrown, flies, and goes off.
+    for (int i = 0; i < 20 && me.breach.stage == BreachStage::Hand; ++i) world->step(kDt, PlayerCommand{});
+    CHECK(me.breach.stage == BreachStage::Flight);
+    for (int i = 0; i < 400 && me.breach.stage == BreachStage::Flight; ++i) world->step(kDt, PlayerCommand{});
+    CHECK(me.breach.stage == BreachStage::Burst);
+    CHECK(glm::length(me.breach.disc - world->playerFeet()) > 2.0f);  // it went out, not off in the hand
+    CHECK(me.note.starts_with("SYSTEMS BREACH - "));
+    CHECK((h.asleep() || h.stunT > kBreach.stunSeconds - 0.5f));
+    // The burst fades and it is over; the guns are back.
+    for (int i = 0; i < 200 && me.breach.active(); ++i) world->step(kDt, PlayerCommand{});
+    CHECK_FALSE(me.breach.active());
+  }
+  SUBCASE("SYSTEMS BREACH: a Cyber far from where it lands is not stunned") {
+    Loadout l = sturdy();
+    l.ability = AbilityKind::Breach;
+    l.abilityName = "SYSTEMS BREACH";
+    auto world = make(*range, l);
+    world->start();
+    const i32 nearest = nearestHostile(*world, world->playerFeet());
+    REQUIRE(nearest >= 0);
+    const Hostile& h = world->hostiles()[static_cast<usize>(nearest)];
+    // Stand next to it and throw the other way, as far as the disc will go.
+    world->teleport(glm::vec3(h.pos.x + 2.0f, world->playerFeet().y, h.pos.z));
+    world->step(kDt, PlayerCommand{});
+    const Operative& me = world->operative(0);
+    world->step(kDt, PlayerCommand{.yaw = 0.0f, .pitch = 0.3f, .ability = true});
+    for (int i = 0; i < 900 && me.breach.stage != BreachStage::Burst; ++i) {
+      world->step(kDt, PlayerCommand{.yaw = 0.0f, .pitch = 0.3f});
+    }
+    REQUIRE(me.breach.stage == BreachStage::Burst);
+    if (!h.asleep() && glm::length(h.bodyCentre() - me.breach.disc) > kBreach.stunRadius) CHECK(h.stunT < 0.5f);
   }
   SUBCASE("PHASE STEP: the zigzag is drawn standing still, untouchable, then run") {
     auto world = make(*range);  // the default loadout's ability

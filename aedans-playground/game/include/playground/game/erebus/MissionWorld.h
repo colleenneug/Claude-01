@@ -49,7 +49,11 @@
 //
 //  THE FIELD ABILITY (Q or E; Game::useAbility), the doctrine's, on its
 //  cooldown: AEGIS BARRIER (60 points of shield that soak hits first),
-//  SYSTEMS BREACH (everything within 13 m stunned 3.2 s, a boss 1.2 s) or
+//  SYSTEMS BREACH (the Oracle's: the view turns to the right hand, the
+//  left forefinger keys a code on the gauntlet's screen, the hand turns palm
+//  up and a disc rises out of the glove; the left hand takes it and flicks
+//  it out where you look, and where it goes off every Cyber near stands
+//  stunned. Its numbers are kBreach, below) or
 //  PHASE STEP (the Wraith's: the view tips up and the right finger draws a
 //  zigzag, up-right, up-left, up-right; the view levels, goes to third
 //  person and the Wraith teleports to each corner of the zigzag on the
@@ -187,6 +191,60 @@ struct PhaseRun {
   }
 };
 
+// SYSTEMS BREACH's numbers, all in one place to tune. The world runs the
+// hand (keying the code, the disc coming out, the throw), the disc's flight
+// and the burst that stuns; the scene (app/MissionScene) turns the view to
+// the right hand and draws both arms, the gauntlet's screen and the disc,
+// all from these same numbers.
+struct BreachTuning {
+  // The hand: the right forearm comes up, back of the hand to you, and the
+  // view turns to it; the left forefinger keys the code on the gauntlet's
+  // screen; the hand turns palm up and the disc rises out of the glove; the
+  // left hand takes it and flicks it out where you look.
+  f32 raiseSeconds = 0.28f;
+  f32 keySeconds = 0.16f;     // each key pressed
+  i32 keys = 4;               // how many digits the code has
+  f32 turnSeconds = 0.26f;    // the hand turning palm up
+  f32 popSeconds = 0.22f;     // the disc rising out of the palm
+  f32 grabSeconds = 0.18f;    // the left hand closing on it
+  f32 flickSeconds = 0.14f;   // the flick; the disc leaves at its end
+  f32 lowerSeconds = 0.22f;   // the arms going down after (the scene's; the guns come back at the throw)
+  f32 viewRightDegrees = 13.0f;  // how far the view turns toward the right hand
+  f32 viewDownDegrees = 16.0f;   // and down to it
+  // The disc in flight: thrown along the look, with a little lift, falling
+  // as a thrown thing does; it goes off on what it touches, near a Cyber,
+  // or when it has flown this long.
+  f32 throwSpeed = 24.0f;     // metres a second
+  f32 throwLift = 2.5f;       // metres a second up, added
+  f32 gravity = 9.0f;         // metres a second squared
+  f32 maxFlightSeconds = 1.6f;
+  // The burst: every Cyber within stunRadius of where it went off stands
+  // still, unable to attack, for stunSeconds (a boss stunBossSeconds).
+  f32 stunRadius = 7.0f;      // metres
+  f32 stunSeconds = 3.5f;
+  f32 stunBossSeconds = 1.2f;
+  f32 burstSeconds = 0.7f;    // the scene's flash and ring
+  bool walkWhileKeying = true;  // the legs keep going; only the hands are busy
+  [[nodiscard]] constexpr f32 typeEnd() const noexcept { return raiseSeconds + keySeconds * static_cast<f32>(keys); }
+  [[nodiscard]] constexpr f32 turnEnd() const noexcept { return typeEnd() + turnSeconds; }
+  [[nodiscard]] constexpr f32 popEnd() const noexcept { return turnEnd() + popSeconds; }
+  [[nodiscard]] constexpr f32 grabEnd() const noexcept { return popEnd() + grabSeconds; }
+  [[nodiscard]] constexpr f32 handSeconds() const noexcept { return grabEnd() + flickSeconds; }
+};
+inline constexpr BreachTuning kBreach{};
+
+// Where a player's SYSTEMS BREACH is (Operative::breach).
+enum class BreachStage : u8 { None, Hand, Flight, Burst };
+struct BreachRun {
+  BreachStage stage = BreachStage::None;
+  f32 t = 0.0f;              // seconds into the stage
+  glm::vec3 disc{0.0f};      // Flight: where the disc is; Burst: where it went off
+  glm::vec3 discVel{0.0f};   // Flight
+  i32 caught = 0;            // Burst: what it stunned
+  [[nodiscard]] bool active() const noexcept { return stage != BreachStage::None; }
+  [[nodiscard]] bool handsBusy() const noexcept { return stage == BreachStage::Hand; }
+};
+
 // Seconds on the ground before the trauma harness stands you up.
 inline constexpr f32 kDownSeconds = 2.6f;
 
@@ -267,6 +325,7 @@ struct Operative {
   f32 abilityCool = 0.0f, abilityCooldown = 10.0f;  // seconds left, and the full wait
   bool abilityWas = false;            // the ability is a press, not a hold
   PhaseRun phase;                     // PHASE STEP, while it runs
+  BreachRun breach;                   // SYSTEMS BREACH, while it runs
   i32 lootTierCap = 1;
   std::vector<std::string> ownedWeapons;  // owned before the mission (no loot of these)
   std::vector<std::string> found;         // loot picked up (or swept up at the end)
@@ -326,6 +385,11 @@ struct WorldSnapshot {
     f32 phaseT = 0.0f, phaseYaw = 0.0f;
     u8 phaseLeg = 0;
     std::array<glm::vec3, 4> phasePath{};
+    // SYSTEMS BREACH, while it runs (the rest only when the stage is not None).
+    BreachStage breachStage = BreachStage::None;
+    f32 breachT = 0.0f;
+    glm::vec3 breachDisc{0.0f}, breachDiscVel{0.0f};
+    i32 breachCaught = 0;
     i32 harnessLeft = 0;
     bool out = false;
     i32 active = -1;
@@ -599,6 +663,8 @@ class MissionWorld {
   void phaseBlink(usize player);
   void phaseStrike(usize player, glm::vec3 from, glm::vec3 to);
   void endPhase(usize player);
+  void updateBreach(f32 dt);
+  void breachBurst(usize player);
   void maybeDropWeapon(const Hostile& h, usize byPlayer);
   usize addHostile(const EnemyType& type, glm::vec3 at, std::string group, std::string wakeOn = {},
                    bool boss = false, f32 hpMult = 1.0f);

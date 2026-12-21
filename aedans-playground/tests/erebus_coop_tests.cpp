@@ -180,6 +180,26 @@ TEST_CASE("co-op messages come back off the wire as they went on") {
   CHECK(back.phasePath == wraith.phasePath);
   CHECK(back.name == "TWO");  // and what follows it still reads right
 
+  // An Oracle's SYSTEMS BREACH disc in flight: the run travels with it too.
+  WorldSnapshot breaching = snap;
+  WorldSnapshot::Op& oracle = breaching.operatives[0];
+  oracle.breachStage = BreachStage::Flight;
+  oracle.breachT = 0.12f;
+  oracle.breachDisc = glm::vec3(4.0f, 1.6f, -2.0f);
+  oracle.breachDiscVel = glm::vec3(22.0f, 1.5f, 3.0f);
+  oracle.breachCaught = 2;
+  const auto b = coop::decodeSnapshot(coop::encode(coop::Snapshot{.placeSerial = 4, .world = breaching}));
+  REQUIRE(b);
+  const WorldSnapshot::Op& thrown = b->world.operatives[0];
+  CHECK(thrown.breachStage == BreachStage::Flight);
+  CHECK(thrown.breachT == 0.12f);
+  CHECK(thrown.breachDisc == oracle.breachDisc);
+  CHECK(thrown.breachDiscVel == oracle.breachDiscVel);
+  CHECK(thrown.breachCaught == 2);
+  CHECK(thrown.harnessLeft == oracle.harnessLeft);  // and what follows it still reads right
+  CHECK(b->world.operatives[1].name == "TWO");
+  CHECK(s->world.operatives[0].breachStage == BreachStage::None);
+
   // Cut short anywhere, or read as another kind: refused.
   for (usize cut : {usize{1}, bytes.size() / 2, bytes.size() - 1}) {
     CHECK_FALSE(coop::decodeSnapshot(std::span(bytes).first(cut)));

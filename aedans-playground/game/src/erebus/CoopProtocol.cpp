@@ -143,13 +143,21 @@ void writeOp(net::BitWriter& out, const WorldSnapshot::Op& o) {
   out.writeF32(o.overshieldMax);
   out.writeF32(o.abilityCool);
   out.writeBool(o.primed);
-  // PHASE STEP: only while it runs does the rest of it go out.
+  // PHASE STEP: only while it runs does the rest of it go out (SYSTEMS
+  // BREACH the same, after it).
   out.writeU8(static_cast<u8>(o.phaseStage));
   if (o.phaseStage != PhaseStage::None) {
     out.writeF32(o.phaseT);
     out.writeF32(o.phaseYaw);
     out.writeU8(o.phaseLeg);
     for (const glm::vec3& corner : o.phasePath) writeVec3(out, corner);
+  }
+  out.writeU8(static_cast<u8>(o.breachStage));
+  if (o.breachStage != BreachStage::None) {
+    out.writeF32(o.breachT);
+    writeVec3(out, o.breachDisc);
+    writeVec3(out, o.breachDiscVel);
+    out.writeI32(o.breachCaught);
   }
   out.writeI32(o.harnessLeft);
   out.writeBool(o.out);
@@ -196,6 +204,15 @@ std::optional<WorldSnapshot::Op> readOp(net::BitReader& in) {
     o.phaseYaw = in.readF32();
     o.phaseLeg = std::min<u8>(in.readU8(), 3);  // corners reached: never past the last
     for (glm::vec3& corner : o.phasePath) corner = readVec3(in);
+  }
+  // SYSTEMS BREACH: likewise, only while it runs.
+  const u8 breach = in.readU8();
+  o.breachStage = breach <= static_cast<u8>(BreachStage::Burst) ? static_cast<BreachStage>(breach) : BreachStage::None;
+  if (breach != static_cast<u8>(BreachStage::None)) {
+    o.breachT = in.readF32();
+    o.breachDisc = readVec3(in);
+    o.breachDiscVel = readVec3(in);
+    o.breachCaught = in.readI32();
   }
   o.harnessLeft = in.readI32();
   o.out = in.readBool();
