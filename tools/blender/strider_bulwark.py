@@ -61,6 +61,12 @@ def hermite(ts, vs, t):
     return h00 * vs[i] + h10 * h * tan(i) + h01 * vs[i + 1] + h11 * h * tan(i + 1)
 
 
+def soft(*pts):
+    """Like a list of control points, but flowing smoothly through them."""
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return lambda x: float(hermite(xs, ys, x))
+
+
 def curve(v):
     """Turn a number, a callable or [(x, value), ...] control points into f(x)."""
     if callable(v):
@@ -226,6 +232,7 @@ class Mesh:
         self.wear, self.w = [], []
         self.mats = []
         self.density = 1.0
+        self.fine = 1.0                             # < 1 spends more polygons on every plate
 
     def add(self, verts, faces, uvs, mat, bone, wear=None, mirror=False, canvas=None):
         """uvs: per-face corner uvs in metres.
@@ -355,6 +362,7 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
         return max(1e-3, sum(np.linalg.norm(pts[i + 1] - pts[i]) for i in range(12)))
 
     La, Lb = max(length(x, True) for x in (0.2, 0.5, 0.8)), max(length(x, False) for x in (0.2, 0.5, 0.8))
+    step *= M.fine
     A, B = _rows(La, bev, step, ea), _rows(Lb, bev, step, eb)
     na, nb = len(A), len(B)
     top, low, wear, uv = [], [], [], []
@@ -370,7 +378,7 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             low.append(p + n * off)
             wear.append(0.0)
             uv.append((b * Lb, a * La))
-    can = CANVASES.new(s, tu, La, Lb, (t0, t1, u0, u1), art or art_plain, "R" if mirror == "R" else mirror and sided, seed) if CANVASES.on else None
+    can = CANVASES.new(s, tu, La, Lb, (t0, t1, u0, u1), art or art_plain, "R" if mirror == "R" else mirror and sided, seed, A, B) if CANVASES.on else None
     idx = lambda i, j: i * nb + j
     F, V, D = [], [], []
     pix = lambda p: CANVASES.pixel(p[0], p[1], Lb, La)
@@ -402,7 +410,7 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
                 a = min(max(A[r[0]], lip / La), 1 - lip / La) if lip / La < 0.5 else 0.5
                 b = min(max(B[r[1]], lip / Lb), 1 - lip / Lb) if lip / Lb < 0.5 else 0.5
                 t, u = tu(a, b)
-                p, e, w = s.P(t, u) + s.N(t, u) * (off + min(th * 0.25, 0.002)), outward(*r, th + lip), 0.0
+                p, e, w = s.P(t, u) + s.N(t, u) * (off + min(th * 0.25, 0.002)), outward(*r, th + lip * 0.4), 0.0
             cur.append(len(verts))
             verts.append(p)
             wear.append(w)
@@ -1051,7 +1059,7 @@ def heal(img, ok):
     return np.where(ok[..., None], img, low.repeat(2, 0).repeat(2, 1))
 
 
-def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024)):
+def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024), sharpen=0.7):
     """Bake to one PBR set. parts: [(game mesh, detailed mesh or None), ...]."""
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
@@ -1075,7 +1083,7 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
         sc.cycles.samples = samples
         kind = {"normal": "NORMAL", "ao": "AO"}.get(ch, "EMIT")
         for i, (lo, hi) in enumerate(parts):
-            if alpha and ch in ("color", "packed"):
+            if alpha and ch in ("color", "packed") and any(k in lo.name.lower() for k in ("cape", "tabard")):
                 hi = None                               # cut-outs come from the mesh itself: no rays, no misses
             bk.use_clear = i == 0
             for h in highs:
@@ -1107,6 +1115,17 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
     log("%s: %.1f%% of texture covered" % (name, 100 * hit.mean()))
     for ch, ok in (("color", hit), ("packed", hit), ("normal", np.abs(long - 1) < 0.25)):
         raw[ch] = heal(raw[ch].reshape(size, size, 4), ok).reshape(-1, 4)
+    if sharpen:                                             # unsharp mask: gives back the crispness lost to pixel averaging
+        for ch in ("color", "packed", "normal"):
+            a = raw[ch].reshape(size, size, 4)
+            n = 2 if ch == "packed" else 3                  # leave the cut-out mask alone
+            c = a[..., :n]
+            soft_ = sum(k * np.roll(c, (dy, dx), (0, 1)) for dy, dx, k in ((0, 0, .25), (0, 1, .125), (0, -1, .125), (1, 0, .125), (-1, 0, .125), (1, 1, .0625), (1, -1, .0625), (-1, 1, .0625), (-1, -1, .0625)))
+            a[..., :n] = np.clip(c + sharpen * (c - soft_), 0, 1)
+            if ch == "normal":
+                v = a[..., :3] * 2 - 1
+                a[..., :3] = v / np.maximum(np.linalg.norm(v, axis=2, keepdims=True), 1e-6) * .5 + .5
+            raw[ch] = a.reshape(-1, 4)
     metal, rough, solid = (raw["packed"][:, i:i + 1] for i in range(3))
     ao = np.clip(raw["ao"][:, 0:1], 0, 1)
     orm = np.concatenate([ao, np.clip(rough, 0.04, 1), np.clip(metal, 0, 1), np.ones_like(ao)], 1)
@@ -1318,13 +1337,15 @@ def _blur(a, r):
 
 
 class Canvas:
-    PAINT = ("trim", "accent", "decal", "glow", "cut", "thread", "rubber", "extra")
+    PAINT = ("trim", "accent", "decal", "glow", "cut", "thread", "rubber", "extra", "scuff", "run", "tone", "stain")
 
-    def __init__(self, x, y, poly, side, seed):
+    def __init__(self, x, y, poly, side, seed, down=(0.0, -1.0)):
+        self.down = down                            # which way gravity pulls on this plate
         self.x, self.y, self.side = x.astype(np.float32), y.astype(np.float32), side
         self.poly = poly
         self.rim, self.arc = _seg_dist(self.x, self.y, poly, True)
         self.h = np.zeros(x.shape, np.float32)
+        self.marks = []
         self.m = {}
         self.rng = np.random.default_rng(seed)
         self.w, self.t = float(np.ptp(poly[:, 0])), float(np.ptp(poly[:, 1]))
@@ -1451,6 +1472,8 @@ class Canvas:
                     continue
                 q = [(x0 + i * adv + int(p[0]) / 6 * h, (int(p[1]) / 6 - 0.5) * h) for p in st.split()]
                 q = [(cx + a * c - b * k, cy + a * k + b * c) for a, b in q]
+                if name == "decal":
+                    self.marks.append((s, q))
                 self.paint(name, self.path(q) - h * w / 2, v, 0.0005)
         return self
 
@@ -1524,6 +1547,80 @@ class Canvas:
                 self.paint("trim", sd, 0.95, 0.0005)
         return self
 
+    def _mask(self, name, k):
+        k = k.astype(np.float32)
+        self.m[name] = np.maximum(self.m[name], k) if name in self.m else k
+        return self
+
+    def runs(self, pts, length=(0.025, 0.085), width=0.0015, v=1.0):
+        """Rust and dirty water that ran down from each point."""
+        dx, dy = self.down
+        m = math.hypot(dx, dy)
+        if m < 0.25:
+            return self
+        dx, dy = dx / m, dy / m
+        g = self.rng.uniform
+        for x, y in pts:
+            L, w, p = g(*length) * m, width * g(0.5, 1.5), g(0, 6.28)
+            a = (self.x - x) * dx + (self.y - y) * dy
+            c = (self.y - y) * dx - (self.x - x) * dy + 0.0007 * np.sin(a * 190 + p) + 0.0004 * np.sin(a * 460 + 2 * p)
+            q = np.clip(a / L, 0, 1)
+            self._mask("run", v * g(0.55, 1) * np.exp(-(c / (w * (1 + 0.9 * q))) ** 2) * (1 - q) ** 1.1 * np.clip(a / 0.0012 + 0.6, 0, 1))
+        return self
+
+    def drips(self, n, inset=0.012):
+        """Runs that start at the fasteners along the upper edges."""
+        P = self.poly
+        seg = np.linalg.norm(np.roll(P, -1, 0) - P, axis=1)
+        acc, c = np.concatenate([[0], np.cumsum(seg)]), P.mean(0)
+        d = np.array(self.down)
+        reach = np.abs((P - c) @ d).max() + 1e-6
+        pts = []
+        for _ in range(n * 4):
+            q = self.rng.uniform(0, acc[-1])
+            i = min(int(np.searchsorted(acc, q)) - 1, len(P) - 1)
+            p = P[i] + (P[(i + 1) % len(P)] - P[i]) * (q - acc[i]) / max(seg[i], 1e-6)
+            p = p + (c - p) / (np.linalg.norm(c - p) + 1e-6) * inset
+            if (p - c) @ d < 0.30 * reach and len(pts) < n:
+                pts.append(p)
+        return self.runs(pts)
+
+    def scuffs(self, n, length=(0.020, 0.060)):
+        """Broad scrapes: bundles of parallel scratches where something heavy dragged past."""
+        x0, x1, y0, y1 = self.poly[:, 0].min(), self.poly[:, 0].max(), self.poly[:, 1].min(), self.poly[:, 1].max()
+        g = self.rng.uniform
+        for _ in range(n):
+            cx, cy, a, L = g(x0, x1), g(y0, y1), rad(g(-80, 80)), g(*length)
+            U = (self.x - cx) * math.cos(a) + (self.y - cy) * math.sin(a)
+            V = (self.y - cy) * math.cos(a) - (self.x - cx) * math.sin(a) + 1.5 * U * U
+            W = L * g(0.16, 0.34)
+            t = self.rng.random(96)
+            line = np.interp((V / 0.0011) % 95, np.arange(96), t)
+            fade = np.interp((V / 0.0016 + 40) % 95, np.arange(96), t)          # every scratch stops somewhere else
+            blob = np.exp(-(U / (L * (0.45 + 0.55 * fade))) ** 4 - (V / W) ** 2)
+            self._mask("scuff", np.clip((blob * 0.80 + line - 1.13) * 4.0, 0, 1))
+        return self
+
+    def stain(self, cx, cy, r, v=1.0):
+        """Spilt oil that dried with a dark tide line."""
+        X, Y = self.x - cx, self.y - cy
+        ang, p = np.arctan2(Y, X), self.rng.uniform(0, 6.28, 4)
+        q = np.hypot(X, Y) / (r * (1 + 0.22 * np.sin(ang * 2 + p[0]) + 0.13 * np.sin(ang * 5 + p[1]) + 0.06 * np.sin(ang * 11 + p[2])))
+        self._mask("stain", v * np.maximum(0.42 * np.clip((1 - q) / 0.05, 0, 1), np.exp(-((q - 0.985) / 0.035) ** 2) * (0.75 + 0.25 * np.sin(ang * 3 + p[3]))))
+        return self.runs([(cx + self.rng.uniform(-0.5, 0.5) * r, cy) for _ in range(3)], (r * 1.5, r * 3.5), 0.0024, 0.7 * v)
+
+    def aged(self, k=1.0):
+        """Every plate has had its own life: its own shade, drips, scrapes and spills."""
+        g, area = self.rng.uniform, self.w * self.t
+        d = (self.x * self.down[0] + self.y * self.down[1]) / (0.5 * max(self.w, self.t))
+        self._mask("tone", np.clip(g(0.18, 0.82) - 0.22 * d, 0, 1))
+        self.runs([p for p in self.corners(0.012) if g(0, 1) < 0.6 * k])
+        self.drips(int(min(14, self.w / 0.026) * k * g(0.5, 1.1)))
+        self.scuffs(int(min(4, round(area * 85 * k * g(0.4, 1.4)))))
+        if area > 0.012 and g(0, 1) < 0.45 * k:
+            self.stain(g(-0.3, 0.3) * self.w, g(-0.1, 0.35) * self.t, g(0.012, 0.028))
+        return self
+
     def channels(self, res):
         """-> height(mm), convex edges, cavities, rim(cm), then paint masks."""
         h = self.h - 0.0011 * np.clip(1 - self.rim / 0.0026, 0, 1) ** 2      # softly rolled outline
@@ -1542,10 +1639,10 @@ class Canvases:
     def __init__(self):
         self.on = True
         self.res = float(os.environ.get("KIT_RES", 1700))
-        self.items = []
+        self.items, self.clipped = [], set()
 
     def reset(self):
-        self.items = []
+        self.items, self.clipped = [], set()
 
     def pixel(self, x, y, W, H):
         c = lambda v, n: min(max(v, 0.0), n) * self.res + self.PAD
@@ -1557,6 +1654,12 @@ class Canvases:
 
     def _put(self, can, art, *a):
         art(can, *a)
+        for s, q in can.marks:                                              # stencils should sit fully on their plate
+            for px, py in q:
+                d = np.hypot(can.x - px, can.y - py)
+                k = np.unravel_index(d.argmin(), d.shape)
+                if d[k] > 0.002 or can.rim[k] < 0.0015:
+                    self.clipped.add(s)
         self.items.append([np.pad(c, self.PAD, mode="edge").astype(np.float32) for c in can.channels(self.res)])
         return len(self.items) - 1
 
@@ -1566,7 +1669,7 @@ class Canvases:
         poly = np.array([(-W / 2, -H / 2), (W / 2, -H / 2), (W / 2, H / 2), (-W / 2, H / 2)])
         return self._put(Canvas(X, Y, poly, 1, len(self.items) if seed is None else seed), art)
 
-    def new(self, s, tu, La, Lb, edges, art, sided, seed):
+    def new(self, s, tu, La, Lb, edges, art, sided, seed, A, B):
         """Canvas x always runs to the right for someone looking at the plate."""
         t0, t1, u0, u1 = edges
         b, a = self._grid(Lb, La)
@@ -1576,29 +1679,51 @@ class Canvases:
         t = T0[None, :] + (T1 - T0)[None, :] * a[:, None]
         u = U0[:, None] + (U1 - U0)[:, None] * b[None, :]
         tc, uc = tu(0.5, 0.5)
-        ts, us = np.linspace(t.min(), t.max(), 9), np.linspace(u.min(), u.max(), 9)
+        ts, us = np.linspace(t.min(), t.max(), 9), np.linspace(u.min(), u.max(), 41)
         P = np.array([[s.P(p, q) for q in us] for p in ts])
-        su = np.linalg.norm(np.diff(P, axis=1), axis=2).mean(1) / (us[1] - us[0])
+        # x is the distance walked over the plate's own polygons, so letters keep their shape on a bend
+        A, B = np.asarray(A), np.asarray(B)
+        walk = []
+        for q in A:
+            c = np.array([s.P(*tu(q, k)) for k in B])
+            c = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))])
+            z = (uc - u0(q)) / ((u1(q) - u0(q)) or 1e-9)                      # where the centre line crosses this row
+            zc = min(max(z, 0.0), 1.0)
+            walk.append(c - np.interp(zc, B, c) - (z - zc) * c[-1])
+        walk = np.array(walk)
+        mid = walk[np.abs(A - 0.5).argmin()]
+        walk = walk - (mid[0] + mid[-1]) / 2                                # x = 0 is the true middle of the plate
+
+        def across(qa, qb):
+            """Bilinear look-up of x at plate position (a, b)."""
+            i = np.clip(np.searchsorted(A, qa, "right") - 1, 0, len(A) - 2)
+            j = np.clip(np.searchsorted(B, qb, "right") - 1, 0, len(B) - 2)
+            f, k = np.clip((qa - A[i]) / (A[i + 1] - A[i]), 0, 1), np.clip((qb - B[j]) / (B[j + 1] - B[j]), 0, 1)
+            return (walk[i, j] * (1 - k) + walk[i, j + 1] * k) * (1 - f) + (walk[i + 1, j] * (1 - k) + walk[i + 1, j + 1] * k) * f
         st = float(np.linalg.norm(np.diff(P, axis=0), axis=2).mean() / (ts[1] - ts[0]))
-        X = (u - uc) * np.interp(t, ts, su)
+        X = across(a[:, None], b[None, :])
         Y = (t - tc) * st
         q = np.linspace(0, 1, 49)
         kn = lambda *f: sorted(set(q))
-        ring = ([tu(0, x) for x in kn()] + [tu(x, 1) for x in kn()[1:]] + [tu(1, x) for x in reversed(kn()[:-1])] + [tu(x, 0) for x in reversed(kn()[1:-1])])
-        poly = np.array([((uu - uc) * np.interp(tt, ts, su), (tt - tc) * st) for tt, uu in ring])
+        ring = ([(0, x) for x in kn()] + [(x, 1) for x in kn()[1:]] + [(1, x) for x in reversed(kn()[:-1])] + [(x, 0) for x in reversed(kn()[1:-1])])
+        poly = np.array([(float(across(np.float64(qa), np.float64(qb))), (tu(qa, qb)[0] - tc) * st) for qa, qb in ring])
         poly = _thin(np.vstack([poly, poly[:1]]), 0.0003)[:-1]
         sd = len(self.items) if seed is None else seed
         o, e = s.P(tc, uc), 1e-3
         right = np.cross(s.P(tc, uc + (us[-1] - us[0]) * e) - o, s.P(tc + (ts[-1] - ts[0]) * e, uc) - o) @ s.N(tc, uc)
+        ex = unit(s.P(tc, uc + (us[-1] - us[0]) * e) - o) * (-1 if right < 0 else 1)
+        ey = unit(s.P(tc + (ts[-1] - ts[0]) * e, uc) - o)
+        down = (-float(ex[2]), -float(ey[2]))
         if right < 0:
             X, poly = -X, poly * np.array([-1, 1])
+        R_ = lambda k: Canvas(-X, Y, poly * np.array([-1, 1]), -1, k, (-down[0], down[1]))
         if sided == "R":
-            j = self._put(Canvas(-X, Y, poly * np.array([-1, 1]), -1, sd), art)
+            j = self._put(R_(sd), art)
             return j, j
-        i = self._put(Canvas(X, Y, poly, 1, sd), art)
+        i = self._put(Canvas(X, Y, poly, 1, sd, down), art)
         if not sided:
             return i, i
-        return i, self._put(Canvas(-X, Y, poly * np.array([-1, 1]), -1, sd + 1000), art)
+        return i, self._put(R_(sd + 1000), art)
 
     def finish(self, objects, mats):
         """Pack all canvases into one sheet and point every corner at its spot."""
@@ -1614,8 +1739,9 @@ class Canvases:
             row = max(row, h)
         H = max(64, y + row)
         H += -H % 4
-        sheets = []
-        for g in range(3):
+        sheets = {}
+        need = {int(n.name[7]) for m in mats for n in m.node_tree.nodes if n.name.startswith("SCULPT_")}
+        for g in sorted(need):
             px = np.zeros((H, W, 4), np.float32)
             if g == 0:
                 px[..., 3] = 5
@@ -1623,12 +1749,12 @@ class Canvases:
                 for c in range(4):
                     a = self.items[i][g * 4 + c]
                     px[oy:oy + a.shape[0], ox:ox + a.shape[1], c] = a
-            im = bpy.data.images.new("sculpt_%d" % g, W, H, float_buffer=True, alpha=True)
+            im = bpy.data.images.new("sculpt_%d" % g, W, H, float_buffer=g == 0, alpha=True)      # masks need only 8 bits
             im.colorspace_settings.name = "Non-Color"
             im.alpha_mode = "CHANNEL_PACKED"
             im.pixels.foreach_set(px.ravel())
             im.update()
-            sheets.append(im)
+            sheets[g] = im
         for m in mats:
             for n in m.node_tree.nodes:
                 if n.name.startswith("SCULPT_"):
@@ -1651,7 +1777,7 @@ class Canvases:
             uv[:, 1] = (uv[:, 1] + oy[c]) / H
             me.uv_layers["Detail"].data.foreach_set("uv", uv.ravel())
             me.attributes.remove(me.attributes["cid"])
-        log("sculpt sheet %dx%d, %d canvases" % (W, H, len(self.items)))
+        log("sculpt sheet %dx%d, %d canvases%s" % (W, H, len(self.items), "; lettering runs off: " + ", ".join(sorted(self.clipped)) if self.clipped else ""))
 
 
 CANVASES = Canvases()
@@ -2137,7 +2263,7 @@ def sole(M, FT, TO, kx=1.0, dx=0.0, tread=.019, ky=1.0, outline=None):
 # ---------------------------------------------------------------- materials ---
 PALETTE = dict(paint=((.60, .575, .515), (.46, .435, .380)), second=((.030, .085, .160), (.018, .052, .100)), mark=(.055, .058, .065), mark2=(.62, .60, .53),
                accent=((.022, .070, .140), (.040, .105, .190)), steel=((.085, .090, .102), (.150, .155, .168)), dark=((.028, .030, .035), (.056, .059, .068)),
-               primer=(.070, .060, .052), streak=(.34, (.17, .130, .092)), grime=1.0, third=None, chip=((.10, .10, .105), (.36, .36, .37)), wear=0.0, burnt=False,
+               primer=(.070, .060, .052), streak=(.34, (.17, .130, .092)), grime=1.0, dust=.72, aged=(.70, .66, .58), rust=((.150, .048, .014), (.050, .024, .012)), third=None, chip=((.10, .10, .105), (.36, .36, .37)), wear=0.0, burnt=False,
                glow=(.18, .78, 1.0), visor=((.03, .34, .62), (.42, .92, 1.0), (.05, .42, .66)),
                cloth=((.010, .026, .058), (.026, .056, .102), (.060, .100, .155), (.005, .012, .026), (.014, .018, .028)), cloth_mark=(.44, .42, .36),
                trim=((.30, .180, .060), (.56, .390, .160)), trim_metal=.35, hem=(1.22, .78))
@@ -2154,7 +2280,7 @@ def soldier_materials(**colours):
         crev = N.mul(N.step(.88, .38, N.ao(.040)), N.step(.24, .55, n1))
         crev = N.mx(crev, N.mul(cav, N.step(.30, .58, n2)))
         dust = N.mul(N.step(.80, .02, N.xyz()[2]), N.step(.32, .64, n2))
-        return N.math("MULTIPLY", N.mx(N.mul(crev, .82), N.mul(dust, .72)), amt, clamp=True)
+        return N.math("MULTIPLY", N.mx(N.mul(crev, .82), N.mul(dust, G["dust"])), amt, clamp=True)
 
     def hard(paint=None, paint2=None, steel=G["steel"], shine=(.50, .50, .51), rough=.40, mark=G["mark"], wear=G["wear"]):
         """One layered armour shader: steel, primer, paint, markings, wear, dirt."""
@@ -2162,6 +2288,8 @@ def soldier_materials(**colours):
             H, cvx, cav, rim = N.sheet(0)
             trim, accent, decal, glow = N.sheet(1)
             cut, thread, rubber, extra = N.sheet(2)
+            if G["burnt"]:
+                scuff, run, tone_k, stain = N.sheet(3)
             hair, gouge, chip = N.tile(WEAR, .40)
             hair2, gouge2, chip2 = N.tile(WEAR, .95, (25, 40, 70))
             edge = N.mx(cvx, N.attr("wear"))
@@ -2173,6 +2301,10 @@ def soldier_materials(**colours):
             f = N.add(f, N.mul(N.step(2.6, .5, rim), .138))
             if wear:
                 f = N.add(f, wear)
+            if G["burnt"]:
+                # crisp chips in the open field, gathered in patches; scraped lines go to bare metal
+                f = N.add(f, N.mul(N.mul(N.step(.40, .85, N.mx(chip, chip2)), N.step(.47, .60, N.noise(6.5, 4, .6))), .15))
+                f = N.mx(f, N.mul(scuff, N.add(.56, N.mul(fine, .11))))
             bare = N.step(.590, .608, f)
             prim = N.step(.560, .575, f)
             worn = N.step(.50, .60, f)
@@ -2187,6 +2319,16 @@ def soldier_materials(**colours):
             relief = N.mul(N.noise(95, 5, .7), .00010)
             if paint:
                 tone = N.mix(N.step(.33, .68, N.noise(9, 5, .6)), paint, paint2)
+                if G["burnt"]:
+                    # each plate its own shade; sun-bleached on top; roller marks; patchy old coat
+                    k_ = N.add(N.mul(tone_k, .72), N.mul(N.step(.30, .70, N.noise(7, 6, .68)), .28))
+                    old = tuple(c * .62 for c in paint2)
+                    aged = G["aged"] if paint == G["paint"][0] else tuple(min(1, c * 1.5) for c in paint)
+                    tone = N.mix(N.step(.44, .10, k_), tone, old)
+                    tone = N.mix(N.mul(N.step(.50, .92, k_), .80), tone, aged)
+                    roll = N.noise(1, 3, .55, N.coords((210, 210, 26)))
+                    tone = N.mix(N.mul(N.step(.52, .72, roll), .26), tone, old)
+                    tone = N.mix(N.mul(N.step(.57, .63, N.noise(23, 7, .74)), .30), tone, old)
                 tone = N.mix(N.mul(accent, .96), tone, N.mix(N.step(.3, .7, mid), *G["accent"]))
                 tone = N.mix(N.mul(decal, N.step(.62, .50, f)), tone, mark)
                 tone = N.mix(N.mul(N.sub(worn, prim), .35), tone, tuple(min(1, c * 1.18) for c in paint))
@@ -2194,6 +2336,8 @@ def soldier_materials(**colours):
                 streak = N.mul(N.step(.54, .74, N.noise(1, 4, .6, N.coords((70, 70, 5)))), N.step(.42, .64, N.noise(5, 2)))
                 tone = N.mix(N.mul(streak, G["streak"][0]), tone, G["streak"][1])
                 inner = N.mix(N.step(.45, .62, fine), *G["chip"])
+                if G["burnt"]:                                          # freshly scraped steel is bright
+                    inner = N.mix(N.mul(scuff, .85), inner, N.mix(mid, (.20, .195, .19), (.46, .45, .44)))
                 cover = N.mul(N.inv(trim), N.inv(bare))
                 pc = N.mix(N.mul(prim, .92), tone, G["primer"])
                 pr_ = N.lerp(prim, N.add(.40, N.add(N.mul(N.sub(N.noise(17, 5), .5), .42), N.mul(hair, .15))), .70)
@@ -2210,8 +2354,16 @@ def soldier_materials(**colours):
                 heat = N.mul(thread, N.step(.25, .60, N.add(thread, N.mul(N.sub(mid, .5), .5))))
                 col = N.mix(N.mul(heat, .78), col, N.mix(N.step(.45, .90, thread), (.070, .036, .018), (.070, .072, .105)))
                 col = N.mix(N.mul(N.step(.90, .97, thread), .85), col, N.mix(fine, (.14, .14, .145), (.36, .355, .35)))
-                smoke = N.add(.62, N.mul(N.sub(N.noise(19, 6, .68, dist=.6), .5), 1.5))
-                soot = N.math("MULTIPLY", N.mul(extra, smoke), 1.25, clamp=True)
+                # rusty water: dark at the core, orange at its edges; spilt oil shines
+                wet = N.mul(run, N.add(.45, N.mul(N.noise(60, 5, .65), 1.0)))
+                col = N.mix(N.mul(N.step(.10, .55, wet), .80), col, N.mix(N.step(.30, .75, wet), *G["rust"]))
+                col = N.mix(N.mul(stain, .72), col, (.020, .013, .008))
+                r = N.lerp(N.step(.10, .50, wet), r, .80)
+                r = N.lerp(N.mul(stain, .85), r, .24)
+                metal = N.mul(metal, N.inv(N.mul(N.mx(N.step(.10, .55, wet), stain), .85)))
+                smoke = N.add(.62, N.mul(N.sub(N.noise(19, 7, .74, dist=.5), .5), 2.0))
+                soot = N.math("MULTIPLY", N.mul(extra, smoke), 1.0)
+                soot = N.math("ADD", N.mul(N.step(.26, .60, soot), .62), N.mul(soot, .42), clamp=True)
                 col = N.mix(N.mul(N.step(.04, .55, extra), .50), col, (.120, .050, .016))
                 col = N.mix(N.mul(soot, .93), col, (.013, .012, .011))
                 r = N.lerp(soot, r, .92)
@@ -2549,13 +2701,146 @@ def skin_suit(ob, rig):
                 ob.vertex_groups[names[j]].add([i], float(x), "REPLACE")
 
 
+def _pose_set():
+    """Test poses for finding what is never seen: {bone: (axis, degrees), ...}; .L and .R are given separately."""
+    x, y, z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    curl = tuple(unit(np.cross(HAND, PALM_N)))
+    out = [{}]
+
+    def both(p):                                        # the pose and its mirror image
+        q = {}
+        for b, turns in p.items():
+            q[_flip(b)] = [((a[0], -a[1], -a[2]), g) for a, g in turns]
+        out.extend([p, q])
+
+    def fist(s, k):
+        c = curl if s == "L" else (curl[0], -curl[1], -curl[2])
+        d = {"DEF-%s.0%d.%s" % (f, i, s): [(c, k * (62 if i < 3 else 40))] for f in ("f_index", "f_middle", "f_ring", "f_pinky") for i in (1, 2, 3)}
+        return {**d, **{"DEF-thumb.0%d.%s" % (i, s): [(c, k * 22)] for i in (2, 3)}}
+
+    both({"DEF-spine.002": [(z, 10)], "DEF-spine.003": [(z, 10)], "DEF-spine.006": [(z, 45)], "DEF-thigh.L": [(x, -45)], "DEF-shin.L": [(x, 60)], "DEF-thigh.R": [(x, 28)], "DEF-shin.R": [(x, 25)],
+          "DEF-upper_arm.L": [(x, 45)], "DEF-forearm.L": [(x, -45)], "DEF-upper_arm.R": [(x, -50)], "DEF-forearm.R": [(x, -90)], "DEF-foot.L": [(x, -18)], "DEF-foot.R": [(x, 28)], "DEF-toe.R": [(x, -32)], **fist("L", 1)})
+    both({"DEF-spine.001": [(x, 14)], "DEF-spine.002": [(x, 12)], "DEF-spine.005": [(x, -14)], "DEF-spine.006": [(x, -18)], "DEF-thigh.L": [(x, -88), (z, 14)], "DEF-shin.L": [(x, 112)], "DEF-foot.L": [(x, -24)],
+          "DEF-thigh.R": [(x, -70), (z, -14)], "DEF-shin.R": [(x, 105)], "DEF-upper_arm.L": [(x, -88)], "DEF-forearm.L": [(x, -30)], "DEF-upper_arm.R": [(x, -70), (z, 35)], "DEF-forearm.R": [(x, -105)], **fist("R", 1)})
+    both({"DEF-spine.001": [(x, -8)], "DEF-spine.002": [(y, 10)], "DEF-spine.003": [(x, -8)], "DEF-spine.006": [(x, 24)], "DEF-shoulder.L": [(y, -14)], "DEF-upper_arm.L": [(y, -105)], "DEF-forearm.L": [(y, -60)],
+          "DEF-upper_arm.R": [(y, -35)], "DEF-hand.R": [(x, 35)], "DEF-hand.L": [(y, -35)], "DEF-thigh.L": [(y, -28)], "DEF-thigh.R": [(y, 28)], "DEF-toe.L": [(x, 20)], **fist("L", -.25)})
+    both({"DEF-spine.002": [(z, -12), (y, -9)], "DEF-spine.003": [(z, -12)], "DEF-spine.006": [(y, 16), (z, -30)], "DEF-upper_arm.L": [(y, 38)], "DEF-forearm.L": [(y, -100)], "DEF-upper_arm.R": [(y, 95)], "DEF-shoulder.R": [(y, 12)],
+          "DEF-hand.L": [(x, -40)], "DEF-hand.R": [(y, 40)], "DEF-thigh.R": [(x, -30), (z, -28)], "DEF-shin.R": [(x, 30)], "DEF-foot.L": [(y, 14)]})
+    return out
+
+
+def _bone_parent(n, names):
+    """Plain body hierarchy for the deform bones (Rigify's own chain runs through control bones)."""
+    b, s = (n[4:-2], n[-2:]) if n.endswith((".L", ".R")) else (n[4:], "")
+    if s == "" and ".L.0" in b or ".R.0" in b:                          # second half of a limb
+        return n[:-4]
+    if b.startswith("spine."):
+        return "DEF-spine" if b == "spine.001" else "DEF-spine.%03d" % (int(b[-3:]) - 1)
+    if b[-3:] in (".02", ".03"):
+        return "DEF-%s.0%d%s" % (b[:-3], int(b[-1]) - 1, s)
+    up = {"thigh": "DEF-spine", "pelvis": "DEF-spine", "shoulder": "DEF-spine.003", "breast": "DEF-spine.003", "shin": "DEF-thigh" + s, "foot": "DEF-shin" + s, "toe": "DEF-foot" + s,
+          "upper_arm": "DEF-shoulder" + s, "forearm": "DEF-upper_arm" + s, "hand": "DEF-forearm" + s, "tabard.F.01": "DEF-spine", "tabard.B.01": "DEF-spine"}.get(b)
+    if up is None and b != "spine":
+        up = "DEF-hand" + s
+    return up + ".001" if up and up + ".001" in names and up[4:-2] in ("thigh", "shin", "upper_arm", "forearm") else up
+
+
+def posed(rig, obs, pose):
+    """Vertex positions of every object in a test pose (plain linear skinning)."""
+    names = [b.name for b in rig.data.bones if b.use_deform]
+    G = {}
+
+    def world(n):
+        if n not in G:
+            p = _bone_parent(n, names)
+            M = world(p) if p else np.eye(4)
+            if n in pose:
+                h = np.array(rig.data.bones[n].head_local)
+                for ax, deg in pose[n]:
+                    R = np.eye(4)
+                    a, c, s = unit(ax), math.cos(rad(deg)), math.sin(rad(deg))
+                    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+                    R[:3, :3] = np.eye(3) * c + s * K + (1 - c) * np.outer(a, a)
+                    R[:3, 3] = h - R[:3, :3] @ h
+                    M = M @ R
+            G[n] = M
+        return G[n]
+
+    out = []
+    for o in obs:
+        n = len(o.data.vertices)
+        P = np.empty(n * 3)
+        o.data.vertices.foreach_get("co", P)
+        P = np.concatenate([P.reshape(-1, 3), np.ones((n, 1))], 1)
+        A = np.zeros((n, 4, 4))
+        W = np.zeros(n)
+        gn = [world(g.name) for g in o.vertex_groups]
+        for v in o.data.vertices:
+            for g in v.groups:
+                A[v.index] += g.weight * gn[g.group]
+                W[v.index] += g.weight
+        out.append((np.einsum("nij,nj->ni", A, P) / np.maximum(W, 1e-6)[:, None])[:, :3])
+    return out
+
+
+def cull_hidden(rig, obs, swing=(), rays=56, grow=1):
+    """Delete faces that nobody can ever see, in any test pose. swing: names of loose
+    cloth, which is never trimmed and never counts as cover."""
+    from mathutils.bvhtree import BVHTree
+    import bmesh
+    obs = [o for o in obs if not any(k in o.name for k in swing)]
+    first = np.cumsum([0] + [len(o.data.vertices) for o in obs])
+    F = [[int(first[i]) + v for v in p.vertices] for i, o in enumerate(obs) for p in o.data.polygons]
+    seen = np.zeros(len(F), bool)
+    rng = np.random.default_rng(3)
+    D = rng.normal(size=(rays, 3))
+    D /= np.linalg.norm(D, axis=1)[:, None]
+    for pose in _pose_set():
+        P = np.concatenate(posed(rig, obs, pose))
+        T = BVHTree.FromPolygons(P.tolist(), F)
+        for i in np.flatnonzero(~seen):
+            q = P[F[i]]
+            n = np.cross(q[2] - q[0], q[-1] - q[1])
+            ln = np.linalg.norm(n)
+            if ln < 1e-12:
+                continue
+            n, c = n / ln, q.mean(0)
+            dirs = [Vector(d) for d in D[D @ n > .04]]
+            for p in [c, *(c + (q - c) * .75)]:
+                o = Vector(p + n * 4e-4)
+                if any(T.ray_cast(o, d, 5)[0] is None for d in dirs):
+                    seen[i] = True
+                    break
+    start = 0
+    for o in obs:
+        k = len(o.data.polygons)
+        keep = seen[start:start + k].copy()
+        start += k
+        polys = [list(p.vertices) for p in o.data.polygons]
+        for _ in range(grow):                           # a safety border round everything visible
+            v = np.zeros(len(o.data.vertices), bool)
+            for i in np.flatnonzero(keep):
+                v[polys[i]] = True
+            keep = np.array([v[p].any() for p in polys])
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[f for f, s in zip(list(bm.faces), keep) if not s], context="FACES")
+        bm.to_mesh(o.data)
+        bm.free()
+        o.data.update()
+        log("%s: %d of %d faces can be seen" % (o.name, int(keep.sum()), k))
+
+
 def finish(R, out_dir, tex):
     """Pack and bake each texture set, swap in the baked materials, export."""
     os.makedirs(out_dir, exist_ok=True)
     rig, obs = R["rig"], []
+    if R.get("cull"):
+        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"])
     for name, parts in R["sets"].items():
         pack_uvs([o for o, _ in parts], .0018)
-        cutout = name.endswith(("cape", "tabard"))
+        cutout = name.endswith(("cape", "tabard", "cloth"))
         m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024)), 5.0, cutout)
         lows = [o for o, _ in parts]
         for o in lows:
@@ -2627,8 +2912,8 @@ def surfaces():
     s["foot"], s["ank"] = foot_surfaces(1.44, 1.32, DXF, FOOT_L)
     s["rere"] = Limb([(t, arm_c(t), a, a, a, 2.6) for t, a in ((.02, .080), (.10, .084), (.20, .080), (L_UP - .02, .072))])
     H = [(1.522, -.004, .064, .078, .076, 2.5), (1.545, -.006, .082, .104, .092, 2.8), (1.580, -.006, .096, .121, .104, 3.1),
-         (1.625, -.004, .104, .126, .112, 3.3), (1.670, -.002, .106, .124, .116, 3.3), (1.705, .000, .102, .117, .114, 3.1),
-         (1.735, .003, .092, .102, .104, 2.8), (1.755, .006, .074, .080, .084, 2.6), (1.766, .008, .046, .050, .052, 2.4), (1.771, .009, .008, .008, .009, 2.0)]
+         (1.625, -.004, .104, .126, .112, 3.5), (1.670, -.002, .106, .124, .116, 3.7), (1.703, .000, .104, .118, .116, 3.8),
+         (1.728, .003, .094, .102, .108, 3.7), (1.744, .006, .076, .080, .090, 3.4), (1.752, .008, .048, .052, .060, 3.0), (1.755, .009, .008, .008, .009, 2.2)]
     s["head"] = Limb([(z, (0, y, z), a, b, c, n) for z, y, a, b, c, n in H])
     s["dome"] = Ray(s["head"], (0, .000, 1.655))
     return s
@@ -2656,7 +2941,8 @@ def art_ship(line=.013, trim=.0055, rivet=.021, bolts=.0044, extra=None, soot=()
         for cx, cy, r in soot:
             d.scorch(cx * W, cy * H, r)
         d.dents(6, (.004, .013), .0007)
-        d.scrapes(min(9, int(d.w * d.t * 130)))
+        d.scrapes(min(9, int(d.w * d.t * 150)))
+        d.aged()
         if extra:
             extra(d)
     return art
@@ -2683,13 +2969,29 @@ def art_door(d):
 def helmet(M, S):
     H, D, B = S["head"], S["dome"], "DEF-spine.006"
     M.density = .55
-    grid_tube(M, loft(H, 1.525, 1.766, 16, 28, -.012), DARK, B)
+    grid_tube(M, loft(H, 1.525, 1.752, 16, 28, -.012), DARK, B)
     M.density = 1.50
-    scan = lambda d: (d.paint("glow", .0050 - d.rim, 1.0, .0100), d.paint("decal", np.abs(((d.y / .0052) % 1.0) - .5) * .0052 - .0006, .55))
+
+    def lens(d):
+        """Bridge window: a hot filament behind amber glass, split into panes, dimming to the frame."""
+        wide = d.w > d.t
+        v, L = (d.y, d.x) if wide else (d.x, d.y)
+        half = (d.t if wide else d.w) / 2
+        if wide:
+            v = v + .22 * half                                          # the brow hides the top, so the filament sits low
+        g = .03 + .19 * np.exp(-(v / (half * .60)) ** 2) + .74 * np.exp(-(v / (half * .13)) ** 2)
+        if wide:
+            g *= .72 + .28 * np.exp(-(L / (.30 * d.w)) ** 2)
+            for k in (-.38, -.19, .19, .38):
+                g *= 1 - .80 * np.exp(-((L - k * d.w) / .0011) ** 2)
+        else:
+            g *= np.clip(.45 + .75 * (L / d.t + .5), 0, 1)
+        g *= .90 + .10 * np.sin(d.y / .00062)
+        d._mask("glow", g * np.clip(d.rim / .0022, 0, 1))
     dip = lambda b: -.011 * math.exp(-((b - .5) / .20) ** 2)             # the slit frowns toward the middle
     # the T: one slit across, one slot down, set deep in the plate
-    plate(M, H, (1.644, 1.668), (-62, 62), -.0060, .003, "visor", B, bev=.0009, step=.016, lip=.002, T0=lambda b: 1.643 + dip(b), T1=lambda b: 1.670 + dip(b), art=scan)
-    plate(M, H, (1.536, 1.648), (-3.2, 3.2), -.0068, .003, "visor", B, bev=.0009, step=.016, lip=.002, art=scan)
+    plate(M, H, (1.644, 1.668), (-62, 62), -.0078, .003, "visor", B, bev=.0009, step=.016, lip=.002, T0=lambda b: 1.643 + dip(b), T1=lambda b: 1.670 + dip(b), art=lens)
+    plate(M, H, (1.536, 1.642), (-3.2, 3.2), -.0074, .003, "visor", B, bev=.0009, step=.016, lip=.002, art=lens)
     # face: two thick steel slabs, sloped like a ship's prow, leave the slot between them
     plate(M, H, (1.530, 1.650), (2, 98), .002, .018, STEEL, B, bev=.0046, step=.018, lip=.012, mirror=True, sided=True,
           T0=[(0, 1.536), (.30, 1.528), (.62, 1.546), (1, 1.576)], T1=lambda b: 1.6480 + dip(.5 + .5 * b) + .012 * float(smooth(.52, .72, b)),
@@ -2706,7 +3008,7 @@ def helmet(M, S):
     # crown: a low steel spine between two roof plates
     ridge = lambda a, b: .011 * (1 - abs(2 * b - 1)) ** .8 * math.sin(math.pi * min(1, .12 + a * .95))
     plate(M, D, (32, 150), (-17, 17), .005, .013, STEEL, B, bev=.0040, step=.022, lip=.008, h=ridge, U0=[(0, -15), (.5, -14), (1, -20)], U1=[(0, 15), (.5, 14), (1, 20)], art=art_ship(.0068, .0034, .019, 0, slots=[(0, -.52, .016, .022, 3, 0)]))
-    plate(M, D, (24, 150), (15, 70), .002, .013, HULL, B, bev=.0044, step=.024, lip=.010, mirror=True, sided=True, U0=[(0, 16), (.5, 15), (1, 20)], U1=[(0, 60), (.18, 70), (.80, 70), (1, 52)],
+    plate(M, D, (24, 150), (15, 70), .002, .013, HULL, B, bev=.0044, step=.024, lip=.010, mirror=True, sided=True, eb=(.44,), h=lambda a, b: .0085 * (1 - abs(b - .44) / .56) * math.sin(math.pi * min(1, .08 + .92 * a)) ** .6, U0=[(0, 16), (.5, 15), (1, 20)], U1=[(0, 60), (.18, 70), (.80, 70), (1, 52)],
           art=lambda d: art_ship(.0088, .0042, .020, .0034, cuts=[[(-1, .15), (.2, .15), (.5, -.2), (1, -.2)]], soot=[(.1, -.35, .060)] if d.side > 0 else (), extra=lambda d: d.text("02", .02 * d.w, .10 * d.t, .022, -90) if d.side < 0 else None)(d))
     # ear drums: hatch hinges with a slotted cap
     p, x, y, n = on(H, 1.632, 94, .013)
@@ -2716,7 +3018,7 @@ def helmet(M, S):
         lathe(M, [(.0034, .0165), (.0034, .0205), (.0018, .0215)], p + (x * math.cos(a) + y * math.sin(a)) * .0289, n, DARK, B, 7, True, wear=False)
     box(M, (p + n * .022, x, y, n), (.027, .0065, .006), DARK, B, .0016, 1, mirror=True)
     # back of the skull and neck lames
-    plate(M, H, (1.588, 1.716), (100, 260), .002, .014, STEEL, B, bev=.0044, step=.028, lip=.010, U0=[(0, 112), (.4, 101), (1, 103)], U1=[(0, 248), (.4, 259), (1, 257)],
+    plate(M, H, (1.588, 1.738), (100, 260), .002, .014, STEEL, B, bev=.0044, step=.028, lip=.010, T1=[(0, 1.716), (.18, 1.720), (.34, 1.7385), (.66, 1.7385), (.82, 1.720), (1, 1.716)], U0=[(0, 112), (.4, 101), (1, 103)], U1=[(0, 248), (.4, 259), (1, 257)],
           art=art_ship(.009, .0042, .021, .0036, slots=[(-.46, -.1, .036, .040, 5, 0), (.46, -.1, .036, .040, 5, 0)], cuts=[[(-.18, 1), (-.18, -1)], [(.18, 1), (.18, -1)]]))
     plate(M, H, (1.540, 1.600), (104, 256), .006, .009, DARK, B, bev=.0030, step=.030, lip=.006, art=art_jog(0, .0032, 0, cuts=[[(-1, 0), (1, 0)]]))
     # work lamp on the right temple
@@ -2882,7 +3184,7 @@ def pauldron(M, side):
     for k, (a, b, off, m) in enumerate(((-66, -34, -.018, DARK), (-46, -12, -.006, STEEL), (-24, 14, .005, STEEL if side == "L" else PATCH))):
         w = 54 + 6 * k
         plate(M, P, (a, b), (-w, w), off, .015, m, UB, bev=.0050, step=.040, **kw, U0=[(0, -w + 12), (.45, -w), (1, -w)], U1=[(0, w - 12), (.45, w), (1, w)], art=art_ship(.0105, .0050, .023, .0044))
-    U0, U1 = [(0, -60), (.10, -70), (.30, -74), (.60, -68), (.84, -52), (1, -34)], [(0, 60), (.10, 70), (.30, 74), (.60, 68), (.84, 52), (1, 34)]
+    U0, U1 = soft((0, -60), (.10, -69), (.30, -74), (.60, -69), (.84, -52), (1, -36)), soft((0, 60), (.10, 69), (.30, 74), (.60, 69), (.84, 52), (1, 36))
     rim = lambda a, b: .003 * math.sin(math.pi * a) + .010 * bump(a, .95, .09) * math.sin(math.pi * b)      # rolled inner edge turns shots away from the neck
     if side == "L":
         def board(d):
@@ -2937,7 +3239,11 @@ def arms(M, S):
     plate(M, G, (F0 + .008, F1), (188, 352), -.002, .013, STEEL, FB, bev=.0045, step=.036, lip=.012, mirror=True, art=art_ship(.0105, .0050, .024, .0040, slots=[(0, -.1, .044, .048, 6, 0)]))
     plate(M, G, (F0 + .010, F1 - .040), (50, 130), .0155, .015, STEEL, FB, bev=.0050, step=.032, lip=.008, mirror=True, U0=[(0, 66), (.20, 50), (.80, 50), (1, 62)], U1=[(0, 114), (.20, 130), (.80, 130), (1, 118)],
           ea=(.22, .27, .73, .78), eb=(.18, .23, .77, .82), h=lambda a, b: -.0070 * float(smooth(.20, .28, a) * smooth(.80, .72, a) * smooth(.16, .24, b) * smooth(.84, .76, b)),
-          art=art_ship(.0060, .0040, 0, .0040, glow=[(-.26, 0, .012, .034), (0, 0, .012, .034), (.26, 0, .012, .034)]))
+          art=art_ship(.0060, .0040, 0, .0040))
+    for k in (-1, 0, 1):
+        p, x, y, n = on(G, (F0 + F1) / 2 - .015 + .0215 * k, 90, .0232)
+        lathe(M, [(.0098, -.001), (.0098, .0034), (.0082, .0050), (.0070, .0040), (.0068, .0010)], p, n, DARK, FB, 16, True)
+        lathe(M, [(.0069, .0008), (.0058, .0030), (.0034, .0044), (.0010, .0048)], p, n, "light", FB, 16, True, wear=False)
     plate(M, G, (F1 - .006, L_ARM + .040), (-4, 184), .008, .012, STEEL, FB, bev=.0042, step=.034, lip=.012, mirror=True, back=True, T1=[(0, L_ARM + .022), (.3, L_ARM + .038), (.7, L_ARM + .038), (1, L_ARM + .022)], art=art_ship(.0075, .0040, .021, 0))
     plate(M, G, (F1 - .004, L_ARM + .022), (190, 350), .004, .009, DARK, FB, bev=.0034, step=.034, lip=.010, mirror=True, back=True, art=art_jog(0, .0036, 0))
 
@@ -2945,7 +3251,8 @@ def arms(M, S):
 def heavy_hands(M, mats):
     """Work gauntlets: thick leather glove, plated knuckles and fingers, sewn grip pads."""
     q = HK
-    palm = gloves(M, mats, .0060)
+    M.density = 1.45                                                    # hands fill the screen in first person
+    palm = gloves(M, mats, .0069)
     HB = "DEF-hand.L"
     # back of the hand: broad plate, raised knuckle bar
     plate(M, palm, (.010 * q, .078 * q), (26, 154), .003, .009, STEEL, HB, bev=.0032, step=.022, lip=.008, mirror=True, back=False, U0=[(0, 50), (.35, 30), (1, 26)], U1=[(0, 130), (.35, 150), (1, 154)],
@@ -2954,24 +3261,30 @@ def heavy_hands(M, mats):
           h=lambda a, b: .0040 * abs(math.sin(4 * math.pi * b)) * math.sin(math.pi * a), art=art_jog(.0050, .0026, 0, cuts=[[(k, -1), (k, 1)] for k in (-.5, 0, .5)]))
     # sewn palm patch
     plate(M, palm, (.012 * q, .088 * q), (218, 322), .0004, .0022, "leather", HB, bev=.0010, step=.024, lip=.003, mirror=True, U0=[(0, 236), (.3, 220), (1, 218)], U1=[(0, 304), (.3, 320), (1, 322)], art=art_leather)
+    oval = dict(T0=lambda b: .17 * (2 * b - 1) ** 2, T1=lambda b: 1 - .17 * (2 * b - 1) ** 2)      # rounded shield outline, no sharp corners
+    round_ = lambda w, e0=.62, e1=.62: soft((0, e0 * w), (.10, .84 * w if e0 < .8 else e0 * w), (.30, w), (.70, w), (.90, .84 * w if e1 < .8 else e1 * w), (1, e1 * w))
+    neg = lambda f: (lambda x: -f(x))
     for nm, J in fingers():
         th = nm == "thumb"
         r = q * (.0124 if th else (.0095 if nm == "f_pinky" else .0107))
-        if not th:
-            kn = Ball(J[0] - PALM_N * .001, (.0158 * q, .0140 * q, .0128 * q), out=tuple(-PALM_N), up=tuple(-HAND), side=tuple(-Y_))
-            plate(M, kn, (-50, 42), (-60, 60), .0010, .0042, STEEL, "DEF-%s.01.L" % nm, bev=.0019, step=.013, lip=.003, mirror=True, art=art_jog(0, .0022, 0))
+        if not th:                                                      # knuckle caps
+            kn = Ball(J[0] - PALM_N * .001, (.0158 * q, .0138 * q, .0126 * q), out=tuple(-PALM_N), up=tuple(-HAND), side=tuple(-Y_))
+            plate(M, kn, (-46, 40), (-58, 58), .0008, .0042, STEEL, "DEF-%s.01.L" % nm, bev=.0021, step=.010, lip=.003, mirror=True, U0=neg(round_(58)), U1=round_(58), T0=lambda b: -46 + 15 * (2 * b - 1) ** 2, T1=lambda b: 40 - 15 * (2 * b - 1) ** 2, art=art_jog(0, .0019, 0))
         for k in range(3):
             a, b = J[k], J[k + 1]
             d = unit(b - a)
             want = -PALM_N if not th else vec(.35, -.55, .5)
             up = unit(want - d * np.dot(want, d))
-            f0, f1 = (.34, .90) if k == 0 and not th else (.10, .90) if k < 2 else (.08, .84)
-            fl = Limb([(0, tuple(a + (b - a) * f0), r, r, r, 2.3), (1, tuple(a + (b - a) * f1), r * .97, r * .97, r * .97, 2.3)], front=tuple(up))
+            f0, f1 = (.26, 1.0) if k == 0 and not th else (.03, 1.0) if k < 2 else (.0, 1.10)
+            at = lambda f, s_: (f, tuple(a + (b - a) * (f0 + (f1 - f0) * f)), r * s_, r * s_, r * s_, 2.3)
+            fl = Limb([at(0, 1), at(.62, .97), at(1, .97 if k < 2 else .66)], front=tuple(up))
             bone = "DEF-%s.0%d.L" % (nm, k + 1)
-            plate(M, fl, (0, 1), (-84, 84), .0012, .0044, HULL if k == 1 else STEEL, bone, bev=.0018, step=.017, lip=.003, mirror=True,
-                  U0=[(0, -56), (.35, -80), (1, -62)], U1=[(0, 56), (.35, 80), (1, 62)], art=art_jog(.0040, .0018, 0))
+            w = round_(72, .72, .72)            # rounded shells that hug the finger; the last one hoods the tip
+            plate(M, fl, (0, 1), (-70, 70), .0008, .0046, HULL if k == 1 else STEEL, bone, bev=.0023, step=.0105, lip=.003, mirror=True, U0=neg(w), U1=w, **oval,
+                  h=lambda a_, b_: .0016 * bump(b_, .5, .24) * math.sin(math.pi * min(1, a_ + .1)), art=art_jog(.0044 if k == 1 else 0, .0019, 0, cuts=[[(-.55, -.45), (.55, -.45)]] if k == 0 else ()))
             if k < 2:                                                   # grip pad on the inside of each joint
                 plate(M, fl, (.10, .90), (138, 222), .0002, .0016, "leather", bone, bev=.0008, step=.020, lip=.002, mirror=True, art=art_leather)
+    M.density = 1.0
 
 
 # ------------------------------------------------------------------- legs ---
@@ -3044,16 +3357,25 @@ def boots(M, S, mats):
     for u in (90, 270):
         p, x, y, n = on(ank, .104, u, .013)
         lathe(M, [(.0270, 0), (.0270, .008), (.0215, .012), (.013, .012), (.011, .017), (.004, .018)], p, n, STEEL, FT, 16, True)
-    # toe block, instep lames, side rails, heel block
-    plate(M, Ft, (.098, .198), (-114, 114), .001, .015, STEEL, TO, bev=.0050, step=.028, lip=.010, mirror=True, sided=True, T0=[(0, .088), (.26, .102), (.38, .114), (.62, .114), (.74, .102), (1, .088)], T1=.2005,
-          art=lambda d: art_ship(.0095, .0050, 0, .0040, cuts=[[(-.34, -1), (-.34, 1)], [(.34, -1), (.34, 1)]], soot=[(.1, .1, .060)] if d.side > 0 else (), extra=lambda d: d.stripes(np.maximum(d.box(0, -.12 * d.t, .30 * d.w, .020), .0115 - d.rim), .0150, "accent"))(d))
+    # toe: painted cap under a bolted tug-boat fender
+    plate(M, Ft, (.092, .190), (-114, 114), .001, .013, HULL, TO, bev=.0048, step=.026, lip=.010, mirror=True, sided=True, T0=[(0, .082), (.26, .096), (.38, .108), (.62, .108), (.74, .096), (1, .082)], T1=.190,
+          art=lambda d: art_ship(.0090, .0046, 0, .0040, cuts=[[(-.30, -1), (-.30, 1)], [(.30, -1), (.30, 1)]], extra=lambda d: d.text("07" if d.side > 0 else "02", 0, .10 * d.t, .020, 180))(d))
+    plate(M, Ft, (.140, .2005), (-116, 116), .0125, .0105, DARK, TO, bev=.0044, step=.022, lip=.008, mirror=True, T0=soft((0, .112), (.22, .140), (.38, .163), (.5, .168), (.62, .163), (.78, .140), (1, .112)), T1=.2005,
+          art=art_ship(.0075, .0040, .020, 0))
+    # rubber nose block closes the front of the fender
+    lathe(M, [(.030, -.030), (.0325, -.004), (.0300, .010), (.0235, .019), (.012, .0245), (.002, .026)], vec(.132 + DXF, -.198 * FOOT_L, .0465), (0, -1, -.06), "rubber", TO, 24, True, scale=(.86, 1.75), ref=(0, 0, 1))
+    # instep: three overlapping lames, held down by a strap
     for k in range(3):
-        a = -.004 + k * .038
+        a = -.004 + k * .036
         w = 70 + 6 * k
-        plate(M, Ft, (a, a + .054), (-w, w), .0085 - .0018 * k, .0110, DARK if k % 2 else STEEL, FT, bev=.0038, step=.030, lip=.008, mirror=True, T0=[(0, a - .010), (.30, a), (.70, a), (1, a - .010)], T1=[(0, a + .036), (.30, a + .046), (.42, a + .056), (.58, a + .056), (.70, a + .046), (1, a + .036)],
-              h=lambda a, b: .003 * bump(b, .5, .3), art=art_ship(.0075, .0040, 0, .0032))
+        plate(M, Ft, (a, a + .052), (-w, w), .0085 - .0018 * k, .0115, (STEEL, HULL, STEEL)[k], FT, bev=.0040, step=.028, lip=.008, mirror=True, T0=[(0, a - .010), (.30, a), (.70, a), (1, a - .010)], T1=[(0, a + .036), (.30, a + .046), (.42, a + .056), (.58, a + .056), (.70, a + .046), (1, a + .036)],
+              h=lambda a, b: .0035 * bump(b, .5, .3), art=art_ship(.0075, .0040, 0, .0034))
+    surf_strap(M, Ft, [(.026 + .006 * math.cos(rad(1.6 * u)), u) for u in range(-104, 105, 16)], .0215, .026, .0046, "leather", FT, n=17, mirror=True)
+    buckle(M, on(Ft, .029, 62, .0265), .036, .034, FT, True)
+    for s in (-1, 1):                                                   # side rails tie the lames to the sole
+        plate(M, Ft, (-.012, .100), (84, 118) if s > 0 else (-118, -84), .0055, .0105, DARK, FT, bev=.0036, step=.030, lip=.008, mirror=True, T1=[(0, .088), (1, .104)] if s > 0 else [(0, .104), (1, .088)], art=art_ship(.0065, .0036, .019, 0))
     plate(M, Ft, (-.088, -.004), (-116, 116), .002, .014, STEEL, FT, bev=.0046, step=.030, lip=.010, mirror=True, U0=[(0, -100), (.4, -116), (1, -132)], U1=[(0, 100), (.4, 116), (1, 132)], T0=-.080,
-          art=art_ship(.0095, .0048, .022, 0, slots=[(0, -.1, .036, .024, 4, 0)]))
+          art=art_ship(.0095, .0048, .022, 0, slots=[(0, -.1, .036, .024, 4, 0)], extra=lambda d: d.stripes(np.maximum(d.box(0, .30 * d.t, .46 * d.w, .013), .0110 - d.rim), .0130, "accent")))
     sole(M, FT, TO, 1.60, DXF, .024, FOOT_L, [(-.104, .018), (-.092, .036), (-.074, .0435), (-.035, .0465), (.020, .044), (.080, .0505), (.130, .0560), (.172, .0520),
                                              (.196, .0425), (.210, .0310), (.2175, .0180), (.2200, .0040)])
 
@@ -3118,12 +3440,19 @@ def tabard(body_parts, mats):
                 wave = (.014 * math.sin(x * 58 + side) + .008 * math.sin(x * 117 + 2 * side)) * min(1, v * 2.5)
                 G[j, i] = vec(-x * side * -1, y0 + side * (bow + wave + .012 + .085 * math.sin(min(v * 2.6, 1) * math.pi / 2)), top - TAB_H * v)
         P = hang_cloth(G, 45, .7, .55)
-        chain = ["DEF-spine"] + ["DEF-tabard.%s.0%d" % (tag, k) for k in (1, 2, 3)]
-
         def weights(p, v, x):
-            f = min(v * 3, 2.999)
-            lo = int(f)
-            return {chain[lo]: 1 - f + lo, chain[lo + 1]: f - lo}
+            """Clamped to the belt, then each half is carried by the leg behind it, so a
+            raised thigh lifts the cloth instead of punching through."""
+            leg = float(smooth(.0, .12, v)) * (1.0 if side < 0 else .82)
+            l, r_ = float(smooth(-.040, .026, p[0])), float(smooth(.040, -.026, p[0]))
+            leg *= max(l, r_)
+            l, r_ = l / (l + r_), r_ / (l + r_)
+            knee = .85 * float(smooth(.545, .440, p[2]))
+            w = {"DEF-spine": 1 - leg}
+            for sd, k in ((".L", l), (".R", r_)):
+                w["DEF-thigh" + sd] = leg * k * (1 - knee)
+                w["DEF-shin" + sd] = leg * k * knee
+            return {b: x_ for b, x_ in w.items() if x_ > .004}
 
         cloth_sheet((low, hi), P, [TAB_H] * nu, TAB_W, TAB_H, tabard_art, tabard_holes, weights)
         # clamp bar and studs that hold the cloth to the belt
@@ -3141,12 +3470,12 @@ def tabard(body_parts, mats):
 
 
 # ------------------------------------------------------------------ build ---
-AMBER = (.36, .142, .010)
+AMBER = (.27, .088, .005)
 BULWARK_COLOURS = dict(
     paint=((.560, .215, .018), (.360, .128, .014)), third=((.200, .056, .012), (.105, .031, .009)), second=((.050, .054, .060), (.030, .033, .038)), mark=(.026, .026, .028), mark2=(.60, .29, .045),
     accent=((.020, .020, .022), (.046, .044, .042)), steel=((.074, .077, .084), (.134, .136, .144)), dark=((.022, .023, .027), (.046, .048, .055)),
-    primer=(.150, .042, .022), chip=((.055, .056, .060), (.25, .25, .255)), wear=.044, burnt=True, streak=(.62, (.075, .045, .026)), grime=1.25,
-    glow=AMBER, visor=((.17, .050, .002), (.40, .168, .013), (.24, .080, .004)),
+    primer=(.150, .042, .022), chip=((.055, .056, .060), (.25, .25, .255)), wear=.044, burnt=True, streak=(.62, (.075, .045, .026)), grime=1.10, dust=.34, aged=(.640, .310, .055),
+    glow=AMBER, visor=((.030, .0055, .0001), (.52, .185, .012), (.24, .080, .004)),
     cloth=((.026, .024, .023), (.062, .056, .050), (.112, .102, .090), (.009, .0085, .008), (.020, .017, .015)), cloth_mark=(.56, .29, .055),
     trim=((.36, .165, .022), (.56, .28, .045)), trim_metal=0.0, hem=(.86, .42))
 
@@ -3157,20 +3486,23 @@ def build_strider_bulwark():
     mats = soldier_materials(**BULWARK_COLOURS)
     S = surfaces()
     suit, suit_hi = undersuit(S, mats, .0190)
-    U, D = Mesh(), Mesh()
+    metric_uvs(suit, .80)                                               # mostly under armour: leave the pixels for what shows
+    U, A, D = Mesh(), Mesh(), Mesh()
+    U.fine, A.fine, D.fine = .83, .85, .89
     helmet(U, S)
     torso_armour(U, S)
-    arms(U, S)
+    arms(A, S)
+    heavy_hands(A, mats)
     pelvis_kit(D, S)
     legs(D, S)
     boots(D, S, mats)
-    heavy_hands(D, mats)
-    up, lo = U.build("Upper", mats), D.build("Lower", mats)
-    log("armour modelled:", sum(len(o.data.polygons) for o in [*up.values(), *lo.values()]), "faces")
-    tb, tb_hi, K = tabard([suit, *up.values(), *lo.values()], mats)
+    up, ar, lo = U.build("Torso", mats), A.build("Arms", mats), D.build("Lower", mats)
+    log("armour modelled:", sum(len(o.data.polygons) for q in (up, ar, lo) for o in q.values()), "faces")
+    tb, tb_hi, K = tabard([suit, *up.values(), *ar.values(), *lo.values()], mats)
     ex = K.build("Clamps", mats)
-    sets = {"bulwark_upper": [(up["hard"], None)], "bulwark_lower": [(lo["hard"], None), (ex["hard"], None)],
-            "bulwark_soft": [(suit, suit_hi), (up["soft"], None), (lo["soft"], None), (ex["soft"], None)], "bulwark_tabard": [(tb, tb_hi)]}
+    # four 2K sets, each covering about the same area, so sharpness is even all over
+    sets = {"bulwark_torso": [(up["hard"], None)], "bulwark_arms": [(ar["hard"], None)], "bulwark_lower": [(lo["hard"], None), (ex["hard"], None)],
+            "bulwark_cloth": [(suit, suit_hi), (tb, tb_hi), (up["soft"], None), (ar["soft"], None), (lo["soft"], None), (ex["soft"], None)]}
     every = [o for ps in sets.values() for p in ps for o in p if o]
     CANVASES.finish(every, mats.values())
     leg = lambda *p: tuple((x + stance(z), y, z) for x, y, z in p)
@@ -3178,16 +3510,14 @@ def build_strider_bulwark():
                foot_L=leg((.126, .014, .105), (.131, -.117, .034)), toe_L=leg((.131, -.117, .034), (.131, -.234, .034)))
     fit["heel.02_L"] = leg((.066, .100, 0), (.190, .100, 0))
     joints = soldier_joints(**fit)
-    extra = [("tabard.%s.0%d" % (t, k + 1), "spine" if k == 0 else "tabard.%s.0%d" % (t, k), (0, y - .02 * s * (k == 0), .976 - .187 * k), (0, y, .976 - .187 * (k + 1)))
-             for t, y, s in (("F", -.24, -1), ("B", .26, 1)) for k in range(3)]
-    joints, extra = scale_up(every, joints, extra, SIZE)
+    joints, extra = scale_up(every, joints, [], SIZE)
     for ps in sets.values():
         for o, h in ps:
             if h is None:
                 even_normals(o)
     rig = make_rig("Bulwark", joints, extra)
     skin_suit(suit, rig)
-    return dict(rig=rig, sets=sets, mats=mats, parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
+    return dict(rig=rig, sets=sets, mats=mats, cull=("Tabard",), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
 
 
 if __name__ == "__main__":

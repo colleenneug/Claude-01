@@ -67,13 +67,15 @@ def _blur(a, r):
 
 
 class Canvas:
-    PAINT = ("trim", "accent", "decal", "glow", "cut", "thread", "rubber", "extra")
+    PAINT = ("trim", "accent", "decal", "glow", "cut", "thread", "rubber", "extra", "scuff", "run", "tone", "stain")
 
-    def __init__(self, x, y, poly, side, seed):
+    def __init__(self, x, y, poly, side, seed, down=(0.0, -1.0)):
+        self.down = down                            # which way gravity pulls on this plate
         self.x, self.y, self.side = x.astype(np.float32), y.astype(np.float32), side
         self.poly = poly
         self.rim, self.arc = _seg_dist(self.x, self.y, poly, True)
         self.h = np.zeros(x.shape, np.float32)
+        self.marks = []
         self.m = {}
         self.rng = np.random.default_rng(seed)
         self.w, self.t = float(np.ptp(poly[:, 0])), float(np.ptp(poly[:, 1]))
@@ -200,6 +202,8 @@ class Canvas:
                     continue
                 q = [(x0 + i * adv + int(p[0]) / 6 * h, (int(p[1]) / 6 - 0.5) * h) for p in st.split()]
                 q = [(cx + a * c - b * k, cy + a * k + b * c) for a, b in q]
+                if name == "decal":
+                    self.marks.append((s, q))
                 self.paint(name, self.path(q) - h * w / 2, v, 0.0005)
         return self
 
@@ -273,6 +277,80 @@ class Canvas:
                 self.paint("trim", sd, 0.95, 0.0005)
         return self
 
+    def _mask(self, name, k):
+        k = k.astype(np.float32)
+        self.m[name] = np.maximum(self.m[name], k) if name in self.m else k
+        return self
+
+    def runs(self, pts, length=(0.025, 0.085), width=0.0015, v=1.0):
+        """Rust and dirty water that ran down from each point."""
+        dx, dy = self.down
+        m = math.hypot(dx, dy)
+        if m < 0.25:
+            return self
+        dx, dy = dx / m, dy / m
+        g = self.rng.uniform
+        for x, y in pts:
+            L, w, p = g(*length) * m, width * g(0.5, 1.5), g(0, 6.28)
+            a = (self.x - x) * dx + (self.y - y) * dy
+            c = (self.y - y) * dx - (self.x - x) * dy + 0.0007 * np.sin(a * 190 + p) + 0.0004 * np.sin(a * 460 + 2 * p)
+            q = np.clip(a / L, 0, 1)
+            self._mask("run", v * g(0.55, 1) * np.exp(-(c / (w * (1 + 0.9 * q))) ** 2) * (1 - q) ** 1.1 * np.clip(a / 0.0012 + 0.6, 0, 1))
+        return self
+
+    def drips(self, n, inset=0.012):
+        """Runs that start at the fasteners along the upper edges."""
+        P = self.poly
+        seg = np.linalg.norm(np.roll(P, -1, 0) - P, axis=1)
+        acc, c = np.concatenate([[0], np.cumsum(seg)]), P.mean(0)
+        d = np.array(self.down)
+        reach = np.abs((P - c) @ d).max() + 1e-6
+        pts = []
+        for _ in range(n * 4):
+            q = self.rng.uniform(0, acc[-1])
+            i = min(int(np.searchsorted(acc, q)) - 1, len(P) - 1)
+            p = P[i] + (P[(i + 1) % len(P)] - P[i]) * (q - acc[i]) / max(seg[i], 1e-6)
+            p = p + (c - p) / (np.linalg.norm(c - p) + 1e-6) * inset
+            if (p - c) @ d < 0.30 * reach and len(pts) < n:
+                pts.append(p)
+        return self.runs(pts)
+
+    def scuffs(self, n, length=(0.020, 0.060)):
+        """Broad scrapes: bundles of parallel scratches where something heavy dragged past."""
+        x0, x1, y0, y1 = self.poly[:, 0].min(), self.poly[:, 0].max(), self.poly[:, 1].min(), self.poly[:, 1].max()
+        g = self.rng.uniform
+        for _ in range(n):
+            cx, cy, a, L = g(x0, x1), g(y0, y1), rad(g(-80, 80)), g(*length)
+            U = (self.x - cx) * math.cos(a) + (self.y - cy) * math.sin(a)
+            V = (self.y - cy) * math.cos(a) - (self.x - cx) * math.sin(a) + 1.5 * U * U
+            W = L * g(0.16, 0.34)
+            t = self.rng.random(96)
+            line = np.interp((V / 0.0011) % 95, np.arange(96), t)
+            fade = np.interp((V / 0.0016 + 40) % 95, np.arange(96), t)          # every scratch stops somewhere else
+            blob = np.exp(-(U / (L * (0.45 + 0.55 * fade))) ** 4 - (V / W) ** 2)
+            self._mask("scuff", np.clip((blob * 0.80 + line - 1.13) * 4.0, 0, 1))
+        return self
+
+    def stain(self, cx, cy, r, v=1.0):
+        """Spilt oil that dried with a dark tide line."""
+        X, Y = self.x - cx, self.y - cy
+        ang, p = np.arctan2(Y, X), self.rng.uniform(0, 6.28, 4)
+        q = np.hypot(X, Y) / (r * (1 + 0.22 * np.sin(ang * 2 + p[0]) + 0.13 * np.sin(ang * 5 + p[1]) + 0.06 * np.sin(ang * 11 + p[2])))
+        self._mask("stain", v * np.maximum(0.42 * np.clip((1 - q) / 0.05, 0, 1), np.exp(-((q - 0.985) / 0.035) ** 2) * (0.75 + 0.25 * np.sin(ang * 3 + p[3]))))
+        return self.runs([(cx + self.rng.uniform(-0.5, 0.5) * r, cy) for _ in range(3)], (r * 1.5, r * 3.5), 0.0024, 0.7 * v)
+
+    def aged(self, k=1.0):
+        """Every plate has had its own life: its own shade, drips, scrapes and spills."""
+        g, area = self.rng.uniform, self.w * self.t
+        d = (self.x * self.down[0] + self.y * self.down[1]) / (0.5 * max(self.w, self.t))
+        self._mask("tone", np.clip(g(0.18, 0.82) - 0.22 * d, 0, 1))
+        self.runs([p for p in self.corners(0.012) if g(0, 1) < 0.6 * k])
+        self.drips(int(min(14, self.w / 0.026) * k * g(0.5, 1.1)))
+        self.scuffs(int(min(4, round(area * 85 * k * g(0.4, 1.4)))))
+        if area > 0.012 and g(0, 1) < 0.45 * k:
+            self.stain(g(-0.3, 0.3) * self.w, g(-0.1, 0.35) * self.t, g(0.012, 0.028))
+        return self
+
     def channels(self, res):
         """-> height(mm), convex edges, cavities, rim(cm), then paint masks."""
         h = self.h - 0.0011 * np.clip(1 - self.rim / 0.0026, 0, 1) ** 2      # softly rolled outline
@@ -291,10 +369,10 @@ class Canvases:
     def __init__(self):
         self.on = True
         self.res = float(os.environ.get("KIT_RES", 1700))
-        self.items = []
+        self.items, self.clipped = [], set()
 
     def reset(self):
-        self.items = []
+        self.items, self.clipped = [], set()
 
     def pixel(self, x, y, W, H):
         c = lambda v, n: min(max(v, 0.0), n) * self.res + self.PAD
@@ -306,6 +384,12 @@ class Canvases:
 
     def _put(self, can, art, *a):
         art(can, *a)
+        for s, q in can.marks:                                              # stencils should sit fully on their plate
+            for px, py in q:
+                d = np.hypot(can.x - px, can.y - py)
+                k = np.unravel_index(d.argmin(), d.shape)
+                if d[k] > 0.002 or can.rim[k] < 0.0015:
+                    self.clipped.add(s)
         self.items.append([np.pad(c, self.PAD, mode="edge").astype(np.float32) for c in can.channels(self.res)])
         return len(self.items) - 1
 
@@ -315,7 +399,7 @@ class Canvases:
         poly = np.array([(-W / 2, -H / 2), (W / 2, -H / 2), (W / 2, H / 2), (-W / 2, H / 2)])
         return self._put(Canvas(X, Y, poly, 1, len(self.items) if seed is None else seed), art)
 
-    def new(self, s, tu, La, Lb, edges, art, sided, seed):
+    def new(self, s, tu, La, Lb, edges, art, sided, seed, A, B):
         """Canvas x always runs to the right for someone looking at the plate."""
         t0, t1, u0, u1 = edges
         b, a = self._grid(Lb, La)
@@ -325,29 +409,51 @@ class Canvases:
         t = T0[None, :] + (T1 - T0)[None, :] * a[:, None]
         u = U0[:, None] + (U1 - U0)[:, None] * b[None, :]
         tc, uc = tu(0.5, 0.5)
-        ts, us = np.linspace(t.min(), t.max(), 9), np.linspace(u.min(), u.max(), 9)
+        ts, us = np.linspace(t.min(), t.max(), 9), np.linspace(u.min(), u.max(), 41)
         P = np.array([[s.P(p, q) for q in us] for p in ts])
-        su = np.linalg.norm(np.diff(P, axis=1), axis=2).mean(1) / (us[1] - us[0])
+        # x is the distance walked over the plate's own polygons, so letters keep their shape on a bend
+        A, B = np.asarray(A), np.asarray(B)
+        walk = []
+        for q in A:
+            c = np.array([s.P(*tu(q, k)) for k in B])
+            c = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))])
+            z = (uc - u0(q)) / ((u1(q) - u0(q)) or 1e-9)                      # where the centre line crosses this row
+            zc = min(max(z, 0.0), 1.0)
+            walk.append(c - np.interp(zc, B, c) - (z - zc) * c[-1])
+        walk = np.array(walk)
+        mid = walk[np.abs(A - 0.5).argmin()]
+        walk = walk - (mid[0] + mid[-1]) / 2                                # x = 0 is the true middle of the plate
+
+        def across(qa, qb):
+            """Bilinear look-up of x at plate position (a, b)."""
+            i = np.clip(np.searchsorted(A, qa, "right") - 1, 0, len(A) - 2)
+            j = np.clip(np.searchsorted(B, qb, "right") - 1, 0, len(B) - 2)
+            f, k = np.clip((qa - A[i]) / (A[i + 1] - A[i]), 0, 1), np.clip((qb - B[j]) / (B[j + 1] - B[j]), 0, 1)
+            return (walk[i, j] * (1 - k) + walk[i, j + 1] * k) * (1 - f) + (walk[i + 1, j] * (1 - k) + walk[i + 1, j + 1] * k) * f
         st = float(np.linalg.norm(np.diff(P, axis=0), axis=2).mean() / (ts[1] - ts[0]))
-        X = (u - uc) * np.interp(t, ts, su)
+        X = across(a[:, None], b[None, :])
         Y = (t - tc) * st
         q = np.linspace(0, 1, 49)
         kn = lambda *f: sorted(set(q))
-        ring = ([tu(0, x) for x in kn()] + [tu(x, 1) for x in kn()[1:]] + [tu(1, x) for x in reversed(kn()[:-1])] + [tu(x, 0) for x in reversed(kn()[1:-1])])
-        poly = np.array([((uu - uc) * np.interp(tt, ts, su), (tt - tc) * st) for tt, uu in ring])
+        ring = ([(0, x) for x in kn()] + [(x, 1) for x in kn()[1:]] + [(1, x) for x in reversed(kn()[:-1])] + [(x, 0) for x in reversed(kn()[1:-1])])
+        poly = np.array([(float(across(np.float64(qa), np.float64(qb))), (tu(qa, qb)[0] - tc) * st) for qa, qb in ring])
         poly = _thin(np.vstack([poly, poly[:1]]), 0.0003)[:-1]
         sd = len(self.items) if seed is None else seed
         o, e = s.P(tc, uc), 1e-3
         right = np.cross(s.P(tc, uc + (us[-1] - us[0]) * e) - o, s.P(tc + (ts[-1] - ts[0]) * e, uc) - o) @ s.N(tc, uc)
+        ex = unit(s.P(tc, uc + (us[-1] - us[0]) * e) - o) * (-1 if right < 0 else 1)
+        ey = unit(s.P(tc + (ts[-1] - ts[0]) * e, uc) - o)
+        down = (-float(ex[2]), -float(ey[2]))
         if right < 0:
             X, poly = -X, poly * np.array([-1, 1])
+        R_ = lambda k: Canvas(-X, Y, poly * np.array([-1, 1]), -1, k, (-down[0], down[1]))
         if sided == "R":
-            j = self._put(Canvas(-X, Y, poly * np.array([-1, 1]), -1, sd), art)
+            j = self._put(R_(sd), art)
             return j, j
-        i = self._put(Canvas(X, Y, poly, 1, sd), art)
+        i = self._put(Canvas(X, Y, poly, 1, sd, down), art)
         if not sided:
             return i, i
-        return i, self._put(Canvas(-X, Y, poly * np.array([-1, 1]), -1, sd + 1000), art)
+        return i, self._put(R_(sd + 1000), art)
 
     def finish(self, objects, mats):
         """Pack all canvases into one sheet and point every corner at its spot."""
@@ -363,8 +469,9 @@ class Canvases:
             row = max(row, h)
         H = max(64, y + row)
         H += -H % 4
-        sheets = []
-        for g in range(3):
+        sheets = {}
+        need = {int(n.name[7]) for m in mats for n in m.node_tree.nodes if n.name.startswith("SCULPT_")}
+        for g in sorted(need):
             px = np.zeros((H, W, 4), np.float32)
             if g == 0:
                 px[..., 3] = 5
@@ -372,12 +479,12 @@ class Canvases:
                 for c in range(4):
                     a = self.items[i][g * 4 + c]
                     px[oy:oy + a.shape[0], ox:ox + a.shape[1], c] = a
-            im = bpy.data.images.new("sculpt_%d" % g, W, H, float_buffer=True, alpha=True)
+            im = bpy.data.images.new("sculpt_%d" % g, W, H, float_buffer=g == 0, alpha=True)      # masks need only 8 bits
             im.colorspace_settings.name = "Non-Color"
             im.alpha_mode = "CHANNEL_PACKED"
             im.pixels.foreach_set(px.ravel())
             im.update()
-            sheets.append(im)
+            sheets[g] = im
         for m in mats:
             for n in m.node_tree.nodes:
                 if n.name.startswith("SCULPT_"):
@@ -400,7 +507,7 @@ class Canvases:
             uv[:, 1] = (uv[:, 1] + oy[c]) / H
             me.uv_layers["Detail"].data.foreach_set("uv", uv.ravel())
             me.attributes.remove(me.attributes["cid"])
-        log("sculpt sheet %dx%d, %d canvases" % (W, H, len(self.items)))
+        log("sculpt sheet %dx%d, %d canvases%s" % (W, H, len(self.items), "; lettering runs off: " + ", ".join(sorted(self.clipped)) if self.clipped else ""))
 
 
 CANVASES = Canvases()

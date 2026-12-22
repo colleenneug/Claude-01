@@ -439,7 +439,7 @@ def sole(M, FT, TO, kx=1.0, dx=0.0, tread=.019, ky=1.0, outline=None):
 # ---------------------------------------------------------------- materials ---
 PALETTE = dict(paint=((.60, .575, .515), (.46, .435, .380)), second=((.030, .085, .160), (.018, .052, .100)), mark=(.055, .058, .065), mark2=(.62, .60, .53),
                accent=((.022, .070, .140), (.040, .105, .190)), steel=((.085, .090, .102), (.150, .155, .168)), dark=((.028, .030, .035), (.056, .059, .068)),
-               primer=(.070, .060, .052), streak=(.34, (.17, .130, .092)), grime=1.0, third=None, chip=((.10, .10, .105), (.36, .36, .37)), wear=0.0, burnt=False,
+               primer=(.070, .060, .052), streak=(.34, (.17, .130, .092)), grime=1.0, dust=.72, aged=(.70, .66, .58), rust=((.150, .048, .014), (.050, .024, .012)), third=None, chip=((.10, .10, .105), (.36, .36, .37)), wear=0.0, burnt=False,
                glow=(.18, .78, 1.0), visor=((.03, .34, .62), (.42, .92, 1.0), (.05, .42, .66)),
                cloth=((.010, .026, .058), (.026, .056, .102), (.060, .100, .155), (.005, .012, .026), (.014, .018, .028)), cloth_mark=(.44, .42, .36),
                trim=((.30, .180, .060), (.56, .390, .160)), trim_metal=.35, hem=(1.22, .78))
@@ -456,7 +456,7 @@ def soldier_materials(**colours):
         crev = N.mul(N.step(.88, .38, N.ao(.040)), N.step(.24, .55, n1))
         crev = N.mx(crev, N.mul(cav, N.step(.30, .58, n2)))
         dust = N.mul(N.step(.80, .02, N.xyz()[2]), N.step(.32, .64, n2))
-        return N.math("MULTIPLY", N.mx(N.mul(crev, .82), N.mul(dust, .72)), amt, clamp=True)
+        return N.math("MULTIPLY", N.mx(N.mul(crev, .82), N.mul(dust, G["dust"])), amt, clamp=True)
 
     def hard(paint=None, paint2=None, steel=G["steel"], shine=(.50, .50, .51), rough=.40, mark=G["mark"], wear=G["wear"]):
         """One layered armour shader: steel, primer, paint, markings, wear, dirt."""
@@ -464,6 +464,8 @@ def soldier_materials(**colours):
             H, cvx, cav, rim = N.sheet(0)
             trim, accent, decal, glow = N.sheet(1)
             cut, thread, rubber, extra = N.sheet(2)
+            if G["burnt"]:
+                scuff, run, tone_k, stain = N.sheet(3)
             hair, gouge, chip = N.tile(WEAR, .40)
             hair2, gouge2, chip2 = N.tile(WEAR, .95, (25, 40, 70))
             edge = N.mx(cvx, N.attr("wear"))
@@ -475,6 +477,10 @@ def soldier_materials(**colours):
             f = N.add(f, N.mul(N.step(2.6, .5, rim), .138))
             if wear:
                 f = N.add(f, wear)
+            if G["burnt"]:
+                # crisp chips in the open field, gathered in patches; scraped lines go to bare metal
+                f = N.add(f, N.mul(N.mul(N.step(.40, .85, N.mx(chip, chip2)), N.step(.47, .60, N.noise(6.5, 4, .6))), .15))
+                f = N.mx(f, N.mul(scuff, N.add(.56, N.mul(fine, .11))))
             bare = N.step(.590, .608, f)
             prim = N.step(.560, .575, f)
             worn = N.step(.50, .60, f)
@@ -489,6 +495,16 @@ def soldier_materials(**colours):
             relief = N.mul(N.noise(95, 5, .7), .00010)
             if paint:
                 tone = N.mix(N.step(.33, .68, N.noise(9, 5, .6)), paint, paint2)
+                if G["burnt"]:
+                    # each plate its own shade; sun-bleached on top; roller marks; patchy old coat
+                    k_ = N.add(N.mul(tone_k, .72), N.mul(N.step(.30, .70, N.noise(7, 6, .68)), .28))
+                    old = tuple(c * .62 for c in paint2)
+                    aged = G["aged"] if paint == G["paint"][0] else tuple(min(1, c * 1.5) for c in paint)
+                    tone = N.mix(N.step(.44, .10, k_), tone, old)
+                    tone = N.mix(N.mul(N.step(.50, .92, k_), .80), tone, aged)
+                    roll = N.noise(1, 3, .55, N.coords((210, 210, 26)))
+                    tone = N.mix(N.mul(N.step(.52, .72, roll), .26), tone, old)
+                    tone = N.mix(N.mul(N.step(.57, .63, N.noise(23, 7, .74)), .30), tone, old)
                 tone = N.mix(N.mul(accent, .96), tone, N.mix(N.step(.3, .7, mid), *G["accent"]))
                 tone = N.mix(N.mul(decal, N.step(.62, .50, f)), tone, mark)
                 tone = N.mix(N.mul(N.sub(worn, prim), .35), tone, tuple(min(1, c * 1.18) for c in paint))
@@ -496,6 +512,8 @@ def soldier_materials(**colours):
                 streak = N.mul(N.step(.54, .74, N.noise(1, 4, .6, N.coords((70, 70, 5)))), N.step(.42, .64, N.noise(5, 2)))
                 tone = N.mix(N.mul(streak, G["streak"][0]), tone, G["streak"][1])
                 inner = N.mix(N.step(.45, .62, fine), *G["chip"])
+                if G["burnt"]:                                          # freshly scraped steel is bright
+                    inner = N.mix(N.mul(scuff, .85), inner, N.mix(mid, (.20, .195, .19), (.46, .45, .44)))
                 cover = N.mul(N.inv(trim), N.inv(bare))
                 pc = N.mix(N.mul(prim, .92), tone, G["primer"])
                 pr_ = N.lerp(prim, N.add(.40, N.add(N.mul(N.sub(N.noise(17, 5), .5), .42), N.mul(hair, .15))), .70)
@@ -512,8 +530,16 @@ def soldier_materials(**colours):
                 heat = N.mul(thread, N.step(.25, .60, N.add(thread, N.mul(N.sub(mid, .5), .5))))
                 col = N.mix(N.mul(heat, .78), col, N.mix(N.step(.45, .90, thread), (.070, .036, .018), (.070, .072, .105)))
                 col = N.mix(N.mul(N.step(.90, .97, thread), .85), col, N.mix(fine, (.14, .14, .145), (.36, .355, .35)))
-                smoke = N.add(.62, N.mul(N.sub(N.noise(19, 6, .68, dist=.6), .5), 1.5))
-                soot = N.math("MULTIPLY", N.mul(extra, smoke), 1.25, clamp=True)
+                # rusty water: dark at the core, orange at its edges; spilt oil shines
+                wet = N.mul(run, N.add(.45, N.mul(N.noise(60, 5, .65), 1.0)))
+                col = N.mix(N.mul(N.step(.10, .55, wet), .80), col, N.mix(N.step(.30, .75, wet), *G["rust"]))
+                col = N.mix(N.mul(stain, .72), col, (.020, .013, .008))
+                r = N.lerp(N.step(.10, .50, wet), r, .80)
+                r = N.lerp(N.mul(stain, .85), r, .24)
+                metal = N.mul(metal, N.inv(N.mul(N.mx(N.step(.10, .55, wet), stain), .85)))
+                smoke = N.add(.62, N.mul(N.sub(N.noise(19, 7, .74, dist=.5), .5), 2.0))
+                soot = N.math("MULTIPLY", N.mul(extra, smoke), 1.0)
+                soot = N.math("ADD", N.mul(N.step(.26, .60, soot), .62), N.mul(soot, .42), clamp=True)
                 col = N.mix(N.mul(N.step(.04, .55, extra), .50), col, (.120, .050, .016))
                 col = N.mix(N.mul(soot, .93), col, (.013, .012, .011))
                 r = N.lerp(soot, r, .92)
@@ -851,13 +877,146 @@ def skin_suit(ob, rig):
                 ob.vertex_groups[names[j]].add([i], float(x), "REPLACE")
 
 
+def _pose_set():
+    """Test poses for finding what is never seen: {bone: (axis, degrees), ...}; .L and .R are given separately."""
+    x, y, z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    curl = tuple(unit(np.cross(HAND, PALM_N)))
+    out = [{}]
+
+    def both(p):                                        # the pose and its mirror image
+        q = {}
+        for b, turns in p.items():
+            q[_flip(b)] = [((a[0], -a[1], -a[2]), g) for a, g in turns]
+        out.extend([p, q])
+
+    def fist(s, k):
+        c = curl if s == "L" else (curl[0], -curl[1], -curl[2])
+        d = {"DEF-%s.0%d.%s" % (f, i, s): [(c, k * (62 if i < 3 else 40))] for f in ("f_index", "f_middle", "f_ring", "f_pinky") for i in (1, 2, 3)}
+        return {**d, **{"DEF-thumb.0%d.%s" % (i, s): [(c, k * 22)] for i in (2, 3)}}
+
+    both({"DEF-spine.002": [(z, 10)], "DEF-spine.003": [(z, 10)], "DEF-spine.006": [(z, 45)], "DEF-thigh.L": [(x, -45)], "DEF-shin.L": [(x, 60)], "DEF-thigh.R": [(x, 28)], "DEF-shin.R": [(x, 25)],
+          "DEF-upper_arm.L": [(x, 45)], "DEF-forearm.L": [(x, -45)], "DEF-upper_arm.R": [(x, -50)], "DEF-forearm.R": [(x, -90)], "DEF-foot.L": [(x, -18)], "DEF-foot.R": [(x, 28)], "DEF-toe.R": [(x, -32)], **fist("L", 1)})
+    both({"DEF-spine.001": [(x, 14)], "DEF-spine.002": [(x, 12)], "DEF-spine.005": [(x, -14)], "DEF-spine.006": [(x, -18)], "DEF-thigh.L": [(x, -88), (z, 14)], "DEF-shin.L": [(x, 112)], "DEF-foot.L": [(x, -24)],
+          "DEF-thigh.R": [(x, -70), (z, -14)], "DEF-shin.R": [(x, 105)], "DEF-upper_arm.L": [(x, -88)], "DEF-forearm.L": [(x, -30)], "DEF-upper_arm.R": [(x, -70), (z, 35)], "DEF-forearm.R": [(x, -105)], **fist("R", 1)})
+    both({"DEF-spine.001": [(x, -8)], "DEF-spine.002": [(y, 10)], "DEF-spine.003": [(x, -8)], "DEF-spine.006": [(x, 24)], "DEF-shoulder.L": [(y, -14)], "DEF-upper_arm.L": [(y, -105)], "DEF-forearm.L": [(y, -60)],
+          "DEF-upper_arm.R": [(y, -35)], "DEF-hand.R": [(x, 35)], "DEF-hand.L": [(y, -35)], "DEF-thigh.L": [(y, -28)], "DEF-thigh.R": [(y, 28)], "DEF-toe.L": [(x, 20)], **fist("L", -.25)})
+    both({"DEF-spine.002": [(z, -12), (y, -9)], "DEF-spine.003": [(z, -12)], "DEF-spine.006": [(y, 16), (z, -30)], "DEF-upper_arm.L": [(y, 38)], "DEF-forearm.L": [(y, -100)], "DEF-upper_arm.R": [(y, 95)], "DEF-shoulder.R": [(y, 12)],
+          "DEF-hand.L": [(x, -40)], "DEF-hand.R": [(y, 40)], "DEF-thigh.R": [(x, -30), (z, -28)], "DEF-shin.R": [(x, 30)], "DEF-foot.L": [(y, 14)]})
+    return out
+
+
+def _bone_parent(n, names):
+    """Plain body hierarchy for the deform bones (Rigify's own chain runs through control bones)."""
+    b, s = (n[4:-2], n[-2:]) if n.endswith((".L", ".R")) else (n[4:], "")
+    if s == "" and ".L.0" in b or ".R.0" in b:                          # second half of a limb
+        return n[:-4]
+    if b.startswith("spine."):
+        return "DEF-spine" if b == "spine.001" else "DEF-spine.%03d" % (int(b[-3:]) - 1)
+    if b[-3:] in (".02", ".03"):
+        return "DEF-%s.0%d%s" % (b[:-3], int(b[-1]) - 1, s)
+    up = {"thigh": "DEF-spine", "pelvis": "DEF-spine", "shoulder": "DEF-spine.003", "breast": "DEF-spine.003", "shin": "DEF-thigh" + s, "foot": "DEF-shin" + s, "toe": "DEF-foot" + s,
+          "upper_arm": "DEF-shoulder" + s, "forearm": "DEF-upper_arm" + s, "hand": "DEF-forearm" + s, "tabard.F.01": "DEF-spine", "tabard.B.01": "DEF-spine"}.get(b)
+    if up is None and b != "spine":
+        up = "DEF-hand" + s
+    return up + ".001" if up and up + ".001" in names and up[4:-2] in ("thigh", "shin", "upper_arm", "forearm") else up
+
+
+def posed(rig, obs, pose):
+    """Vertex positions of every object in a test pose (plain linear skinning)."""
+    names = [b.name for b in rig.data.bones if b.use_deform]
+    G = {}
+
+    def world(n):
+        if n not in G:
+            p = _bone_parent(n, names)
+            M = world(p) if p else np.eye(4)
+            if n in pose:
+                h = np.array(rig.data.bones[n].head_local)
+                for ax, deg in pose[n]:
+                    R = np.eye(4)
+                    a, c, s = unit(ax), math.cos(rad(deg)), math.sin(rad(deg))
+                    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+                    R[:3, :3] = np.eye(3) * c + s * K + (1 - c) * np.outer(a, a)
+                    R[:3, 3] = h - R[:3, :3] @ h
+                    M = M @ R
+            G[n] = M
+        return G[n]
+
+    out = []
+    for o in obs:
+        n = len(o.data.vertices)
+        P = np.empty(n * 3)
+        o.data.vertices.foreach_get("co", P)
+        P = np.concatenate([P.reshape(-1, 3), np.ones((n, 1))], 1)
+        A = np.zeros((n, 4, 4))
+        W = np.zeros(n)
+        gn = [world(g.name) for g in o.vertex_groups]
+        for v in o.data.vertices:
+            for g in v.groups:
+                A[v.index] += g.weight * gn[g.group]
+                W[v.index] += g.weight
+        out.append((np.einsum("nij,nj->ni", A, P) / np.maximum(W, 1e-6)[:, None])[:, :3])
+    return out
+
+
+def cull_hidden(rig, obs, swing=(), rays=56, grow=1):
+    """Delete faces that nobody can ever see, in any test pose. swing: names of loose
+    cloth, which is never trimmed and never counts as cover."""
+    from mathutils.bvhtree import BVHTree
+    import bmesh
+    obs = [o for o in obs if not any(k in o.name for k in swing)]
+    first = np.cumsum([0] + [len(o.data.vertices) for o in obs])
+    F = [[int(first[i]) + v for v in p.vertices] for i, o in enumerate(obs) for p in o.data.polygons]
+    seen = np.zeros(len(F), bool)
+    rng = np.random.default_rng(3)
+    D = rng.normal(size=(rays, 3))
+    D /= np.linalg.norm(D, axis=1)[:, None]
+    for pose in _pose_set():
+        P = np.concatenate(posed(rig, obs, pose))
+        T = BVHTree.FromPolygons(P.tolist(), F)
+        for i in np.flatnonzero(~seen):
+            q = P[F[i]]
+            n = np.cross(q[2] - q[0], q[-1] - q[1])
+            ln = np.linalg.norm(n)
+            if ln < 1e-12:
+                continue
+            n, c = n / ln, q.mean(0)
+            dirs = [Vector(d) for d in D[D @ n > .04]]
+            for p in [c, *(c + (q - c) * .75)]:
+                o = Vector(p + n * 4e-4)
+                if any(T.ray_cast(o, d, 5)[0] is None for d in dirs):
+                    seen[i] = True
+                    break
+    start = 0
+    for o in obs:
+        k = len(o.data.polygons)
+        keep = seen[start:start + k].copy()
+        start += k
+        polys = [list(p.vertices) for p in o.data.polygons]
+        for _ in range(grow):                           # a safety border round everything visible
+            v = np.zeros(len(o.data.vertices), bool)
+            for i in np.flatnonzero(keep):
+                v[polys[i]] = True
+            keep = np.array([v[p].any() for p in polys])
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[f for f, s in zip(list(bm.faces), keep) if not s], context="FACES")
+        bm.to_mesh(o.data)
+        bm.free()
+        o.data.update()
+        log("%s: %d of %d faces can be seen" % (o.name, int(keep.sum()), k))
+
+
 def finish(R, out_dir, tex):
     """Pack and bake each texture set, swap in the baked materials, export."""
     os.makedirs(out_dir, exist_ok=True)
     rig, obs = R["rig"], []
+    if R.get("cull"):
+        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"])
     for name, parts in R["sets"].items():
         pack_uvs([o for o, _ in parts], .0018)
-        cutout = name.endswith(("cape", "tabard"))
+        cutout = name.endswith(("cape", "tabard", "cloth"))
         m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024)), 5.0, cutout)
         lows = [o for o, _ in parts]
         for o in lows:

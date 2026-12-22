@@ -58,6 +58,12 @@ def hermite(ts, vs, t):
     return h00 * vs[i] + h10 * h * tan(i) + h01 * vs[i + 1] + h11 * h * tan(i + 1)
 
 
+def soft(*pts):
+    """Like a list of control points, but flowing smoothly through them."""
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return lambda x: float(hermite(xs, ys, x))
+
+
 def curve(v):
     """Turn a number, a callable or [(x, value), ...] control points into f(x)."""
     if callable(v):
@@ -223,6 +229,7 @@ class Mesh:
         self.wear, self.w = [], []
         self.mats = []
         self.density = 1.0
+        self.fine = 1.0                             # < 1 spends more polygons on every plate
 
     def add(self, verts, faces, uvs, mat, bone, wear=None, mirror=False, canvas=None):
         """uvs: per-face corner uvs in metres.
@@ -352,6 +359,7 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
         return max(1e-3, sum(np.linalg.norm(pts[i + 1] - pts[i]) for i in range(12)))
 
     La, Lb = max(length(x, True) for x in (0.2, 0.5, 0.8)), max(length(x, False) for x in (0.2, 0.5, 0.8))
+    step *= M.fine
     A, B = _rows(La, bev, step, ea), _rows(Lb, bev, step, eb)
     na, nb = len(A), len(B)
     top, low, wear, uv = [], [], [], []
@@ -367,7 +375,7 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             low.append(p + n * off)
             wear.append(0.0)
             uv.append((b * Lb, a * La))
-    can = CANVASES.new(s, tu, La, Lb, (t0, t1, u0, u1), art or art_plain, "R" if mirror == "R" else mirror and sided, seed) if CANVASES.on else None
+    can = CANVASES.new(s, tu, La, Lb, (t0, t1, u0, u1), art or art_plain, "R" if mirror == "R" else mirror and sided, seed, A, B) if CANVASES.on else None
     idx = lambda i, j: i * nb + j
     F, V, D = [], [], []
     pix = lambda p: CANVASES.pixel(p[0], p[1], Lb, La)
@@ -399,7 +407,7 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
                 a = min(max(A[r[0]], lip / La), 1 - lip / La) if lip / La < 0.5 else 0.5
                 b = min(max(B[r[1]], lip / Lb), 1 - lip / Lb) if lip / Lb < 0.5 else 0.5
                 t, u = tu(a, b)
-                p, e, w = s.P(t, u) + s.N(t, u) * (off + min(th * 0.25, 0.002)), outward(*r, th + lip), 0.0
+                p, e, w = s.P(t, u) + s.N(t, u) * (off + min(th * 0.25, 0.002)), outward(*r, th + lip * 0.4), 0.0
             cur.append(len(verts))
             verts.append(p)
             wear.append(w)
@@ -1048,7 +1056,7 @@ def heal(img, ok):
     return np.where(ok[..., None], img, low.repeat(2, 0).repeat(2, 1))
 
 
-def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024)):
+def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024), sharpen=0.7):
     """Bake to one PBR set. parts: [(game mesh, detailed mesh or None), ...]."""
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
@@ -1072,7 +1080,7 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
         sc.cycles.samples = samples
         kind = {"normal": "NORMAL", "ao": "AO"}.get(ch, "EMIT")
         for i, (lo, hi) in enumerate(parts):
-            if alpha and ch in ("color", "packed"):
+            if alpha and ch in ("color", "packed") and any(k in lo.name.lower() for k in ("cape", "tabard")):
                 hi = None                               # cut-outs come from the mesh itself: no rays, no misses
             bk.use_clear = i == 0
             for h in highs:
@@ -1104,6 +1112,17 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
     log("%s: %.1f%% of texture covered" % (name, 100 * hit.mean()))
     for ch, ok in (("color", hit), ("packed", hit), ("normal", np.abs(long - 1) < 0.25)):
         raw[ch] = heal(raw[ch].reshape(size, size, 4), ok).reshape(-1, 4)
+    if sharpen:                                             # unsharp mask: gives back the crispness lost to pixel averaging
+        for ch in ("color", "packed", "normal"):
+            a = raw[ch].reshape(size, size, 4)
+            n = 2 if ch == "packed" else 3                  # leave the cut-out mask alone
+            c = a[..., :n]
+            soft_ = sum(k * np.roll(c, (dy, dx), (0, 1)) for dy, dx, k in ((0, 0, .25), (0, 1, .125), (0, -1, .125), (1, 0, .125), (-1, 0, .125), (1, 1, .0625), (1, -1, .0625), (-1, 1, .0625), (-1, -1, .0625)))
+            a[..., :n] = np.clip(c + sharpen * (c - soft_), 0, 1)
+            if ch == "normal":
+                v = a[..., :3] * 2 - 1
+                a[..., :3] = v / np.maximum(np.linalg.norm(v, axis=2, keepdims=True), 1e-6) * .5 + .5
+            raw[ch] = a.reshape(-1, 4)
     metal, rough, solid = (raw["packed"][:, i:i + 1] for i in range(3))
     ao = np.clip(raw["ao"][:, 0:1], 0, 1)
     orm = np.concatenate([ao, np.clip(rough, 0.04, 1), np.clip(metal, 0, 1), np.ones_like(ao)], 1)
