@@ -6,6 +6,10 @@
 //   - the Cyber: asleep until its room's trigger, then hunting; hits reduced
 //     by armour; the harness (down, up again with 60%, out) and failure;
 //   - Mission 1 played start to finish by a bot that walks and shoots;
+//   - the gun basics (GunMotion.h): each kind's reload starts and ends with
+//     the gun and both hands where they rest, a magazine leaves and a new
+//     one is seated, shells go in one at a time, kicks settle, and the
+//     swap, sprint and dry click start and end in place;
 //   - co-op: a client's replica predicting its own movement exactly as the
 //     server moves it, and turning the server's snapshots into events.
 
@@ -14,12 +18,14 @@
 
 #include "playground/game/erebus/Bot.h"
 #include "playground/game/erebus/Combat.h"
+#include "playground/game/erebus/GunMotion.h"
 #include "playground/game/erebus/MissionWorld.h"
 #include "playground/game/erebus/Profile.h"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -414,4 +420,170 @@ TEST_CASE("co-op: the server's snapshot becomes the replica's events and state")
   CHECK(client->hostiles()[0].state == HostileState::Dying);
   CHECK_FALSE(client->hostiles()[1].asleep());
   CHECK(client->operative(0).kills == 1);
+}
+
+namespace {
+bool nearly(glm::vec3 a, glm::vec3 b, f32 eps = 1e-4f) { return glm::length(a - b) <= eps; }
+bool atRest(const GunOffset& o) { return nearly(o.move, glm::vec3(0.0f)) && nearly(o.tilt, glm::vec3(0.0f)); }
+}  // namespace
+
+TEST_CASE("gun basics: every kind's reload starts and ends with the gun and hands at rest") {
+  for (const GunShape shape : kGunShapes) {
+    CAPTURE(gunShapeName(shape));
+    for (const bool empty : {false, true}) {
+      for (const f32 t : {0.0f, 1.0f}) {
+        const ReloadPose p = reloadPose(shape, t, 4, empty);
+        CHECK(atRest(p.gun));
+        CHECK(nearly(p.left.palm, leftRest(shape).palm));
+        CHECK(nearly(p.right.palm, rightRest(shape).palm));
+        CHECK(p.bolt == doctest::Approx(0.0f));
+        CHECK(p.cover == doctest::Approx(0.0f));
+        CHECK(p.lift == doctest::Approx(0.0f));
+        CHECK(nearly(p.magMove, glm::vec3(0.0f)));
+        CHECK_FALSE(p.roundInHand);
+        CHECK_FALSE(p.dropShown);
+      }
+    }
+    // Something moves in the middle: the gun is tipped over for it.
+    const ReloadPose mid = reloadPose(shape, 0.5f, 4, false);
+    CHECK_FALSE(atRest(mid.gun));
+  }
+}
+
+TEST_CASE("gun basics: a magazine leaves the gun and a new one is seated; shells go in one at a time") {
+  for (const GunShape shape : kGunShapes) {
+    CAPTURE(gunShapeName(shape));
+    const ReloadBeats beats = reloadBeats(shape, 5);
+    REQUIRE(beats.out > 0.0f);
+    REQUIRE(beats.in > beats.out);
+    REQUIRE(beats.in < 1.0f);
+    if (loadsSingly(shape)) {
+      // A round in the left hand at some point, and the count climbing one
+      // at a time to all of them.
+      i32 last = 0, steps = 0;
+      bool held = false;
+      for (int i = 0; i <= 400; ++i) {
+        const ReloadPose p = reloadPose(shape, static_cast<f32>(i) / 400.0f, 5, false);
+        CHECK(p.roundsIn >= last);
+        CHECK(p.roundsIn <= last + 1);
+        if (p.roundsIn > last) ++steps;
+        last = p.roundsIn;
+        held = held || p.roundInHand;
+      }
+      CHECK(held);
+      CHECK(last == 5);
+      CHECK(steps == 5);
+      CHECK(reloadPose(shape, 1.0f, 1, false).roundsIn == 1);
+    } else {
+      // Halfway between out and in, the magazine is out of the gun (in the
+      // hand or gone); once seated it is home again.
+      const ReloadPose away = reloadPose(shape, (beats.out + beats.in) * 0.5f, 5, false);
+      CHECK((!away.magShown || glm::length(away.magMove) > 0.05f));
+      const ReloadPose seated = reloadPose(shape, std::min(1.0f, beats.in + 0.01f), 5, false);
+      CHECK(seated.magShown);
+      CHECK(nearly(seated.magMove, glm::vec3(0.0f)));
+    }
+  }
+  // A pistol and an SMG let theirs drop; the induction gun its spent cell.
+  for (const GunShape shape : {GunShape::Pistol, GunShape::Smg, GunShape::Induction}) {
+    const ReloadBeats beats = reloadBeats(shape, 5);
+    CHECK(reloadPose(shape, beats.out + 0.05f, 5, false).dropShown);
+  }
+  // The LMG's feed cover is up while the box comes off; the grenade
+  // launcher's drum is out while it loads.
+  const ReloadBeats lmg = reloadBeats(GunShape::Lmg, 5);
+  CHECK(reloadPose(GunShape::Lmg, lmg.out + 0.02f, 5, false).cover > 0.9f);
+  const ReloadBeats drum = reloadBeats(GunShape::Grenade, 5);
+  CHECK(reloadPose(GunShape::Grenade, (drum.out + drum.in) * 0.5f, 5, false).cover > 0.9f);
+  // ARC LANCE: the rings go dark with the spent cell and come back up.
+  const ReloadBeats arc = reloadBeats(GunShape::Induction, 5);
+  CHECK(reloadPose(GunShape::Induction, arc.in, 5, false).charge < 0.2f);
+  CHECK(reloadPose(GunShape::Induction, 0.99f, 5, false).charge == doctest::Approx(1.0f));
+}
+
+TEST_CASE("gun basics: an empty gun's reload works the action; a loaded one's does not") {
+  // A pistol's slide is locked back through an empty reload until the rack.
+  CHECK(reloadPose(GunShape::Pistol, 0.5f, 5, true).bolt == doctest::Approx(1.0f));
+  CHECK(reloadPose(GunShape::Pistol, 0.5f, 5, false).bolt == doctest::Approx(0.0f));
+  for (const GunShape shape : {GunShape::Rifle, GunShape::Carbine, GunShape::Marksman, GunShape::Smg, GunShape::Shotgun}) {
+    CAPTURE(gunShapeName(shape));
+    f32 most = 0.0f, mostLoaded = 0.0f;
+    for (int i = 0; i <= 200; ++i) {
+      const f32 t = static_cast<f32>(i) / 200.0f;
+      most = std::max(most, reloadPose(shape, t, 3, true).bolt);
+      mostLoaded = std::max(mostLoaded, reloadPose(shape, t, 3, false).bolt);
+    }
+    CHECK(most > 0.9f);
+    CHECK(mostLoaded == doctest::Approx(0.0f));
+  }
+  // A sniper's bolt is worked on every reload, and after every shot.
+  f32 lift = 0.0f;
+  for (int i = 0; i <= 200; ++i) lift = std::max(lift, reloadPose(GunShape::Sniper, static_cast<f32>(i) / 200.0f, 3, false).lift);
+  CHECK(lift == doctest::Approx(1.0f));
+}
+
+TEST_CASE("gun basics: each kind kicks its own way, and the shot's cycle comes home") {
+  // Heavier guns kick harder.
+  CHECK(kickOf(GunShape::Shotgun).climb > kickOf(GunShape::Rifle).climb);
+  CHECK(kickOf(GunShape::Sniper).climb > kickOf(GunShape::Marksman).climb);
+  CHECK(kickOf(GunShape::Marksman).climb > kickOf(GunShape::Smg).climb);
+  CHECK(kickOf(GunShape::Launcher).back > kickOf(GunShape::Pistol).back);
+  for (const GunShape shape : kGunShapes) {
+    CAPTURE(gunShapeName(shape));
+    const Kick k = kickOf(shape);
+    CHECK(k.stiffness > 0.0f);
+    CHECK(k.damping > 0.0f);
+    // The spring settles: a kick run for a second is all but gone.
+    glm::vec3 x{k.back, k.climb, k.roll}, v{0.0f};
+    for (int i = 0; i < 120; ++i) {
+      v += (-x * k.stiffness - v * k.damping) / 120.0f;
+      x += v / 120.0f;
+    }
+    CHECK(glm::length(x) < 0.01f * glm::length(glm::vec3(k.back, k.climb, k.roll)) + 1e-4f);
+    // Long after a shot, everything is home.
+    const CyclePose c = cyclePose(shape, 5.0f, 1.0f);
+    CHECK(c.bolt == doctest::Approx(0.0f));
+    CHECK(c.lift == doctest::Approx(0.0f));
+    CHECK(atRest(c.gun));
+    CHECK(nearly(c.right.palm, rightRest(shape).palm));
+    CHECK(nearly(c.left.palm, leftRest(shape).palm));
+  }
+  // The pump goes back and forward again before the next shot is due.
+  const f32 interval = 0.76f;
+  f32 back = 0.0f;
+  for (int i = 0; i < 100; ++i) back = std::max(back, cyclePose(GunShape::Shotgun, interval * static_cast<f32>(i) / 100.0f, interval).bolt);
+  CHECK(back > 0.95f);
+  CHECK(cyclePose(GunShape::Shotgun, interval, interval).bolt == doctest::Approx(0.0f));
+  CHECK(casingDelay(GunShape::Shotgun, interval) < interval);
+  CHECK(ejectsCasings(GunShape::Rifle));
+  CHECK_FALSE(ejectsCasings(GunShape::Induction));
+}
+
+TEST_CASE("gun basics: the swap, the sprint and the dry click start and end in place") {
+  for (const GunShape shape : kGunShapes) {
+    CAPTURE(gunShapeName(shape));
+    CHECK(atRest(holsterPose(shape, 0.0f)));
+    CHECK(holsterPose(shape, 1.0f).move.y < -0.2f);  // gone down out of frame
+    CHECK(drawPose(shape, 0.0f).move.y < -0.2f);     // comes up from there
+    CHECK(atRest(drawPose(shape, 1.0f)));
+    CHECK(holsterSeconds(shape) > 0.0f);
+    CHECK(drawSeconds(shape) > holsterSeconds(shape));
+    CHECK(atRest(sprintPose(shape, 0.0f, 1.3f)));
+    CHECK_FALSE(atRest(sprintPose(shape, 1.0f, 0.0f)));
+    CHECK(atRest(dryPose(shape, 0.0f).gun));
+    CHECK(atRest(dryPose(shape, 1.0f).gun));
+    CHECK(dryPose(shape, 0.12f).trigger > 0.95f);  // squeezed
+  }
+  // A sidearm is drawn faster than a launcher.
+  CHECK(drawSeconds(GunShape::Pistol) < drawSeconds(GunShape::Launcher));
+}
+
+TEST_CASE("gun basics: every weapon in the content has a shape and a reload") {
+  const ContentLibrary& content = library();
+  std::set<GunShape> seen;
+  for (const WeaponDef& w : content.weapons()) seen.insert(gunShape(w));
+  CHECK(seen.size() == kGunShapeCount);
+  CHECK(gunShape(*content.weapon("maul_12")) == GunShape::Shotgun);
+  CHECK(gunShape(*content.weapon("whisper")) == GunShape::Carbine);
+  CHECK(gunShape(*content.weapon("arc_lance")) == GunShape::Induction);
 }

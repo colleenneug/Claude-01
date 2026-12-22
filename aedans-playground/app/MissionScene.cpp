@@ -302,9 +302,7 @@ void MissionScene::handleEvents(u64 tick) {
         ++shotsFired_;
         if (event.player == local_) {
           muzzle_ = 1.0f;
-          if (const erebus::WeaponDef* w = content_->weapon(event.weaponId)) {
-            recoil_ = std::min(1.0f, recoil_ + 0.35f + w->damage * static_cast<f32>(w->pellets) * 0.0016f);
-          }
+          if (const erebus::WeaponDef* w = content_->weapon(event.weaponId)) gunShot(*w);
         }
         if (const erebus::WeaponDef* w = content_->weapon(event.weaponId)) {
           if (event.player == local_) sfx(erebus::fireSound(w->shape), 0.8f);
@@ -395,7 +393,10 @@ void MissionScene::handleEvents(u64 tick) {
         if (event.player == local_) sfx(erebus::Sfx::ReloadOut);
         break;
       case Kind::DryFire:
-        if (event.player == local_) sfx(erebus::Sfx::DryFire);
+        if (event.player == local_) {
+          sfx(erebus::Sfx::DryFire);
+          if (dryT_ >= erebus::kDryFireSeconds) dryT_ = 0.0f;
+        }
         break;
     }
   }
@@ -505,6 +506,7 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
   }
   updateBreach(dt);
   updateAegis(dt);
+  updateGun(dt);
   muzzle_ = std::max(0.0f, muzzle_ - dt * 12.0f);
   {
     // Down the sights while the right button is held (main.cpp: eased at 10/s);
@@ -513,7 +515,6 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
     const bool aiming = window_.cursorCaptured() && input.down(platform::MouseButton::Right) && !cutscene_.active() &&
                         me.up() && me.weapon() != nullptr;
     aim_ += ((aiming ? 1.0f : 0.0f) - aim_) * std::min(1.0f, dt * 10.0f);
-    recoil_ = std::max(0.0f, recoil_ - dt * 4.5f);
     const glm::vec3 v = me.motor.velocity();
     const f32 planar = glm::length(glm::vec2(v.x, v.z));
     if (me.motor.grounded()) bobT_ += dt * planar * 1.5f;
@@ -697,13 +698,16 @@ engine::CameraPose MissionScene::playerPose(f32 alpha) const {
   const erebus::Operative& me = world_->operative(local_);
   const glm::vec3 feet = glm::mix(me.previousFeet, me.feet, alpha);
   const glm::vec3 eye = feet + glm::vec3(0.0f, me.motor.eyeHeight(), 0.0f);
-  const glm::vec3 look = eye + lookDirection();
+  glm::vec3 look = eye + lookDirection();
   // Our own teleport shakes the view and throws it wider for a moment.
   const f32 t = static_cast<f32>(world_->missionSeconds());
   const glm::vec3 shake = glm::vec3(std::sin(t * 53.0f), std::sin(t * 61.0f + 1.3f), std::sin(t * 47.0f + 2.1f)) *
                           (kPhaseShakeMetres * phaseShake_);
   const f32 fov = fieldOfView() + kPhaseKickDegrees * phaseKick_;
   if (phaseView_ <= 0.0f) {
+    // A heavy shot jolts the view a touch (the gun's own kick is MissionSceneGun.cpp's).
+    const glm::vec3 jolt = glm::vec3(std::sin(t * 71.0f), std::sin(t * 83.0f + 0.7f) + 0.6f, 0.0f) * (0.006f * gunShake_);
+    look += jolt;
     if (aegisView_ > 0.0f) return aegisPose(alpha, eye + shake, look + shake, fov);  // AEGIS BARRIER's cover
     return {.position = eye + shake, .rotation = engine::lookRotation(eye + shake, look + shake), .fovDegrees = fov};
   }
@@ -799,30 +803,7 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
 
   frame.meshes.insert(frame.meshes.end(), siteMeshes_.begin(), siteMeshes_.end());
 
-  // The gun in your hands (not in a cutscene, not on the ground, not
-  // through a scope, which is all you see then, and not aboard a station,
-  // where nobody walks round armed).
-  if (const erebus::Operative& me = world_->operative(local_);
-      !world_->site().station && !cutscene_.active() && me.up() && !scoped() && me.weapon() != nullptr &&
-      me.weapon()->def != nullptr && !me.phase.active() && phaseView_ <= 0.0f && !me.breach.handsBusy() &&
-      breachLower_ <= 0.0f && !me.aegis.handsBusy() && aegisView_ <= 0.0f) {
-    const erebus::Weapon& gun = *me.weapon();
-    ViewModelPose vm;
-    vm.eye = pose.position;
-    vm.forward = pose.forward();
-    vm.right = glm::normalize(glm::cross(vm.forward, glm::vec3(0.0f, 1.0f, 0.0f)));
-    vm.up = glm::cross(vm.right, vm.forward);
-    vm.aim = aim_;
-    vm.bob = bobT_;
-    const glm::vec3 v = me.motor.velocity();
-    vm.bobAmount = glm::length(glm::vec2(v.x, v.z)) / 6.0f;
-    vm.sway = sway_;
-    vm.recoil = recoil_;
-    vm.reload = gun.reloading && gun.reloadTime > 0.0f ? 1.0f - std::clamp(gun.reloadT / gun.reloadTime, 0.0f, 1.0f) : -1.0f;
-    vm.muzzleFlash = muzzle_;
-    vm.primed = gun.primed;
-    appendViewModel(frame.meshes, viewModel_, *gun.def, vm);
-  }
+  extractGun(frame, pose);
   render::Material glow{.type = render::MaterialType::Emissive, .baseColourFactor = glm::vec4(kPickupTint, 1.0f)};
   glow.emissiveFactor = kPickupTint * kPickupGlow;
   for (const erebus::MissionWorld::Pickup& p : world_->pickups()) {
