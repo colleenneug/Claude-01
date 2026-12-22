@@ -624,7 +624,7 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   screen lighting on the gauntlet; the right forefinger swipes it up and
   it projects in front of you as a menu; the right hand swipes it left,
   left, left, then right, back to the shield's page, and taps it. At the
-  tap, 60 points of shield (taken before health) and the view swings out
+  tap, 300 points of shield (taken before health) and the view swings out
   in front of you to watch see-through armour in your own shape climb
   your body, feet to head. Its numbers are `kAegis` in `MissionWorld.h`,
   its drawing `app/MissionSceneAegis.cpp` and the armour
@@ -634,13 +634,13 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   right gauntlet, the left forefinger keys a four-digit code on its
   screen, the hand turns palm up and a disc rises out of the glove; the
   left hand flicks it out where you look, and every Cyber within 7 m of
-  where it goes off is stunned 3.5 s, a boss 1.2 s. Its numbers are
+  where it goes off is stunned 17.5 s, a boss 6 s. Its numbers are
   `kBreach` in `MissionWorld.h`, its drawing `app/MissionSceneBreach.cpp`),
   PHASE STEP (the
   Wraith's: the view tips up and the right finger draws a zigzag, the view
   levels and goes to third person, and the Wraith teleports to each corner
   of the zigzag with a dagger slash, putting down everything within 2.5 m
-  of the path; the next shot counts as a headshot.
+  of the path (a boss takes 2000); the next shot counts as a headshot.
   Its numbers are `kPhaseStep` in `MissionWorld.h`, the camera's
   `kPhaseCam*` in `app/MissionScene.cpp`).
 - [x] **Loot**: `maybeDropWeapon`'s odds and pool (field weapons up to the

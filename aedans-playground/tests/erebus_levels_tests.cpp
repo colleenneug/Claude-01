@@ -242,7 +242,7 @@ TEST_CASE("the field abilities: barrier, breach and phase step") {
   REQUIRE(range != nullptr);
   const PlayerCommand press{.ability = true};
 
-  SUBCASE("AEGIS BARRIER: the menu on the gauntlet, then sixty points of shield at the tap") {
+  SUBCASE("AEGIS BARRIER: the menu on the gauntlet, then kAegis.shield points of shield at the tap") {
     Loadout l = sturdy();
     l.maxHp = 100.0f;
     l.ability = AbilityKind::Barrier;
@@ -271,11 +271,11 @@ TEST_CASE("the field abilities: barrier, breach and phase step") {
     for (int i = 0; i < 20 && me.aegis.stage == AegisStage::Hand; ++i) world->step(kDt, PlayerCommand{});
     CHECK(me.aegis.stage == AegisStage::Cover);
     CHECK(me.overshield == doctest::Approx(kAegis.shield));
-    CHECK(me.overshieldMax == doctest::Approx(60.0f));
+    CHECK(me.overshieldMax == doctest::Approx(kAegis.shield));
     // The cover ends and the guns are back; the shield stays.
     for (int i = 0; i < 400 && me.aegis.active(); ++i) world->step(kDt, PlayerCommand{});
     CHECK_FALSE(me.aegis.active());
-    CHECK(me.overshield == doctest::Approx(60.0f));
+    CHECK(me.overshield == doctest::Approx(kAegis.shield));
     // Held through the cooldown: no second barrier.
     world->step(kDt, press);
     CHECK_FALSE(me.aegis.active());
