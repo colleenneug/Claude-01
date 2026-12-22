@@ -171,6 +171,23 @@ class Ray:
         return _normal(self, t, u, 1.5, 1.5)
 
 
+class Flat:
+    """A plane as a surface: t = metres up, u = metres across, from a frame."""
+
+    def __init__(self, frame, bow=0.0):
+        self.o, self.x, self.y, self.z = [np.asarray(v, float) for v in frame]
+        self.bow = bow
+
+    def P(self, t, u):
+        return self.o + self.x * u + self.y * t - self.z * self.bow * u * u
+
+    def C(self, t, u):
+        return self.P(t, u) - self.z
+
+    def N(self, t, u):
+        return unit(self.z + self.x * 2 * self.bow * u)
+
+
 class Sculpt:
     """Another surface with a height function(t, u) added along its normal."""
 
@@ -199,66 +216,80 @@ def _normal(s, t, u, et, eu):
 
 # ----------------------------------------------------------- mesh collector ---
 class Mesh:
-    """Collects parts; each vertex knows its bone, wear and distance to its rim."""
+    """Collects parts; each corner knows its texture position and sculpt canvas."""
 
     def __init__(self):
-        self.v, self.f, self.uv, self.m = [], [], [], []
-        self.wear, self.rim, self.w = [], [], []
+        self.v, self.f, self.uv, self.m, self.d = [], [], [], [], []
+        self.wear, self.w = [], []
         self.mats = []
+        self.density = 1.0
 
-    def add(self, verts, faces, uvs, mat, bone, wear=None, rim=None, mirror=False):
-        """uvs: per-face list of corner uvs, in metres."""
+    def add(self, verts, faces, uvs, mat, bone, wear=None, mirror=False, canvas=None):
+        """uvs: per-face corner uvs in metres.
+        canvas: (ids for the two sides, per-face corner canvas pixels)."""
         verts = np.asarray(verts, float)
         n = len(verts)
         wear = [0.0] * n if wear is None else list(wear)
-        rim = [1.0] * n if rim is None else list(rim)
         weights = bone if isinstance(bone, list) else [{bone: 1.0}] * n
         if mat not in self.mats:
             self.mats.append(mat)
-        mi = self.mats.index(mat)
-        for side in ((False, True) if mirror else (False,)):
+        mi, k = self.mats.index(mat), self.density
+        for side in ((True,) if mirror == "R" else (False, True) if mirror else (False,)):
             base = len(self.v)
             vv = verts * vec(-1, 1, 1) if side else verts
             self.v.extend(map(tuple, vv))
-            for f, uv in zip(faces, uvs):
+            cid = canvas[0][1 if side else 0] if canvas else -1
+            for q, (f, uv) in enumerate(zip(faces, uvs)):
                 f = [base + i for i in f]
-                uv = list(uv)
+                uv = [(a * k, b * k) for a, b in uv]
+                cv = list(canvas[1][q]) if canvas else [(0, 0)] * len(f)
                 if side:
                     f.reverse()
+                    cv.reverse()
                     uv = [(-a, b) for a, b in reversed(uv)]
                 self.f.append(f)
                 self.uv.append(uv)
+                self.d.append((cid, cv))
                 self.m.append(mi)
             self.wear.extend(wear)
-            self.rim.extend(rim)
-            self.w.extend([{_flip(k): x for k, x in d.items()} for d in weights] if side else weights)
+            self.w.extend([{_flip(k_): x for k_, x in d.items()} for d in weights] if side else weights)
 
     def build(self, name, materials):
-        me = bpy.data.meshes.new(name)
-        me.from_pydata(self.v, [], self.f)
-        for m in self.mats:
-            me.materials.append(materials[m])
-        me.polygons.foreach_set("material_index", self.m)
-        me.polygons.foreach_set("use_smooth", [True] * len(self.f))
-        uvl = me.uv_layers.new(name="UVMap")
-        uvl.data.foreach_set("uv", [c for f in self.uv for p in f for c in p])
-        for nm, data in (("wear", self.wear), ("rim", self.rim)):
-            at = me.attributes.new(nm, "FLOAT", "POINT")
-            at.data.foreach_set("value", data)
-        me.validate()
-        me.update()
-        ob = bpy.data.objects.new(name, me)
-        bpy.context.collection.objects.link(ob)
-        groups = {}
-        for i, d in enumerate(self.w):
-            for b, x in d.items():
-                if x > 1e-3:
-                    groups.setdefault(b, []).append((i, x))
-        for b, lst in groups.items():
-            g = ob.vertex_groups.new(name=b)
-            for i, x in lst:
-                g.add([i], x, "REPLACE")
-        return ob
+        """One object per texture set: {atlas: object}."""
+        out = {}
+        for atlas in sorted({materials[m]["atlas"] for m in self.mats}):
+            mats = [m for m in self.mats if materials[m]["atlas"] == atlas]
+            remap = {self.mats.index(m): i for i, m in enumerate(mats)}
+            fs = [i for i, m in enumerate(self.m) if m in remap]
+            used = sorted({v for i in fs for v in self.f[i]})
+            new = {v: i for i, v in enumerate(used)}
+            me = bpy.data.meshes.new(name + "_" + atlas)
+            me.from_pydata([self.v[v] for v in used], [], [[new[v] for v in self.f[i]] for i in fs])
+            for m in mats:
+                me.materials.append(materials[m])
+            me.polygons.foreach_set("material_index", [remap[self.m[i]] for i in fs])
+            me.polygons.foreach_set("use_smooth", [True] * len(fs))
+            uvl = me.uv_layers.new(name="UVMap")
+            uvl.data.foreach_set("uv", [c for i in fs for p in self.uv[i] for c in p])
+            dl = me.uv_layers.new(name="Detail")
+            dl.data.foreach_set("uv", [c for i in fs for p in self.d[i][1] for c in p])
+            me.uv_layers.active = me.uv_layers["UVMap"]
+            me.attributes.new("cid", "INT", "FACE").data.foreach_set("value", [self.d[i][0] for i in fs])
+            me.attributes.new("wear", "FLOAT", "POINT").data.foreach_set("value", [self.wear[v] for v in used])
+            me.update()
+            ob = bpy.data.objects.new(me.name, me)
+            bpy.context.collection.objects.link(ob)
+            groups = {}
+            for v in used:
+                for b, x in self.w[v].items():
+                    if x > 1e-3:
+                        groups.setdefault(b, []).append((new[v], x))
+            for b, lst in groups.items():
+                g = ob.vertex_groups.new(name=b)
+                for i, x in lst:
+                    g.add([i], x, "REPLACE")
+            out[atlas] = ob
+        return out
 
 
 def _flip(b):
@@ -283,26 +314,33 @@ def _orient(verts, faces, uvs, probe):
 # ------------------------------------------------------------------ parts ---
 def _rows(length, bev, step, extra):
     e = min(bev / length, 0.2)
-    e2 = min(4.5 * bev / length, 0.33)
-    n = max(2, int(round(length * (1 - 2 * e2) / (step * 1.55))))
-    r = [0, e, e2] + [e2 + (1 - 2 * e2) * i / n for i in range(1, n)] + [1 - e2, 1 - e, 1]
-    if bev >= 0.0035:
-        r += [e * 0.35, 1 - e * 0.35]
-    for x in extra:
-        r.append(x)
-    r = sorted(r)
-    out = [r[0]]
-    for x in r[1:]:
-        if x - out[-1] > 0.08 * e:
-            out.append(x)
-    return out
+    hard = [0, e, 1 - e, 1] + ([e * 0.35, 1 - e * 0.35] if bev >= 0.0035 else [])
+    hard += [x for x in extra if 1.6 * e < x < 1 - 1.6 * e]
+    n = max(1, int(round(length / step)))
+    out = list(hard)
+    for i in range(1, n):
+        if min(abs(i / n - x) for x in hard) > 0.42 / n:
+            out.append(i / n)
+    out = sorted(set(round(x, 5) for x in out))
+    keep = [out[0]]
+    for x in out[1:]:
+        if x - keep[-1] > 0.12 * e:
+            keep.append(x)
+    return keep
+
+
+def _knots(*vs):
+    return [p[0] for v in vs if isinstance(v, (list, tuple)) and v and isinstance(v[0], (list, tuple)) for p in v]
 
 
 def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
-          h=None, bev=0.0035, step=0.026, lip=0.014, ea=(), eb=(), mirror=False, back=False):
+          h=None, bev=0.0035, step=0.034, lip=0.014, ea=(), eb=(), mirror=False, back=False,
+          art=None, sided=False, seed=None):
     """Curved armour plate lying on surface `s`.
     T, U: ranges along/around. T0/T1(b) and U0/U1(a) reshape the four edges.
-    off: gap to the surface, th: thickness, h(a, b): extra sculpted height."""
+    off: gap to the surface, th: thickness, h(a, b): extra modelled height.
+    art(canvas): fine sculpting and paint masks, baked into the textures."""
+    ea, eb = list(ea) + _knots(U0, U1), list(eb) + _knots(T0, T1)
     t0, t1 = curve(T[0] if T0 is None else T0), curve(T[1] if T1 is None else T1)
     u0, u1 = curve(U[0] if U0 is None else U0), curve(U[1] if U1 is None else U1)
 
@@ -313,10 +351,10 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
         pts = [s.P(*(tu(k / 12, fix) if along_a else tu(fix, k / 12))) for k in range(13)]
         return max(1e-3, sum(np.linalg.norm(pts[i + 1] - pts[i]) for i in range(12)))
 
-    La, Lb = length(0.5, True), max(length(x, False) for x in (0.2, 0.5, 0.8))
+    La, Lb = max(length(x, True) for x in (0.2, 0.5, 0.8)), max(length(x, False) for x in (0.2, 0.5, 0.8))
     A, B = _rows(La, bev, step, ea), _rows(Lb, bev, step, eb)
     na, nb = len(A), len(B)
-    top, low, wear, rim, uv = [], [], [], [], []
+    top, low, wear, uv = [], [], [], []
     for a in A:
         for b in B:
             t, u = tu(a, b)
@@ -327,22 +365,24 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             hh = h(a, b) * float(smooth(0, 3 * bev, d)) if h else 0.0
             top.append(p + n * (off + th - drop + hh))
             low.append(p + n * off)
-            wear.append(1.0 if d <= bev * 1.05 else 0.0)
-            rim.append(d)
+            wear.append(0.0)
             uv.append((b * Lb, a * La))
+    can = CANVASES.new(s, tu, La, Lb, (t0, t1, u0, u1), art or art_plain, "R" if mirror == "R" else mirror and sided, seed) if CANVASES.on else None
     idx = lambda i, j: i * nb + j
-    F, V = [], []
+    F, V, D = [], [], []
+    pix = lambda p: CANVASES.pixel(p[0], p[1], Lb, La)
     for i in range(na - 1):
         for j in range(nb - 1):
             f = [idx(i, j), idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)]
             F.append(f)
             V.append([uv[k] for k in f])
+            D.append([pix(uv[k]) for k in f])
     ring = ([(0, j) for j in range(nb)] + [(i, nb - 1) for i in range(1, na)]
             + [(na - 1, j) for j in range(nb - 2, -1, -1)] + [(i, 0) for i in range(na - 2, 0, -1)])
     verts = list(top)
     prev = [idx(*r) for r in ring]
-    cen = sum(top) / len(top)
     puv = [uv[k] for k in prev]
+    ruv = list(puv)
 
     def outward(i, j, d):
         x = -d if j == 0 else (d if j == nb - 1 else 0)
@@ -354,25 +394,21 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
         for r in ring:
             k = idx(*r)
             if stage == 0:
-                p = low[k]
-                e = outward(*r, th)
-                w = 0.6
+                p, e, w = low[k], outward(*r, th), 0.35
             else:
                 a = min(max(A[r[0]], lip / La), 1 - lip / La) if lip / La < 0.5 else 0.5
                 b = min(max(B[r[1]], lip / Lb), 1 - lip / Lb) if lip / Lb < 0.5 else 0.5
                 t, u = tu(a, b)
-                p = s.P(t, u) + s.N(t, u) * (off + min(th * 0.25, 0.002))
-                e = outward(*r, th + lip)
-                w = 0.0
+                p, e, w = s.P(t, u) + s.N(t, u) * (off + min(th * 0.25, 0.002)), outward(*r, th + lip), 0.0
             cur.append(len(verts))
             verts.append(p)
             wear.append(w)
-            rim.append(0.0 if stage == 0 else 0.05)
             cuv.append((uv[k][0] + e[0], uv[k][1] + e[1]))
         for q in range(len(ring)):
             z = (q + 1) % len(ring)
             F.append([prev[q], prev[z], cur[z], cur[q]])
             V.append([puv[q], puv[z], cuv[z], cuv[q]])
+            D.append([pix(ruv[q]), pix(ruv[z]), pix(ruv[z]), pix(ruv[q])])
         prev, puv = cur, cuv
     if back:
         base = len(verts)
@@ -382,22 +418,22 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             for j in ib:
                 verts.append(low[idx(i, j)] + (top[idx(i, j)] - low[idx(i, j)]) * 0.2)
                 wear.append(0.0)
-                rim.append(0.05)
         W = len(ib)
         for i in range(len(ia) - 1):
             for j in range(W - 1):
                 f = [base + i * W + j, base + i * W + j + 1, base + (i + 1) * W + j + 1, base + (i + 1) * W + j]
                 F.append(f)
                 V.append([(-1 - B[ib[(k - base) % W]] * Lb, A[ia[(k - base) // W]] * La) for k in f])
-    mid = idx(na // 2, nb // 2)
+                D.append([(0, 0)] * 4)
     tt, uu = tu(A[na // 2], B[nb // 2])
     nout = s.N(tt, uu)
-    fm = (na // 2) * (nb - 1) + nb // 2 - 1
+    fm = (na // 2) * (nb - 1) + max(0, nb // 2 - 1)
     p = [verts[i] for i in F[fm]]
     if np.dot(np.cross(p[2] - p[0], p[3] - p[1]), nout) < 0:
         F = [list(reversed(f)) for f in F]
         V = [list(reversed(q)) for q in V]
-    M.add(verts, F, V, mat, bone, wear, rim, mirror)
+        D = [list(reversed(q)) for q in D]
+    M.add(verts, F, V, mat, bone, wear, mirror, (can, D) if can else None)
     return tu
 
 
@@ -443,7 +479,7 @@ def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=F
     if np.dot(np.cross(a[2] - a[0], a[3] - a[1]), sum(a) / 4 - c) < 0:
         F = [list(reversed(f)) for f in F]
         V = [list(reversed(q)) for q in V]
-    M.add(verts, F, V, mat, bone if weights is None else ws, wr, None, mirror)
+    M.add(verts, F, V, mat, bone if weights is None else ws, wr, mirror)
 
 
 def path_points(pts, n):
@@ -531,7 +567,7 @@ def bm_part(M, bm, mat, bone, mirror=False, wear_edges=True):
         if wear_edges and lay is not None and f[lay]:
             for i in ids:
                 wear[i] = 1.0
-    M.add(verts, F, V, mat, bone, wear, None, mirror)
+    M.add(verts, F, V, mat, bone, wear, mirror)
     bm.free()
 
 
@@ -587,29 +623,117 @@ def bolt(M, s, t, u, off, r, mat, bone, mirror=False, seg=8):
     lathe(M, [(r * 1.0, -0.001), (r * 1.0, r * 0.35), (r * 0.72, r * 0.75), (r * 0.3, r * 0.8)], p, n, mat, bone, seg, mirror, wear=False)
 
 
-def strap(M, pts, nrm, width, th, mat, bone, n=None, mirror=False, weights=None):
+def strap(M, pts, nrm, width, th, mat, bone, n=None, mirror=False, weights=None, art=None):
     """Flat band through points with given normals (leather, webbing)."""
     n = n or max(6, len(pts) * 4)
     P, N = path_points(pts, n), [unit(q) for q in path_points(nrm, n)]
-    rings = []
-    b = min(th * 0.4, width * 0.2)
+    L = sum(np.linalg.norm(P[i + 1] - P[i]) for i in range(n - 1))
+    b, w = min(th * 0.4, width * 0.2), width / 2
+    sec = [(-w, 0), (-w, th - b), (-w + b, th), (0, th * 1.1), (w - b, th), (w, th - b), (w, 0)]
+    xs = [0, 0, b, w, width - b, width, width]
+    along = [-th * 1.5, -b, b, w, width - b, width + b, width + th * 1.5]
+    verts, ws, uv, px = [], [], [], []
     for i in range(n):
-        T = unit(P[min(i + 1, n - 1)] - P[max(i - 1, 0)])
-        N_ = unit(N[i] - T * np.dot(N[i], T))
-        X = np.cross(T, N_)
-        w = width / 2
-        sec = [(-w, 0), (-w, th - b), (-w + b, th), (-w * 0.4, th * 1.08), (w * 0.4, th * 1.08), (w - b, th), (w, th - b), (w, 0)]
-        rings.append([P[i] + X * a + N_ * c for a, c in sec])
-    ws = [weights(i / (n - 1)) for i in range(n)] if weights else None
-    grid_tube(M, rings, mat, bone, (True, True), None, mirror, ws)
+        t = unit(P[min(i + 1, n - 1)] - P[max(i - 1, 0)])
+        N_ = unit(N[i] - t * np.dot(N[i], t))
+        X = np.cross(t, N_)
+        for (a, c), x, q in zip(sec, xs, along):
+            verts.append(P[i] + X * a + N_ * c)
+            uv.append((q, L * i / (n - 1)))
+            px.append(CANVASES.pixel(x, L * i / (n - 1), width, L))
+            if weights:
+                ws.append(weights(i / (n - 1)))
+    m, F = len(sec), []
+    for i in range(n - 1):
+        for j in range(m - 1):
+            F.append([i * m + j, i * m + j + 1, (i + 1) * m + j + 1, (i + 1) * m + j])
+    for i, f in ((0, 0), (n - 1, 1)):
+        c = [i * m + k for k in (0, 1, 2, 3, 4, 5, 6)]
+        q = [[c[0], c[1], c[5], c[6]], [c[1], c[2], c[4], c[5]], [c[2], c[3], c[4]]]
+        F += [list(x) if f else list(reversed(x)) for x in q]
+    p = [verts[k] for k in F[2]]
+    if np.dot(np.cross(p[2] - p[0], p[3] - p[1]), N[0]) < 0:
+        F = [list(reversed(f)) for f in F]
+    can = CANVASES.flat(width, L, art or art_strap) if CANVASES.on else None
+    M.add(verts, F, [[uv[k] for k in f] for f in F], mat, ws if weights else bone, None, mirror,
+          ((can, can), [[px[k] for k in f] for f in F]) if can is not None else None)
 
 
-def surf_strap(M, s, tus, off, width, th, mat, bone, n=None, mirror=False, weights=None):
+def surf_strap(M, s, tus, off, width, th, mat, bone, n=None, mirror=False, weights=None, art=None):
     k = max(10, len(tus) * 6)
     d = [i / (len(tus) - 1) for i in range(len(tus))]
     tt = [hermite(d, [vec(*q) for q in tus], i / (k - 1)) for i in range(k)]
     of = curve(off)
-    strap(M, [s.P(*q) + s.N(*q) * of(i / (k - 1)) for i, q in enumerate(tt)], [s.N(*q) for q in tt], width, th, mat, bone, n or k, mirror, weights)
+    strap(M, [s.P(*q) + s.N(*q) * of(i / (k - 1)) for i, q in enumerate(tt)], [s.N(*q) for q in tt], width, th, mat, bone, n or k, mirror, weights, art)
+
+
+def drape(ob, frames):
+    """Run the cloth solver and freeze the last frame."""
+    sc = bpy.context.scene
+    cl = next(m for m in ob.modifiers if m.type == "CLOTH")
+    sc.frame_start, sc.frame_end = 1, frames
+    cl.point_cache.frame_start, cl.point_cache.frame_end = 1, frames
+    for f in range(1, frames + 1):
+        sc.frame_set(f)
+    select(ob)
+    bpy.ops.object.modifier_apply(modifier=cl.name)
+    sc.frame_set(1)
+
+
+def fuse(tmp, mats, voxel, smooths):
+    """Union overlapping lofts into one even quad skin."""
+    ob = next(iter(tmp.build("fuse", mats).values()))
+    ob.vertex_groups.clear()
+    select(ob)
+    for kind, kw in (("REMESH", dict(mode="VOXEL", voxel_size=voxel)), ("SMOOTH", dict(factor=.5, iterations=smooths))):
+        m = ob.modifiers.new(kind, kind)
+        for k, v in kw.items():
+            setattr(m, k, v)
+        bpy.ops.object.modifier_apply(modifier=m.name)
+    me = ob.data
+    for a in ("wear", "cid", "Detail"):
+        if a in me.attributes:
+            me.attributes.remove(me.attributes[a])
+    return ob
+
+
+def unwrap(ob, angle=70):
+    me = ob.data
+    if "UVMap" not in me.uv_layers:
+        me.uv_layers.new(name="UVMap")
+    me.uv_layers.active = me.uv_layers["UVMap"]
+    select(ob)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=rad(angle), island_margin=0.0, correct_aspect=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    metric_uvs(ob)
+
+
+def absorb(M, ob, mat, weights, mirror):
+    """Move a finished object's mesh into a collector and drop the object."""
+    unwrap(ob)
+    me = ob.data
+    uv = me.uv_layers["UVMap"].data
+    V = [np.array(v.co) for v in me.vertices]
+    M.add(V, [list(p.vertices) for p in me.polygons], [[tuple(uv[i].uv) for i in p.loop_indices] for p in me.polygons],
+          mat, [weights(v) for v in V], None, mirror)
+    discard(ob)
+
+
+def bone_weights(segs, sharp=5, pad=.003, keep=3):
+    """Weight function from distance to named bone segments."""
+    def w(p):
+        d = []
+        for n, a, b in segs:
+            ab = b - a
+            t = min(max(float((p - a) @ ab) / float(ab @ ab), 0), 1)
+            d.append((np.linalg.norm(p - a - ab * t), n))
+        d.sort(key=lambda x: x[0])
+        k = [(1 / (q + pad) ** sharp, n) for q, n in d[:keep]]
+        t = sum(x for x, _ in k)
+        return {n: x / t for x, n in k if x / t > .03}
+    return w
 
 
 def loft(s, t0, t1, n, seg=20, off=0.0):
@@ -701,6 +825,24 @@ class Nodes:
         x.inputs["Distance"].default_value = dist
         return x.outputs["AO"]
 
+    def split(self, col):
+        x = self.n("ShaderNodeSeparateColor")
+        self.t.links.new(col, x.inputs[0])
+        return x.outputs[0], x.outputs[1], x.outputs[2]
+
+    def sheet(self, i):
+        """Four channels of the sculpt canvas sheet."""
+        x = self.n("ShaderNodeTexImage", name="SCULPT_%d" % i)
+        self.put(x.inputs[0], self.n("ShaderNodeUVMap", uv_map="Detail").outputs[0])
+        return (*self.split(x.outputs[0]), x.outputs[1])
+
+    def tile(self, image, size, rot=(0, 0, 0)):
+        """Tiling image projected from three sides, so left and right differ."""
+        x = self.n("ShaderNodeTexImage", projection="BOX", projection_blend=0.2)
+        x.image = image
+        self.put(x.inputs[0], self.coords((1 / size,) * 3, rot))
+        return self.split(x.outputs[0])
+
     def xyz(self, v=None):
         x = self.n("ShaderNodeSeparateXYZ")
         self.put(x.inputs[0], v or self.pos)
@@ -715,6 +857,44 @@ class Nodes:
             s = self.mul(s, m)
             out = s if out is None else self.mx(out, s)
         return self.mul(out, amount)
+
+
+def wear_tile(size=1024, seed=5):
+    """Hand-scratch texture: R hairlines, G deep gouges, B chips and pits."""
+    rng = np.random.default_rng(seed)
+    out = np.zeros((size, size, 4), np.float32)
+    out[..., 3] = 1
+
+    def splat(ch, xs, ys, v):
+        x0, y0 = np.floor(xs).astype(int), np.floor(ys).astype(int)
+        fx, fy = xs - x0, ys - y0
+        for dx, dy, k in ((0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)), (0, 1, (1 - fx) * fy), (1, 1, fx * fy)):
+            np.maximum.at(out[..., ch], ((y0 + dy) % size, (x0 + dx) % size), (k * v).astype(np.float32))
+
+    for ch, n, lo, hi, wd in ((0, 620, 20, 330, 0.0), (1, 70, 14, 150, 1.1)):
+        clusters = rng.uniform(0, size, (26, 2))
+        for _ in range(n):
+            L = lo + (hi - lo) * rng.random() ** 2.4
+            c = clusters[rng.integers(26)] + rng.normal(0, size * 0.10, 2)
+            a = rng.normal(0.6, 0.55) if rng.random() < 0.7 else rng.uniform(0, math.pi)
+            t = np.linspace(-0.5, 0.5, int(L * 1.5) + 4)
+            bend = rng.normal(0, 0.05) * L
+            px = c[0] + math.cos(a) * t * L - math.sin(a) * bend * (t * t * 4)
+            py = c[1] + math.sin(a) * t * L + math.cos(a) * bend * (t * t * 4)
+            v = rng.uniform(0.35, 1.0) * np.clip(1.15 - np.abs(t) * 2, 0, 1) ** 0.5
+            for o in (np.arange(-wd, wd + 0.1, 0.7) if wd else (0,)):
+                splat(ch, px - math.sin(a) * o, py + math.cos(a) * o, v * (1 - 0.35 * abs(o) / (wd + 0.01)))
+    for _ in range(420):
+        c, rr = rng.uniform(0, size, 2), 0.8 + 5.5 * rng.random() ** 4
+        k = int(rr * 9) + 6
+        q, w = rng.uniform(0, 2 * math.pi, k * 5), np.sqrt(rng.random(k * 5))
+        lob = 1 + 0.45 * np.sin(q * 3 + rng.uniform(0, 6)) + 0.25 * np.sin(q * 5 + rng.uniform(0, 6))
+        splat(2, c[0] + np.cos(q) * w * rr * lob, c[1] + np.sin(q) * w * rr * lob, np.ones(k * 5))
+    im = bpy.data.images.new("wear_tile", size, size, alpha=True)
+    im.colorspace_settings.name = "Non-Color"
+    im.pixels.foreach_set(out.ravel())
+    im.update()
+    return im
 
 
 def material(name, fn, atlas):
@@ -733,8 +913,14 @@ def material(name, fn, atlas):
     if "emit" in d:
         N.put(pr.inputs["Emission Color"], d["emit"])
         pr.inputs["Emission Strength"].default_value = d.get("power", 1.0)
+    soft = N.n("ShaderNodeBevel", samples=6)
+    soft.inputs[0].default_value = d.get("round", 0.0012)
+    if "alpha" in d:
+        N.put(pr.inputs["Alpha"], d["alpha"])
     if "height" in d:
         b = N.n("ShaderNodeBump")
+        if d.get("round", 1):
+            t.links.new(soft.outputs[0], b.inputs["Normal"])
         b.inputs["Strength"].default_value = d.get("strength", 1.0)
         b.inputs["Distance"].default_value = 1.0
         N.put(b.inputs["Height"], d["height"])
@@ -746,6 +932,10 @@ def material(name, fn, atlas):
     flat = N.n("ShaderNodeBsdfDiffuse")
     t.links.new(pr.outputs[0], out.inputs[0])
     em = N.n("ShaderNodeEmission")
+    pk = N.n("ShaderNodeCombineColor")
+    for i, (k, v) in enumerate((("metal", 0.0), ("rough", 0.5), ("alpha", 1.0))):
+        N.put(pk.inputs[i], d.get(k, v))
+    d["packed"] = pk.outputs[0]                 # three channels in one bake pass
     m["atlas"] = atlas
     CHANNELS[m.name] = dict(tree=t, out=out, pr=pr, em=em, d=d, normal=plain, ao=flat)
     return m
@@ -761,7 +951,7 @@ def _route(mats, ch):
         if ch in ("normal", "ao"):
             t.links.new(c[ch].outputs[0], c["out"].inputs[0])
             continue
-        v = d.get(ch, (0, 0, 0) if ch == "emit" else 0.0 if ch == "metal" else 0.5)
+        v = d.get(ch, (0, 0, 0))
         s = c["em"].inputs["Color"]
         for l in list(s.links):
             t.links.remove(l)
@@ -786,6 +976,12 @@ def new_scene(name):
     return sc
 
 
+def discard(ob):
+    """Delete an object and refresh Blender's object list, which crashes if read stale."""
+    bpy.data.objects.remove(ob, do_unlink=True)
+    bpy.context.view_layer.update()
+
+
 def select(*obs):
     for o in bpy.context.view_layer.objects:
         o.select_set(False)
@@ -794,70 +990,149 @@ def select(*obs):
     bpy.context.view_layer.objects.active = obs[0]
 
 
-def pack_uvs(ob, margin):
-    select(ob)
+def _bake_node(m, im):
+    """Give a material an active image node to bake into."""
+    t = m.node_tree
+    n = t.nodes.get("BAKE") or t.nodes.new("ShaderNodeTexImage")
+    n.name, n.image = "BAKE", im
+    for o in t.nodes:
+        o.select = False
+    n.select = True
+    t.nodes.active = n
+
+
+def pack_uvs(obs, margin):
+    """Pack several objects into one shared texture square, keeping true scale."""
+    # Blender stretches the layout to the active image's shape, so make that image square
+    im = bpy.data.images.get("square") or bpy.data.images.new("square", 8, 8)
+    for m in {m for o in obs for m in o.data.materials}:
+        _bake_node(m, im)
+    select(*obs)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
-    bpy.ops.uv.average_islands_scale()
     bpy.ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=margin)
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def bake_atlas(ob, name, size, out_dir, ao_samples=32):
-    """Bake every procedural material on `ob` to one PBR texture set."""
+def metric_uvs(ob, density=1.0):
+    """Scale an unwrapped object's UVs to metres."""
+    me = ob.data
+    uv = np.empty(len(me.loops) * 2)
+    me.uv_layers["UVMap"].data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2)
+    a3 = sum(p.area for p in me.polygons)
+    a2 = 0.0
+    for p in me.polygons:
+        q = uv[p.loop_start:p.loop_start + p.loop_total]
+        a2 += abs(sum(q[i - 1][0] * q[i][1] - q[i][0] * q[i - 1][1] for i in range(len(q)))) / 2
+    me.uv_layers["UVMap"].data.foreach_set("uv", (uv * math.sqrt(a3 / a2) * density).ravel())
+
+
+def even_normals(ob):
+    """Weight normals by face size, so big plates shade flat and bevels stay crisp."""
+    select(ob)
+    m = ob.modifiers.new("wn", "WEIGHTED_NORMAL")
+    m.mode, m.weight = "FACE_AREA", 60
+    bpy.ops.object.modifier_apply(modifier=m.name)
+
+
+def heal(img, ok):
+    """Fill pixels the bake missed from their neighbours (coarse-to-fine)."""
+    n = img.shape[0]
+    if ok.all() or n < 2:
+        return img
+    w = ok.astype(np.float32)[..., None]
+    a, k = (img * w).reshape(n // 2, 2, n // 2, 2, -1).sum((1, 3)), w.reshape(n // 2, 2, n // 2, 2, 1).sum((1, 3))
+    low = heal(a / np.maximum(k, 1e-6), k[..., 0] > 0)
+    return np.where(ok[..., None], img, low.repeat(2, 0).repeat(2, 1))
+
+
+def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024)):
+    """Bake to one PBR set. parts: [(game mesh, detailed mesh or None), ...]."""
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.use_denoising = False
-    sc.render.bake.margin = max(4, size // 170)
-    sc.render.bake.use_clear = True
-    mats = list(ob.data.materials)
-    select(ob)
+    bk = sc.render.bake
+    bk.margin = max(4, size // 170)
+    bk.cage_extrusion, bk.max_ray_distance = reach
+    highs = [h for _, h in parts if h]
     raw = {}
-    for ch, samples in (("color", 5), ("metal", 3), ("rough", 3), ("emit", 1), ("normal", 5), ("ao", ao_samples)):
-        im = bpy.data.images.new("%s_%s" % (name, ch), size, size, float_buffer=(ch != "color"), alpha=False)
+    lit = any("emit" in CHANNELS[m.name]["d"] for lo, _ in parts for m in lo.data.materials)
+    chans = [("color", 4), ("packed", 4), ("normal", 6), ("ao", ao_samples)] + ([("emit", 1)] if lit else [])
+    for ch, samples in chans:
+        px_ = size // 2 if ch == "ao" else size          # soft shadows need no fine pixels
+        bk.margin = max(4, px_ // 170)
+        im = bpy.data.images.new("%s_%s" % (name, ch), px_, px_, float_buffer=(ch != "color"), alpha=False)
         im.colorspace_settings.name = "sRGB" if ch == "color" else "Non-Color"
+        mats = {m for lo, hi in parts for o in (lo, hi) if o for m in o.data.materials}
         for m in mats:
-            t = m.node_tree
-            n = t.nodes.get("BAKE") or t.nodes.new("ShaderNodeTexImage")
-            n.name = "BAKE"
-            n.image = im
-            t.nodes.active = n
+            _bake_node(m, im)
         _route(mats, ch)
         sc.cycles.samples = samples
-        if ch == "normal":
-            bpy.ops.object.bake(type="NORMAL", normal_space="TANGENT")
-        elif ch == "ao":
-            bpy.ops.object.bake(type="AO")
-        else:
-            bpy.ops.object.bake(type="EMIT")
-        px = np.empty(size * size * 4, dtype=np.float32)
+        kind = {"normal": "NORMAL", "ao": "AO"}.get(ch, "EMIT")
+        for i, (lo, hi) in enumerate(parts):
+            if alpha and ch in ("color", "packed"):
+                hi = None                               # cut-outs come from the mesh itself: no rays, no misses
+            bk.use_clear = i == 0
+            for h in highs:
+                h.hide_render = h is not hi
+            bk.use_selected_to_active = bool(hi)
+            select(*([lo, hi] if hi else [lo]))
+            lo.hide_render = False
+            bpy.ops.object.bake(type=kind)
+            lo.hide_render = ch != "ao" and bool(hi)
+        for lo, _ in parts:
+            lo.hide_render = False
+        px = np.empty(px_ * px_ * 4, dtype=np.float32)
         im.pixels.foreach_get(px)
+        if px_ != size:
+            px = px.reshape(px_, px_, 4)
+            g = np.clip((np.arange(size) + 0.5) / 2 - 0.5, 0, px_ - 1)
+            i0 = np.minimum(g.astype(int), px_ - 2)
+            f = (g - i0).astype(np.float32)[:, None, None]
+            px = px[i0] * (1 - f) + px[i0 + 1] * f
+            f = f.reshape(1, -1, 1)
+            px = px[:, i0] * (1 - f) + px[:, i0 + 1] * f
         raw[ch] = px.reshape(-1, 4)
         bpy.data.images.remove(im)
         log("baked", name, ch)
+    # every shader is rougher than 0.02, so a zero there means the bake ray hit nothing
+    hit = (raw["packed"][:, 1] > 0.02).reshape(size, size)
+    raw["packed"][~hit.ravel(), 2] = 1
+    long = np.linalg.norm(raw["normal"][:, :3] * 2 - 1, axis=1).reshape(size, size)
+    log("%s: %.1f%% of texture covered" % (name, 100 * hit.mean()))
+    for ch, ok in (("color", hit), ("packed", hit), ("normal", np.abs(long - 1) < 0.25)):
+        raw[ch] = heal(raw[ch].reshape(size, size, 4), ok).reshape(-1, 4)
+    metal, rough, solid = (raw["packed"][:, i:i + 1] for i in range(3))
     ao = np.clip(raw["ao"][:, 0:1], 0, 1)
-    orm = np.concatenate([ao, np.clip(raw["rough"][:, 0:1], 0.04, 1), np.clip(raw["metal"][:, 0:1], 0, 1), np.ones_like(ao)], 1)
+    orm = np.concatenate([ao, np.clip(rough, 0.04, 1), np.clip(metal, 0, 1), np.ones_like(ao)], 1)
     col = raw["color"].copy()
     col[:, :3] *= 0.72 + 0.28 * ao
-    emit = raw["emit"].copy()
+    emit = raw.get("emit", np.zeros_like(col)).copy()
     lin = np.clip(emit[:, :3], 0, 1)
     emit[:, :3] = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
     res = {}
-    for key, data, cs in (("basecolor", col, "sRGB"), ("orm", orm, "Non-Color"), ("normal", raw["normal"], "Non-Color"), ("emissive", emit, "sRGB")):
-        im = bpy.data.images.new("%s_%s" % (name, key), size, size, alpha=False)
+    todo = [("basecolor", col, "sRGB"), ("orm", orm, "Non-Color"), ("normal", raw["normal"], "Non-Color")]
+    if lin.max() > 0.02:
+        todo.append(("emissive", emit, "sRGB"))
+    for key, data, cs in todo:
+        cut = alpha and key == "basecolor"
+        im = bpy.data.images.new("%s_%s" % (name, key), size, size, alpha=cut)
         im.colorspace_settings.name = cs
-        data[:, 3] = 1
+        data[:, 3] = np.clip(solid[:, 0], 0, 1) if cut else 1
+        if cut:
+            im.alpha_mode = "CHANNEL_PACKED"
         im.pixels.foreach_set(data.astype(np.float32).ravel())
-        im.filepath_raw = os.path.join(out_dir, "%s_%s.png" % (name, key))
-        im.file_format = "PNG"
-        im.save()
-        im.pack()
+        sc.render.image_settings.quality = 92
+        im.file_format = "PNG" if cut else "JPEG"
+        im.filepath_raw = os.path.join(out_dir, "%s_%s.%s" % (name, key, "png" if cut else "jpg"))
+        im.save(quality=92)
         res[key] = im
     return res
 
 
-def baked_material(name, tex, glow):
+def baked_material(name, tex, glow, cutout=False):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     t = m.node_tree
@@ -868,7 +1143,14 @@ def baked_material(name, tex, glow):
         n.image = i
         return n.outputs[0]
 
-    t.links.new(img(tex["basecolor"]), pr.inputs["Base Color"])
+    base = img(tex["basecolor"])
+    t.links.new(base, pr.inputs["Base Color"])
+    if cutout:
+        clip = t.nodes.new("ShaderNodeMath")
+        clip.operation = "GREATER_THAN"
+        clip.inputs[1].default_value = 0.5
+        t.links.new(base.node.outputs[1], clip.inputs[0])
+        t.links.new(clip.outputs[0], pr.inputs["Alpha"])
     sep = t.nodes.new("ShaderNodeSeparateColor")
     t.links.new(img(tex["orm"]), sep.inputs[0])
     t.links.new(sep.outputs[1], pr.inputs["Roughness"])
@@ -876,7 +1158,7 @@ def baked_material(name, tex, glow):
     nm = t.nodes.new("ShaderNodeNormalMap")
     t.links.new(img(tex["normal"]), nm.inputs["Color"])
     t.links.new(nm.outputs[0], pr.inputs["Normal"])
-    if glow:
+    if glow and "emissive" in tex:
         t.links.new(img(tex["emissive"]), pr.inputs["Emission Color"])
         pr.inputs["Emission Strength"].default_value = glow
     g = bpy.data.node_groups.get("glTF Material Output") or bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
@@ -954,11 +1236,11 @@ def export_glb(path, rig, meshes):
     select(*obs)
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, use_active_scene=True, export_yup=True,
                               export_apply=False, export_skins=bool(rig), export_def_bones=bool(rig),
-                              export_animations=False, export_tangents=False, export_image_format="JPEG",
-                              export_image_quality=90, export_materials="EXPORT", export_attributes=False,
+                              export_animations=False, export_tangents=False, export_image_format="AUTO",
+                              export_image_quality=92, export_materials="EXPORT", export_attributes=False,
                               export_vertex_color="NONE") if bpy.app.version >= (4, 3, 0) else \
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, use_active_scene=True, export_yup=True,
                                   export_apply=False, export_skins=bool(rig), export_def_bones=bool(rig),
-                                  export_animations=False, export_tangents=False, export_image_format="JPEG",
-                                  export_image_quality=90, export_materials="EXPORT", export_attributes=False)
+                                  export_animations=False, export_tangents=False, export_image_format="AUTO",
+                                  export_image_quality=92, export_materials="EXPORT", export_attributes=False)
     log("exported", path, "%.1f MB" % (os.path.getsize(path) / 1e6))

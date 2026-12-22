@@ -1,9 +1,9 @@
 """Join src/kit.py with each model so every script runs on its own in Blender."""
 import pathlib
 here = pathlib.Path(__file__).parent
-kit = (here / "src/kit.py").read_text()
+kit = (here / "src/kit.py").read_text() + "\n\n" + (here / "src/canvas.py").read_text()
 for f in sorted((here / "src").glob("*.py")):
-    if f.name != "kit.py":
+    if f.name not in ("kit.py", "canvas.py"):
         (here / f.name).write_text(
             "# %s - run in Blender 4.2 or newer: Scripting tab > Open > Run Script.\n"
             "# Builds in a new scene; results are saved in <home>/strider_models/<id>/.\n"
