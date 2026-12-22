@@ -2651,6 +2651,8 @@ def strider_materials():
             # --- how hard each spot has been knocked about
             f = N.add(N.add(N.mul(mid, .60), N.mul(fine, .16)), N.add(N.mul(edge, .245), N.mul(N.sub(big, .5), .34)))
             f = N.add(f, N.add(N.mul(N.mx(chip, chip2), .115), N.mul(N.mx(gouge, gouge2), .150)))
+            # paint fails first in the band just inside each plate's bare-metal border
+            f = N.add(f, N.mul(N.step(2.6, .5, rim), .138))
             bare = N.step(.590, .608, f)
             prim = N.step(.560, .575, f)
             worn = N.step(.50, .60, f)
