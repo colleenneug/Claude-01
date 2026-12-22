@@ -74,6 +74,12 @@ TEST_CASE("the rest of the content: enemies, doctrines, crew, ranks, armour, shi
   CHECK(bulwark->ability == AbilityKind::Barrier);
   CHECK(bulwark->hp == doctest::Approx(124.0f));
   CHECK(bulwark->damageReduction == doctest::Approx(0.22f));
+  // The specials recharge 10x slower than they first did (16, 14 and 10 s).
+  CHECK(bulwark->abilityCooldown == doctest::Approx(160.0f));
+  REQUIRE(lib.playerClass("oracle") != nullptr);
+  CHECK(lib.playerClass("oracle")->abilityCooldown == doctest::Approx(140.0f));
+  REQUIRE(lib.playerClass("wraith") != nullptr);
+  CHECK(lib.playerClass("wraith")->abilityCooldown == doctest::Approx(100.0f));
 
   const CrewDef* hale = lib.crew("hale");
   REQUIRE(hale != nullptr);
