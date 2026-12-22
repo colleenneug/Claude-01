@@ -1507,6 +1507,23 @@ class Canvas:
             self.h -= depth * self.rng.uniform(0.5, 1) * np.clip(1 - d * d, 0, 1) ** 2
         return self
 
+    def scrapes(self, n, length=(0.012, 0.050), width=(0.0004, 0.0013)):
+        """Clusters of near-parallel gouges dragged through the paint to bare metal."""
+        x0, x1, y0, y1 = self.poly[:, 0].min(), self.poly[:, 0].max(), self.poly[:, 1].min(), self.poly[:, 1].max()
+        g = self.rng.uniform
+        for _ in range(n):
+            cx, cy, a = g(x0, x1), g(y0, y1), rad(g(-65, 65))
+            U = (self.x - cx) * math.cos(a) + (self.y - cy) * math.sin(a)
+            V = (self.y - cy) * math.cos(a) - (self.x - cx) * math.sin(a)
+            for _ in range(int(g(1, 5))):
+                L, w, du, dv, p = g(*length), g(*width), g(-0.010, 0.010), g(-0.006, 0.006), g(0, 6.28)
+                s = np.clip((U - du) / L + 0.5, 0, 1)
+                taper = np.sqrt(s * (1 - s)) * 2 * (0.62 + 0.38 * np.sin(U * 900 + p) * np.sin(U * 370 + 2 * p))
+                sd = np.abs(V - dv - 1.2 * (U - du) ** 2) - w * taper + 0.002 * ((s <= 0) | (s >= 1))
+                self.sink(sd, 0.0004, 0.0006)
+                self.paint("trim", sd, 0.95, 0.0005)
+        return self
+
     def channels(self, res):
         """-> height(mm), convex edges, cavities, rim(cm), then paint masks."""
         h = self.h - 0.0011 * np.clip(1 - self.rim / 0.0026, 0, 1) ** 2      # softly rolled outline
