@@ -43,7 +43,7 @@ constexpr f32 kPhaseShakeMetres = 0.10f;   // the view's shake on our own telepo
 constexpr f32 kPhaseKickDegrees = 9.0f;    // and how much wider it goes
 constexpr f32 kPhaseViewRate = 12.0f;   // how fast the view swings out and back (per second)
 constexpr f32 kPhaseShowBody = 0.5f;
-constexpr f32 kAegisShowBody = 0.8f;    // the same for AEGIS BARRIER's view out in front of you    // how far out the view must be before our own body is drawn
+constexpr f32 kAegisShowBody = 0.6f;    // the same for AEGIS BARRIER's view out in front of you    // how far out the view must be before our own body is drawn
 constexpr f32 kPhaseTrailSeconds = 0.6f;  // the zigzag glows on the ground this long after the dash
 constexpr glm::vec3 kPhaseGlow{0.72f, 0.42f, 1.0f};  // the Wraith's violet
 constexpr f32 kEnvironmentIntensity = 0.35f;
@@ -1087,7 +1087,7 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
     // is well out behind us (swinging back in, it would pass through our head).
     const bool self = i == local_;
     // (Or out in front of us, AEGIS BARRIER's cover.)
-    // (Its view comes in close past us, so we show only while it is well out.)
+    // (Its view swings round us, so we show once it is clear of our head.)
     if (self && phaseView_ < kPhaseShowBody && aegisView_ < kAegisShowBody) continue;
     const erebus::Operative& op = world_->operative(i);
     if (op.out) continue;

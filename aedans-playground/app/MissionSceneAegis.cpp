@@ -48,8 +48,50 @@ using hands::Shapes;
 using hands::ViewFrame;
 
 render::Material glowing(f32 strength, glm::vec3 tint = kAegisGlow) { return hands::lit(strength, tint); }
+
+// The Bulwark's plate: heavier and duller than the Oracle's, a dark
+// gunmetal that has taken hits.
+const render::Material& bulwarkPlate() {
+  static const render::Material m = [] {
+    render::Material p{.type = render::MaterialType::Armour,
+                       .baseColourFactor = glm::vec4(0.1f, 0.105f, 0.115f, 1.0f),
+                       .metallicFactor = 0.45f,
+                       .roughnessFactor = 0.62f};
+    p.wear = 0.7f;
+    return p;
+  }();
+  return m;
+}
+
+// What was just drawn becomes light you can see through (MeshInstance::glow).
+void asGlow(const Shapes& s, usize from) {
+  for (usize i = from; i < s.frame.meshes.size(); ++i) s.frame.meshes[i].glow = true;
+}
+
+// A lit bar you can see through.
+void holoBar(const Shapes& s, glm::vec3 a, glm::vec3 b, glm::vec3 facing, f32 wide, f32 deep, f32 strength,
+             glm::vec3 tint = kAegisGlow) {
+  const usize from = s.frame.meshes.size();
+  s.bar(a, b, facing, wide, deep, glowing(strength, tint));
+  asGlow(s, from);
+}
+
+// The arm, in the Bulwark's plate, with its extra armour: a guard over the
+// knuckles, a ridge down the back of the vambrace with a lit stud at each
+// end, a heavier cop over the elbow.
 void drawArm(const Shapes& s, const ArmPose& p, bool right, glm::vec3 shoulderDir) {
-  hands::drawArm(s, p, right, shoulderDir, kAegisGlow);
+  hands::drawArm(s, p, right, shoulderDir, kAegisGlow, &bulwarkPlate());
+  const glm::vec3 across = p.toLittle(right);
+  const glm::vec3 k = p.knuckles();
+  s.bar(k - across * 0.044f + p.back * 0.024f, k + across * 0.044f + p.back * 0.024f, p.back, 0.022f, 0.012f,
+        bulwarkPlate());
+  const glm::vec3 fore = p.elbow - p.wrist;
+  const glm::vec3 armBack = orthoTo(p.back, glm::normalize(fore));
+  const glm::vec3 r0 = p.wrist + fore * 0.2f + armBack * 0.052f, r1 = p.wrist + fore * 0.78f + armBack * 0.05f;
+  s.bar(r0, r1, armBack, 0.026f, 0.014f, bulwarkPlate());
+  s.ball(r0 + armBack * 0.009f, 0.006f, glowing(1.6f));
+  s.ball(r1 + armBack * 0.009f, 0.006f, glowing(1.6f));
+  s.ball(p.elbow - fore * 0.02f + armBack * 0.02f, 0.112f, bulwarkPlate());
 }
 
 constexpr f32 kAegisViewRate = 10.0f;  // how fast the view swings out in front of you and back (per second)
@@ -67,11 +109,26 @@ struct Panel {
   [[nodiscard]] glm::vec3 at(f32 px, f32 py, f32 lift = 0.0f) const noexcept { return c + x * px + y * py + n * lift; }
 };
 
-// A lit line on the panel, from (ax, ay) to (bx, by), `wide` thick.
+// A lit line on the panel, from (ax, ay) to (bx, by), `wide` thick; with
+// `clip`, only the part of it inside the panel's sides (a page sliding out
+// goes behind the frame's edge, not past it).
 void line(const Shapes& s, const Panel& p, glm::vec2 a, glm::vec2 b, f32 wide, f32 strength,
-          glm::vec3 tint = kAegisGlow) {
+          glm::vec3 tint = kAegisGlow, bool clip = false) {
   if (wide <= 1e-5f) return;
-  s.bar(p.at(a.x, a.y, 0.001f), p.at(b.x, b.y, 0.001f), p.n, wide, 0.0008f, glowing(strength, tint));
+  if (clip) {
+    const f32 hw = p.w * 0.5f - 0.004f;
+    if ((a.x < -hw && b.x < -hw) || (a.x > hw && b.x > hw)) return;
+    auto cut = [&](glm::vec2& q, const glm::vec2& o) {
+      for (const f32 edge : {-hw, hw}) {
+        if ((edge < 0.0f ? q.x < edge : q.x > edge) && std::abs(o.x - q.x) > 1e-6f) {
+          q = glm::mix(q, o, (edge - q.x) / (o.x - q.x));
+        }
+      }
+    };
+    cut(a, b);
+    cut(b, a);
+  }
+  holoBar(s, p.at(a.x, a.y, 0.001f), p.at(b.x, b.y, 0.001f), p.n, wide, 0.0008f, strength, tint);
 }
 
 // A loop of `sides` straight pieces round (cx, cy), `r` out, starting at `turn`.
@@ -85,6 +142,16 @@ void loop(const Shapes& s, const Panel& p, glm::vec2 c, f32 r, int sides, f32 tu
   }
 }
 
+// The same, clipped to the panel's sides.
+void loopClipped(const Shapes& s, const Panel& p, glm::vec2 c, f32 r, int sides, f32 turn, f32 wide, f32 strength) {
+  for (int k = 0; k < sides; ++k) {
+    const f32 a0 = turn + kTwoPi * static_cast<f32>(k) / static_cast<f32>(sides);
+    const f32 a1 = turn + kTwoPi * static_cast<f32>(k + 1) / static_cast<f32>(sides);
+    line(s, p, c + glm::vec2(std::cos(a0), std::sin(a0)) * r, c + glm::vec2(std::cos(a1), std::sin(a1)) * r, wide,
+         strength, kAegisGlow, true);
+  }
+}
+
 // One page of the menu, drawn `dx` across from the middle (a page sliding
 // in or out thins as it goes), `fade` 0..1. The pages: the suit's readings,
 // a sweep of what is near, the shield (the one tapped), the loadout.
@@ -93,7 +160,7 @@ void drawPage(const Shapes& s, const Panel& p, i32 page, f32 dx, f32 fade, f32 c
   const f32 u = p.w, v = p.h;  // the page's own units: its share of the panel
   const f32 t = 0.0045f * fade;  // a line's thickness
   auto L = [&](f32 ax, f32 ay, f32 bx, f32 by, f32 strength = 2.2f, f32 wide = 1.0f) {
-    line(s, p, {dx + ax * u, ay * v}, {dx + bx * u, by * v}, t * wide, strength);
+    line(s, p, {dx + ax * u, ay * v}, {dx + bx * u, by * v}, t * wide, strength, kAegisGlow, true);
   };
   // Its heading: a lit strip, and a rule under it.
   L(-0.36f, 0.33f, -0.36f + 0.1f + 0.05f * static_cast<f32>(page), 0.33f, 3.5f, 1.6f);
@@ -108,26 +175,27 @@ void drawPage(const Shapes& s, const Panel& p, i32 page, f32 dx, f32 fade, f32 c
       break;
     case 1: {  // a sweep of what is near: rings, a cross, the turning arm
       const glm::vec2 c(dx, -0.07f * v);
-      loop(s, p, c, 0.2f * v, 24, 0.0f, t, 1.6f);
-      loop(s, p, c, 0.11f * v, 18, 0.0f, t * 0.7f, 1.2f);
+      loopClipped(s, p, c, 0.2f * v, 24, 0.0f, t, 1.6f);
+      loopClipped(s, p, c, 0.11f * v, 18, 0.0f, t * 0.7f, 1.2f);
       L(-0.14f, -0.07f, 0.14f, -0.07f, 0.9f, 0.6f);
-      line(s, p, c + glm::vec2(0.0f, -0.24f * v), c + glm::vec2(0.0f, 0.12f * v), t * 0.6f, 0.9f);
+      line(s, p, c + glm::vec2(0.0f, -0.24f * v), c + glm::vec2(0.0f, 0.12f * v), t * 0.6f, 0.9f, kAegisGlow, true);
       const f32 a = clock * 3.0f;
-      line(s, p, c, c + glm::vec2(std::cos(a), std::sin(a)) * 0.2f * v, t * 1.4f, 4.0f);
+      line(s, p, c, c + glm::vec2(std::cos(a), std::sin(a)) * 0.2f * v, t * 1.4f, 4.0f, kAegisGlow, true);
       line(s, p, c + glm::vec2(0.07f * v, 0.05f * v), c + glm::vec2(0.08f * v, 0.06f * v), t * 2.5f, 5.0f,
-           glm::vec3(1.0f, 0.55f, 0.3f));
+           glm::vec3(1.0f, 0.55f, 0.3f), true);
       break;
     }
     case 2: {  // the shield: a hexagon in a hexagon, a spine down it
       const glm::vec2 c(dx, -0.06f * v);
       const f32 burn = 1.0f + 3.0f * tapped;
       const f32 r = (0.25f + 0.04f * tapped) * v;
-      loop(s, p, c, r, 6, kTwoPi / 4.0f, t * (1.6f + tapped), 3.0f * burn);
-      loop(s, p, c, r * 0.68f, 6, kTwoPi / 4.0f, t, 2.0f * burn);
-      line(s, p, c + glm::vec2(0.0f, -r * 0.68f), c + glm::vec2(0.0f, r * 0.68f), t * 1.2f, 2.5f * burn);
+      loopClipped(s, p, c, r, 6, kTwoPi / 4.0f, t * (1.6f + tapped), 3.0f * burn);
+      loopClipped(s, p, c, r * 0.68f, 6, kTwoPi / 4.0f, t, 2.0f * burn);
+      line(s, p, c + glm::vec2(0.0f, -r * 0.68f), c + glm::vec2(0.0f, r * 0.68f), t * 1.2f, 2.5f * burn,
+           kAegisGlow, true);
       // A soft pulse round it, waiting for the tap.
       const f32 pulse = std::fmod(clock * 1.4f, 1.0f);
-      if (tapped <= 0.0f) loop(s, p, c, r * (1.0f + 0.25f * pulse), 6, kTwoPi / 4.0f, t * (1.0f - pulse), 1.5f);
+      if (tapped <= 0.0f) loopClipped(s, p, c, r * (1.0f + 0.25f * pulse), 6, kTwoPi / 4.0f, t * (1.0f - pulse), 1.5f);
       break;
     }
     default:  // the loadout: a grid of slots
@@ -151,8 +219,21 @@ void drawPage(const Shapes& s, const Panel& p, i32 page, f32 dx, f32 fade, f32 c
 void drawPanel(const Shapes& s, const Panel& p, f32 pageShown, f32 clock, f32 tapped, f32 out, bool onGlove) {
   const f32 hw = p.w * 0.5f, hh = p.h * 0.5f;
   if (onGlove) {
-    s.bar(p.at(-hw - 0.005f, 0.0f, -0.003f), p.at(hw + 0.005f, 0.0f, -0.003f), p.n, p.h + 0.01f, 0.006f, plate());
+    // A plated bezel with a screw at each corner, dark glass in it.
+    s.bar(p.at(-hw - 0.005f, 0.0f, -0.003f), p.at(hw + 0.005f, 0.0f, -0.003f), p.n, p.h + 0.01f, 0.006f,
+          bulwarkPlate());
     s.bar(p.at(-hw, 0.0f, -0.0005f), p.at(hw, 0.0f, -0.0005f), p.n, p.h, 0.003f, glass());
+    for (int sx = -1; sx <= 1; sx += 2) {
+      for (int sy = -1; sy <= 1; sy += 2) {
+        s.ball(p.at((hw + 0.0015f) * static_cast<f32>(sx), (hh + 0.0015f) * static_cast<f32>(sy), 0.0005f), 0.0045f,
+               plate());
+      }
+    }
+  } else if (out > 0.2f) {
+    // Out in the air: a faint sheet of light you can see through, a little
+    // brighter along the top where the heading is.
+    holoBar(s, p.at(-hw, 0.0f), p.at(hw, 0.0f), p.n, p.h, 0.0004f, 0.035f * out);
+    holoBar(s, p.at(-hw, hh * 0.78f), p.at(hw, hh * 0.78f), p.n, p.h * 0.18f, 0.0004f, 0.05f * out);
   }
   const f32 edge = 0.0018f + 0.0022f * out;
   const f32 bright = 2.0f + 1.5f * out + 4.0f * tapped;
@@ -175,7 +256,15 @@ void drawPanel(const Shapes& s, const Panel& p, f32 pageShown, f32 clock, f32 ta
     for (f32 y = -hh + drift; y < hh; y += 0.022f) line(s, p, {-hw, y}, {hw, y}, 0.0007f * out, 0.9f);
   }
   if (out < 0.5f) {
-    // On the glove: two chevrons pointing up, breathing: swipe it up.
+    // On the glove: the shield's mark and a few lines of readout down the
+    // left; two chevrons pointing up, breathing: swipe it up.
+    loop(s, p, {-hw * 0.62f, hh * 0.38f}, hh * 0.28f, 6, kTwoPi / 4.0f, 0.0011f, 2.6f);
+    for (int k = 0; k < 3; ++k) {
+      const f32 y = -hh * 0.1f - hh * 0.25f * static_cast<f32>(k);
+      line(s, p, {-hw * 0.82f, y}, {-hw * (0.55f - 0.08f * static_cast<f32>(k % 2)), y}, 0.0011f, 1.6f);
+    }
+    line(s, p, {hw * 0.55f, -hh * 0.6f}, {hw * 0.55f, hh * 0.6f}, 0.0009f, 1.0f);
+    line(s, p, {hw * 0.55f, -hh * 0.6f}, {hw * 0.55f, -hh * 0.6f + hh * 1.2f * 0.75f}, 0.0022f, 3.0f);
     const f32 breathe = 0.6f + 0.4f * std::sin(clock * 8.0f);
     for (int k = 0; k < 2; ++k) {
       const f32 y = -0.012f + 0.014f * static_cast<f32>(k);
@@ -239,11 +328,15 @@ engine::CameraPose MissionScene::aegisPose(f32 alpha, glm::vec3 eye, glm::vec3 l
   const f32 yaw = glm::radians(yawDegrees_);
   const glm::vec3 forward(std::cos(yaw), 0.0f, std::sin(yaw));
   const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
-  const glm::vec3 out = feet + forward * kAegisCamAhead + right * kAegisCamSide + glm::vec3(0.0f, kAegisCamUp, 0.0f);
-  const glm::vec3 at = feet + glm::vec3(0.0f, 1.05f, 0.0f);
+  // It swings round you rather than through you: out past your right
+  // shoulder and round to the front, turning onto your chest early.
   const f32 b = aegisView_ * aegisView_ * (3.0f - 2.0f * aegisView_);
-  const glm::vec3 position = glm::mix(eye, out, b);
-  const glm::vec3 target = glm::mix(look, at, b);
+  const f32 reach = std::sqrt(kAegisCamAhead * kAegisCamAhead + kAegisCamSide * kAegisCamSide);
+  const f32 round = std::atan2(kAegisCamAhead, kAegisCamSide) * b;  // 0: off your right side .. the front
+  const glm::vec3 offset = (right * std::cos(round) + forward * std::sin(round)) * (reach * b);
+  const glm::vec3 position = glm::mix(eye, feet + glm::vec3(0.0f, kAegisCamUp, 0.0f), b) + offset;
+  const glm::vec3 at = feet + glm::vec3(0.0f, 1.05f, 0.0f);
+  const glm::vec3 target = glm::mix(look, at, ease(b * 2.2f));
   return {.position = position, .rotation = engine::lookRotation(position, target), .fovDegrees = fov};
 }
 
@@ -320,7 +413,7 @@ void MissionScene::updateAegis(f32 dt) {
     }
     // Motes over the armour: thick where it is climbing, a few while it holds.
     const glm::vec2 shell = aegisShell(i);
-    if (shell.x > 0.0f && op.up() && !op.out && (i != local_ || aegisView_ > 0.3f)) {
+    if (shell.x > 0.0f && op.up() && !op.out && (i != local_ || aegisView_ > 0.6f)) {
       const bool climbing = run.stage == erebus::AegisStage::Cover;
       const int motes = climbing ? 7 : (jitter(aegisSeed_, 0u) > 0.6f ? 1 : 0);
       for (int m = 0; m < motes; ++m) {
@@ -531,19 +624,60 @@ void MissionScene::extractAegis(render::FrameData& frame, const engine::CameraPo
           s.bar(glove.at(-glove.w * 0.5f, 0.0f, -0.0005f), glove.at(glove.w * 0.5f, 0.0f, -0.0005f), glove.n, glove.h,
                 0.003f, glass());
         }
-        const f32 out = std::max(0.25f * lift, opening);
+        // Opening, it flickers as it catches.
+        const f32 flicker = opening > 0.0f && opening < 1.0f
+                                ? (jitter(static_cast<u32>(clock * 45.0f), 11u) > -0.4f ? 1.0f : 0.55f)
+                                : 1.0f;
+        const f32 out = std::max(0.25f * lift, opening) * flicker;
         drawPanel(s, menu, pageShown, clock, tapped, out, false);
       }
     }
     // The menu lights the hands in front of it.
     frame.pointLights.push_back({.position = menu.at(0.0f, 0.0f, 0.06f), .colour = kAegisGlow,
-                                 .intensity = (0.2f + 0.5f * opening + 1.5f * tapped) * screenOn, .range = 0.9f});
+                                 .intensity = (0.06f + 0.16f * opening + 0.7f * tapped) * screenOn, .range = 0.7f});
   }
   if (drawRight) drawArm(s, right, true, v.dir({0.25f, -0.85f, -0.45f}));
-  // The tap: a ring out from under the finger.
+  // The light the gauntlet throws up to the menu as it lifts off and opens
+  // out: a line from each corner of the screen to the same corner of it.
+  if (t >= k.turnEnd() && lift > 0.0f && opening < 1.0f) {
+    const f32 beam = lift * (1.0f - opening);
+    for (int sx = -1; sx <= 1; sx += 2) {
+      for (int sy = -1; sy <= 1; sy += 2) {
+        const f32 fx = static_cast<f32>(sx) * 0.5f, fy = static_cast<f32>(sy) * 0.5f;
+        holoBar(s, glove.at(fx * glove.w, fy * glove.h, 0.002f), menu.at(fx * menu.w, fy * menu.h), v.f,
+                0.0018f * beam, 0.0018f * beam, 2.2f);
+      }
+    }
+  }
+  // The finger on the menu: its tip lit while it touches, a ring where it
+  // lands, and a streak of light behind it as it drags the page.
+  if (swipe >= 0 && swipe < k.swipes) {
+    const bool leftward = erebus::aegisPageAfter(swipe + 1) > erebus::aegisPageAfter(swipe);
+    const f32 from = (leftward ? 1.0f : -1.0f) * menu.w * 0.36f;
+    const f32 drag = ease((inSwipe - 0.15f) / 0.6f);
+    const f32 touch = std::clamp(std::min((inSwipe - 0.05f) / 0.12f, (0.9f - inSwipe) / 0.12f), 0.0f, 1.0f);
+    if (touch > 0.0f) {
+      line(s, menu, {from, -0.01f}, {std::lerp(from, -from, drag), -0.01f}, 0.004f * touch, 2.6f);
+      const usize at = frame.meshes.size();
+      s.ball(right.indexTip(true), 0.014f * touch, glowing(5.0f));
+      asGlow(s, at);
+    }
+    const f32 age = (inSwipe - 0.1f) / 0.4f;
+    if (age > 0.0f && age < 1.0f) {
+      const usize at = frame.meshes.size();
+      s.ring(menu.at(from, -0.01f, 0.002f), menu.n, 0.006f + 0.045f * age, 0.0025f * (1.0f - age), glowing(4.0f), 28);
+      asGlow(s, at);
+    }
+  }
+  // The tap: the fingertip lit, and two rings out from under it.
   if (tapped > 0.0f) {
     const f32 grow = 1.0f - tapped;
+    const usize at = frame.meshes.size();
     s.ring(menu.at(0.0f, -0.06f * menu.h, 0.003f), menu.n, 0.02f + 0.09f * grow, 0.003f * tapped, glowing(5.0f), 36);
+    s.ring(menu.at(0.0f, -0.06f * menu.h, 0.003f), menu.n, 0.01f + 0.16f * grow * grow, 0.002f * tapped,
+           glowing(3.0f), 36);
+    s.ball(right.indexTip(true), 0.016f * tapped, glowing(6.0f));
+    asGlow(s, at);
   }
 }
 

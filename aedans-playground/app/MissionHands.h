@@ -199,16 +199,19 @@ inline glm::vec3 fingerJoint(const ArmPose& p, bool right, usize finger, usize j
 inline glm::vec3 ArmPose::indexTip(bool right) const { return fingerJoint(*this, right, 0, 3); }
 
 // The hand and the arm behind it.
-inline void drawArm(const Shapes& s, const ArmPose& p, bool right, glm::vec3 shoulderDir, glm::vec3 seam) {
+// `armour`: the plates' material (the Oracle's plate() unless given).
+inline void drawArm(const Shapes& s, const ArmPose& p, bool right, glm::vec3 shoulderDir, glm::vec3 seam,
+                    const render::Material* armour = nullptr) {
+  const render::Material& plated = armour != nullptr ? *armour : plate();
   const glm::vec3 across = p.toLittle(right);
   const glm::vec3 k = p.knuckles();
   // The palm and the back of the hand, a plate over the back and one over
   // the knuckles.
   s.bar(p.wrist, k, p.back, 0.082f, 0.034f, leather());
   s.bar(p.wrist + p.along * 0.012f + p.back * 0.018f, k - p.along * 0.008f + p.back * 0.018f, p.back, 0.07f, 0.008f,
-        plate());
+        plated);
   s.bar(k - p.along * 0.006f + p.back * 0.014f, k + p.along * 0.012f + p.back * 0.012f, p.back, 0.078f, 0.01f,
-        plate());
+        plated);
   // The fingers, three joints each.
   for (usize f = 0; f < 4; ++f) {
     glm::vec3 a = fingerJoint(p, right, f, 0);
@@ -235,15 +238,15 @@ inline void drawArm(const Shapes& s, const ArmPose& p, bool right, glm::vec3 sho
   // down its back, the elbow, and the upper arm off the edge of the view.
   const glm::vec3 fore = p.elbow - p.wrist;
   const glm::vec3 armBack = orthoTo(p.back, glm::normalize(fore));
-  s.limb(p.wrist - fore * 0.02f, p.wrist + fore * 0.12f, 0.08f, plate());
+  s.limb(p.wrist - fore * 0.02f, p.wrist + fore * 0.12f, 0.08f, plated);
   s.limb(p.wrist, p.elbow, 0.074f, cloth());
-  s.limb(p.wrist + fore * 0.14f, p.wrist + fore * 0.86f, 0.088f, plate(), true);
+  s.limb(p.wrist + fore * 0.14f, p.wrist + fore * 0.86f, 0.088f, plated, true);
   s.bar(p.wrist + fore * 0.55f + armBack * 0.044f, p.wrist + fore * 0.84f + armBack * 0.04f, armBack, 0.006f, 0.004f,
         lit(2.2f, seam));
-  s.ball(p.elbow, 0.095f, plate());
+  s.ball(p.elbow, 0.095f, plated);
   const glm::vec3 shoulder = p.elbow + shoulderDir * 0.5f;
   s.limb(p.elbow, shoulder, 0.1f, cloth());
-  s.limb(p.elbow + (shoulder - p.elbow) * 0.1f, p.elbow + (shoulder - p.elbow) * 0.7f, 0.108f, plate());
+  s.limb(p.elbow + (shoulder - p.elbow) * 0.1f, p.elbow + (shoulder - p.elbow) * 0.7f, 0.108f, plated);
 }
 
 

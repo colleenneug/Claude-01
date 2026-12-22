@@ -737,17 +737,21 @@ static void appendAegisShell(std::vector<render::MeshInstance>& out, const ViewM
       }
     }
   }
-  if (climbing && op.aegis > 0.0f) {
-    // The ring round the body where the armour has got to.
-    const glm::vec3 centre = op.feet + glm::vec3(0.0f, edgeAt, 0.0f);
+  // Held, a faint ring of light keeps passing up the body, so it reads as
+  // alive; climbing, the ring is where the armour has got to, bright.
+  const f32 ringAt = climbing ? edgeAt : std::fmod(op.aegisTime * 0.55f, 1.0f) * kBodyHeight;
+  if (op.aegis > 0.0f) {
+    const f32 ringWide = climbing ? 0.012f : 0.0045f * std::min(1.0f, flare + 0.3f);
+    const f32 ringLit = climbing ? 5.0f : 2.0f * flare;
+    const glm::vec3 centre = op.feet + glm::vec3(0.0f, ringAt, 0.0f);
     const glm::vec3 fwd(std::cos(op.yaw), 0.0f, std::sin(op.yaw));
     const glm::vec3 side(-fwd.z, 0.0f, fwd.x);
-    const f32 across = edgeAt > 1.55f ? 0.22f : 0.36f, deep = edgeAt > 1.55f ? 0.2f : 0.26f;
+    const f32 across = ringAt > 1.55f ? 0.22f : 0.36f, deep = ringAt > 1.55f ? 0.2f : 0.26f;
     constexpr int kSegs = 28;
     for (int k = 0; k < kSegs; ++k) {
       const f32 t0 = 6.2831853f * static_cast<f32>(k) / kSegs, t1 = 6.2831853f * static_cast<f32>(k + 1) / kSegs;
       bar(centre + side * (std::cos(t0) * across) + fwd * (std::sin(t0) * deep),
-          centre + side * (std::cos(t1) * across) + fwd * (std::sin(t1) * deep), 0.012f, 5.0f);
+          centre + side * (std::cos(t1) * across) + fwd * (std::sin(t1) * deep), ringWide, ringLit);
     }
   }
   out.insert(out.end(), shell.begin(), shell.end());
