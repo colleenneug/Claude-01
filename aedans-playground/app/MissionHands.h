@@ -200,14 +200,16 @@ inline glm::vec3 ArmPose::indexTip(bool right) const { return fingerJoint(*this,
 
 // The hand and the arm behind it.
 // `armour`: the plates' material (the Oracle's plate() unless given).
+// `glove`: the hand's material (the dark leather() unless given).
 inline void drawArm(const Shapes& s, const ArmPose& p, bool right, glm::vec3 shoulderDir, glm::vec3 seam,
-                    const render::Material* armour = nullptr) {
+                    const render::Material* armour = nullptr, const render::Material* glove = nullptr) {
   const render::Material& plated = armour != nullptr ? *armour : plate();
+  const render::Material& hide = glove != nullptr ? *glove : leather();
   const glm::vec3 across = p.toLittle(right);
   const glm::vec3 k = p.knuckles();
   // The palm and the back of the hand, a plate over the back and one over
   // the knuckles.
-  s.bar(p.wrist, k, p.back, 0.082f, 0.034f, leather());
+  s.bar(p.wrist, k, p.back, 0.082f, 0.034f, hide);
   s.bar(p.wrist + p.along * 0.012f + p.back * 0.018f, k - p.along * 0.008f + p.back * 0.018f, p.back, 0.07f, 0.008f,
         plated);
   s.bar(k - p.along * 0.006f + p.back * 0.014f, k + p.along * 0.012f + p.back * 0.012f, p.back, 0.078f, 0.01f,
@@ -215,12 +217,12 @@ inline void drawArm(const Shapes& s, const ArmPose& p, bool right, glm::vec3 sho
   // The fingers, three joints each.
   for (usize f = 0; f < 4; ++f) {
     glm::vec3 a = fingerJoint(p, right, f, 0);
-    s.ball(a, 0.024f, leather());
+    s.ball(a, 0.024f, hide);
     for (usize j = 0; j < 3; ++j) {
       const glm::vec3 b = fingerJoint(p, right, f, j + 1);
       const f32 thick = (f == 3 ? 0.018f : 0.021f) - 0.0015f * static_cast<f32>(j);
-      s.limb(a, b, thick, leather(), j == 2);
-      if (j < 2) s.ball(b, thick + 0.002f, leather());
+      s.limb(a, b, thick, hide, j == 2);
+      if (j < 2) s.ball(b, thick + 0.002f, hide);
       a = b;
     }
   }
@@ -231,9 +233,9 @@ inline void drawArm(const Shapes& s, const ArmPose& p, bool right, glm::vec3 sho
   const glm::vec3 td = blendDir(open, shut, p.thumbCurl);
   const glm::vec3 thumbMid = thumbBase + td * 0.042f;
   const glm::vec3 thumbTip = thumbMid + blendDir(td, shut, 0.4f + 0.6f * p.thumbCurl) * 0.033f;
-  s.limb(thumbBase, thumbMid, 0.025f, leather());
-  s.limb(thumbMid, thumbTip, 0.021f, leather(), true);
-  s.ball(thumbMid, 0.025f, leather());
+  s.limb(thumbBase, thumbMid, 0.025f, hide);
+  s.limb(thumbMid, thumbTip, 0.021f, hide, true);
+  s.ball(thumbMid, 0.025f, hide);
   // The forearm: a cuff, the plated vambrace over cloth with a lit seam
   // down its back, the elbow, and the upper arm off the edge of the view.
   const glm::vec3 fore = p.elbow - p.wrist;
