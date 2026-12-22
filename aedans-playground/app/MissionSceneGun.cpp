@@ -52,7 +52,12 @@ void drawGunArm(const Shapes& s, const ViewModelHand& h, bool right, const ViewF
   a.curl = {h.trigger, h.curl, std::min(1.0f, h.curl + 0.04f), std::min(1.0f, h.curl + 0.08f)};
   a.thumbCurl = std::clamp(h.curl * 0.9f, 0.0f, 1.0f);
   const usize first = s.frame.meshes.size();
-  hands::drawArm(s, a, right, glm::normalize(v.r * (0.25f * side) - v.u * 0.85f - v.f * 0.45f), seam);
+  // A worn grey glove: the abilities' black leather vanishes against a dark gun.
+  static const render::Material glove{.type = render::MaterialType::Textured,
+                                      .baseColourFactor = glm::vec4(0.16f, 0.15f, 0.14f, 1.0f),
+                                      .metallicFactor = 0.0f,
+                                      .roughnessFactor = 0.7f};
+  hands::drawArm(s, a, right, glm::normalize(v.r * (0.25f * side) - v.u * 0.85f - v.f * 0.45f), seam, nullptr, &glove);
   const glm::mat4 shrink = glm::translate(glm::mat4(1.0f), v.eye) * glm::scale(glm::mat4(1.0f), glm::vec3(scale)) *
                            glm::translate(glm::mat4(1.0f), -v.eye);
   for (usize i = first; i < s.frame.meshes.size(); ++i) s.frame.meshes[i].transform = shrink * s.frame.meshes[i].transform;

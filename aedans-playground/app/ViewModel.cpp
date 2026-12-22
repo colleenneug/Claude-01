@@ -42,6 +42,11 @@ void ViewModelMeshes::destroy(render::Renderer& renderer) {
 
 namespace {
 
+// A long gun on the hip: right, down and forward of the eye, its turn in
+// toward the middle, its tip up toward the crosshair and its cant.
+constexpr float kHipRight = 0.15f, kHipDown = -0.18f, kHipForward = 0.6f, kHipYaw = 0.1f, kHipTip = 0.18f,
+                kHipCant = -0.25f;
+
 using game::erebus::GunOffset;
 using game::erebus::GunShape;
 using game::erebus::Hold;
@@ -81,10 +86,14 @@ void appendViewModel(std::vector<render::MeshInstance>& out, const ViewModelMesh
   // to the middle and closer to the eye, which is what "down the sights"
   // means when the sights are geometry rather than an overlay. A sidearm
   // rides higher and closer in, the way a pistol is actually held.
+  // Low enough that you look down onto the gun and the hands on it, not
+  // along it from behind the stock. A launcher rides high on the shoulder,
+  // out to the side, so the tube does not fill the view.
+  const bool isLauncher = shape == GunShape::Launcher;
   const float aim = pose.aim;
-  float right = glm::mix(isPistol ? 0.115f : 0.135f, 0.0f, aim);
-  float down = glm::mix(isPistol ? -0.145f : -0.112f, isPistol ? -0.085f : -0.066f, aim);
-  float fwd = glm::mix(isPistol ? 0.50f : 0.62f, isPistol ? 0.60f : 0.74f, aim);
+  float right = glm::mix(isPistol ? 0.12f : isLauncher ? 0.215f : kHipRight, isLauncher ? 0.1f : 0.0f, aim);
+  float down = glm::mix(isPistol ? -0.14f : isLauncher ? -0.075f : kHipDown, isPistol ? -0.085f : isLauncher ? -0.03f : -0.066f, aim);
+  float fwd = glm::mix(isPistol ? 0.48f : isLauncher ? 0.6f : kHipForward, isPistol ? 0.60f : 0.74f, aim);
 
   // Walk bob, halved while aiming, and sway.
   float bobAmp = (1.0f - aim * 0.6f) * std::min(1.0f, pose.bobAmount);
@@ -95,10 +104,21 @@ void appendViewModel(std::vector<render::MeshInstance>& out, const ViewModelMesh
 
   // Yawed a few degrees inward when hipfired, so what you see is the gun's
   // inboard side rather than its right flank; aiming straightens it.
-  float yaw = glm::mix(0.085f, 0.0f, aim);
-  glm::vec3 f = glm::normalize(pose.forward - pose.right * yaw);
+  float yaw = glm::mix(isLauncher ? 0.05f : kHipYaw, 0.0f, aim);
+  // Tipped up toward the crosshair from low on the hip: the stock drops
+  // away below the frame and you see down onto the top of the gun.
+  const float tip = glm::mix(isLauncher ? 0.02f : kHipTip, 0.0f, aim);
+  glm::vec3 f = glm::normalize(pose.forward - pose.right * yaw + pose.up * tip);
   glm::vec3 r = glm::normalize(glm::cross(f, pose.up));
   glm::vec3 u = glm::cross(r, f);
+  {
+    // Canted a little, top to the right, so the right side of the gun and
+    // the hand on its grip turn toward you.
+    const float cant = glm::mix(isLauncher ? 0.0f : kHipCant, 0.0f, aim);
+    const glm::vec3 r0 = r, u0 = u;
+    r = r0 * std::cos(cant) - u0 * std::sin(cant);
+    u = u0 * std::cos(cant) + r0 * std::sin(cant);
+  }
 
   // Column-major: x = right, y = up, z = *backwards*, because a part placed
   // at +z in this frame should sit nearer the eye, matching how the rest of
@@ -111,7 +131,7 @@ void appendViewModel(std::vector<render::MeshInstance>& out, const ViewModelMesh
 
   // One scale for the whole gun, so its size is a single number to tune
   // rather than thirty. A sidearm is a smaller object, not a smaller rifle.
-  const float S = isPistol ? 0.92f : 1.18f;
+  const float S = isPistol ? 0.92f : isLauncher ? 0.8f : 1.18f;
 
   // Everything that moves the whole gun (the kick, the sprint, the swap, the
   // dry fire, the reload's tilt and a pump's or bolt's jostle), turned about
@@ -658,7 +678,7 @@ void appendViewModel(std::vector<render::MeshInstance>& out, const ViewModelMesh
     };
     result->left = toWorld(lh);
     result->right = toWorld(rh);
-    result->handScale = S * 0.55f;
+    result->handScale = S * 0.62f;
     result->port = point(rig, port * S);
     result->gunRight = direction(rig, {1.0f, 0.0f, 0.0f});
     result->gunUp = direction(rig, {0.0f, 1.0f, 0.0f});

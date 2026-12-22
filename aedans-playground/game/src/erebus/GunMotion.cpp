@@ -62,7 +62,7 @@ Hold flat(glm::vec3 palm) noexcept { return hold(palm, {0.3f, 0.05f, -0.95f}, {0
 // The right hand round a bolt's knob, from the right, as it was on the grip.
 Hold knob(glm::vec3 palm) noexcept { return hold(palm, {-0.2f, 0.15f, -1.0f}, {1.0f, 0.35f, 0.0f}, 0.85f); }
 // The right hand on a pistol grip, forefinger on the trigger.
-Hold onGrip(glm::vec3 palm) noexcept { return hold(palm, {-0.05f, 0.22f, -1.0f}, {1.0f, 0.15f, 0.05f}, 0.82f, 0.38f); }
+Hold onGrip(glm::vec3 palm) noexcept { return hold(palm, {-0.05f, 0.22f, -1.0f}, {1.0f, 0.7f, 0.05f}, 0.82f, 0.38f); }
 
 // A key: at `t` the gun, the hands and the moving parts reach these, eased
 // in from the key before. A hand left unset keeps where the key before had it.
@@ -220,14 +220,16 @@ Script dropChange(GunShape s, GunOffset tipped, bool rack) {
   jolt.tilt.x += 0.06f;
   sc.keys.push_back(key(0.81f * k, jolt, flat(seat + glm::vec3(0.0f, -0.004f, 0.0f)), r));
   if (rack && s == GunShape::Pistol) {
-    // Overhand: the whole hand over the back of the slide, then snap it back.
-    const glm::vec3 slide{0.0f, 0.04f, 0.05f};
+    // Slingshot: finger and thumb pinch the back of the slide from the
+    // left, draw it back and let it fly home.
+    const glm::vec3 slide{-0.03f, 0.012f, 0.05f};
+    const glm::vec3 along{0.25f, 0.35f, -0.9f}, back{-1.0f, 0.25f, 0.1f};
     GunOffset turned = tipped;
-    turned.tilt.z += 0.25f;
-    sc.keys.push_back(key(0.84f, turned, over(slide + glm::vec3(-0.01f, 0.016f, 0.0f), 0.3f), r, 1.0f));
-    sc.keys.push_back(key(0.88f, turned, over(slide + glm::vec3(-0.01f, 0.008f, 0.0f), 0.85f), r, 1.0f));
-    sc.keys.push_back(key(0.92f, turned, over(slide + glm::vec3(-0.01f, 0.008f, 0.04f), 0.85f), r, 1.0f));
-    sc.keys.push_back(key(0.94f, turned, over(slide + glm::vec3(-0.03f, 0.03f, 0.07f), 0.3f), r, 0.0f));
+    turned.tilt.z += 0.2f;
+    sc.keys.push_back(key(0.84f, turned, hold(slide + glm::vec3(-0.01f, 0.0f, 0.0f), along, back, 0.35f), r, 1.0f));
+    sc.keys.push_back(key(0.88f, turned, hold(slide, along, back, 0.85f), r, 1.0f));
+    sc.keys.push_back(key(0.92f, turned, hold(slide + glm::vec3(0.0f, 0.0f, 0.045f), along, back, 0.85f), r, 1.0f));
+    sc.keys.push_back(key(0.94f, turned, hold(slide + glm::vec3(-0.02f, 0.0f, 0.06f), along, back, 0.3f), r, 0.0f));
   } else if (rack) {
     // The SMG's cocking tube on the left: pull it back and slap it down.
     const glm::vec3 handle{-0.036f, 0.02f, -0.07f};
@@ -351,7 +353,7 @@ Script scriptFor(GunShape s, i32 rounds, bool empty) {
       // MAUL-12: rolled over to show the loading port, shells thumbed in one
       // at a time, and (`empty`) the pump racked at the end.
       Script sc;
-      const GunOffset rolled = off({-0.02f, 0.03f, 0.02f}, {0.18f, 0.1f, -0.75f});
+      const GunOffset rolled = off({-0.03f, 0.05f, 0.03f}, {0.3f, 0.12f, -0.6f});
       const f32 end = empty ? 0.82f : 0.9f;
       sc.port = magSeat(s);
       sc.portIn = {0.0f, 0.3f, -1.0f};
@@ -479,7 +481,7 @@ Hold rightRest(GunShape s) noexcept {
     case GunShape::Pistol: return onGrip({0.026f, -0.068f, 0.066f});
     case GunShape::Launcher: return onGrip({0.026f, -0.082f, 0.05f});
     case GunShape::Smg: return onGrip({0.026f, -0.05f, 0.078f});
-    default: return onGrip({0.027f, -0.05f, 0.084f});
+    default: return onGrip({0.046f, -0.034f, 0.086f});
   }
 }
 
@@ -525,6 +527,12 @@ ReloadPose reloadPose(GunShape s, f32 t, i32 rounds, bool empty) noexcept {
   const Key k = sample(sc.keys, t);
   ReloadPose p;
   p.gun = k.gun;
+  // The gun is carried low on the hip: as it is turned over for the work it
+  // is also brought up into view, and some of its cant comes out.
+  const f32 present = std::clamp(glm::length(k.gun.tilt) / 0.3f, 0.0f, 1.0f);
+  p.gun.move.y += 0.075f * present;
+  p.gun.move.z += 0.02f * present;
+  p.gun.tilt.z += 0.12f * present;
   p.left = k.left;
   p.right = k.right;
   p.bolt = k.bolt;
