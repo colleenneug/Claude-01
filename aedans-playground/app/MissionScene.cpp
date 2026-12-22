@@ -42,7 +42,8 @@ constexpr f32 kPhaseFinishSeconds = 0.55f; // the last teleport's ring
 constexpr f32 kPhaseShakeMetres = 0.10f;   // the view's shake on our own teleport
 constexpr f32 kPhaseKickDegrees = 9.0f;    // and how much wider it goes
 constexpr f32 kPhaseViewRate = 12.0f;   // how fast the view swings out and back (per second)
-constexpr f32 kPhaseShowBody = 0.5f;    // how far out the view must be before our own body is drawn
+constexpr f32 kPhaseShowBody = 0.5f;
+constexpr f32 kAegisShowBody = 0.6f;    // the same for AEGIS BARRIER's view out in front of you    // how far out the view must be before our own body is drawn
 constexpr f32 kPhaseTrailSeconds = 0.6f;  // the zigzag glows on the ground this long after the dash
 constexpr glm::vec3 kPhaseGlow{0.72f, 0.42f, 1.0f};  // the Wraith's violet
 constexpr f32 kEnvironmentIntensity = 0.35f;
@@ -177,6 +178,7 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
                                        .startColour = {0.03f, 0.02f, 0.05f, 0.55f},
                                        .endColour = {0.02f, 0.02f, 0.03f, 0.0f}, .fadeIn = 0.1f, .fadeOut = 0.7f});
   makeBreachEmitters();
+  makeAegisEmitters();
   if (site.station) {
     const std::string& layout = world_->mission().layout;
     const std::vector<const erebus::CrewDef*> crew = world_->content().crewAt(layout);
@@ -331,6 +333,10 @@ void MissionScene::handleEvents(u64 tick) {
         break;
       case Kind::HostileAttack: sfxAt(attackSound(event.at), event.at, 0.8f); break;
       case Kind::PlayerHurt:
+        // AEGIS BARRIER: the shield took it (and still holds): its armour flares.
+        if (event.player < world_->operatives().size() && world_->operative(event.player).overshield > 0.0f) {
+          aegisHit(event.player, false);
+        }
         if (event.player == local_) {
           ++hurts_;
           sfx(erebus::Sfx::Hurt, std::min(1.0f, 0.5f + event.amount * 0.03f));
@@ -346,7 +352,8 @@ void MissionScene::handleEvents(u64 tick) {
         if (event.player == local_) {
           ++abilitiesUsed_;
           switch (world_->operative(local_).ability) {
-            case erebus::AbilityKind::Barrier: sfx(erebus::Sfx::AbilityBarrier); break;
+            // AEGIS BARRIER: the gauntlet wakes (the shield's own sound is at the tap).
+            case erebus::AbilityKind::Barrier: sfx(erebus::Sfx::UiSelect, 0.6f, 0.75f); break;
             // SYSTEMS BREACH: the gauntlet wakes (the burst is where the disc goes off).
             case erebus::AbilityKind::Breach: sfx(erebus::Sfx::UiSelect, 0.7f, 0.85f); break;
             case erebus::AbilityKind::Phase: sfx(erebus::Sfx::AbilityPhase); break;
@@ -354,6 +361,7 @@ void MissionScene::handleEvents(u64 tick) {
         }
         break;
       case Kind::ShieldBroken:
+        aegisHit(event.player, true);
         if (event.player == local_) sfx(erebus::Sfx::ShieldBreak);
         break;
       case Kind::BossSpawned:
@@ -496,6 +504,7 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
     }
   }
   updateBreach(dt);
+  updateAegis(dt);
   muzzle_ = std::max(0.0f, muzzle_ - dt * 12.0f);
   {
     // Down the sights while the right button is held (main.cpp: eased at 10/s);
@@ -659,7 +668,9 @@ void MissionScene::update(const FrameTime& time, const platform::InputState& inp
   }
   const glm::vec2 mouse{static_cast<f32>(input.mouseX()), static_cast<f32>(input.mouseY())};
   // PHASE STEP holds the view (the draw, the dash, the swing back) until it is over.
-  const bool phasing = world_->operative(local_).phase.active() || phaseView_ > 0.0f;
+  // So does AEGIS BARRIER's cover, while the view is out in front of you.
+  const bool phasing = world_->operative(local_).phase.active() || phaseView_ > 0.0f ||
+                       world_->operative(local_).aegis.stage == erebus::AegisStage::Cover || aegisView_ > 0.0f;
   if (window_.cursorCaptured() && haveLastMouse_ && !cutscene_.active() && !phasing) {
     const glm::vec2 moved = mouse - lastMouse_;
     yawDegrees_ += moved.x * kLookDegreesPerPixel;
@@ -674,7 +685,8 @@ bool MissionScene::consumesEscape() const { return cutscene_.active() || window_
 glm::vec3 MissionScene::lookDirection() const noexcept {
   // SYSTEMS BREACH turns the view down and right, to the gauntlet, on top of
   // where you look (the throw goes where you look, not where the view is).
-  const glm::vec2 breach = breachViewDegrees();
+  // AEGIS BARRIER likewise turns it down and left, to the left gauntlet.
+  const glm::vec2 breach = breachViewDegrees() + aegisViewDegrees();
   const f32 yaw = glm::radians(yawDegrees_ + breach.x), pitch = glm::radians(phasePitchDegrees() - breach.y);
   return glm::normalize(
       glm::vec3(std::cos(yaw) * std::cos(pitch), std::sin(pitch), std::sin(yaw) * std::cos(pitch)));
@@ -692,6 +704,7 @@ engine::CameraPose MissionScene::playerPose(f32 alpha) const {
                           (kPhaseShakeMetres * phaseShake_);
   const f32 fov = fieldOfView() + kPhaseKickDegrees * phaseKick_;
   if (phaseView_ <= 0.0f) {
+    if (aegisView_ > 0.0f) return aegisPose(alpha, eye + shake, look + shake, fov);  // AEGIS BARRIER's cover
     return {.position = eye + shake, .rotation = engine::lookRotation(eye + shake, look + shake), .fovDegrees = fov};
   }
   // PHASE STEP's teleports, from behind and above the Wraith, facing the
@@ -792,7 +805,7 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   if (const erebus::Operative& me = world_->operative(local_);
       !world_->site().station && !cutscene_.active() && me.up() && !scoped() && me.weapon() != nullptr &&
       me.weapon()->def != nullptr && !me.phase.active() && phaseView_ <= 0.0f && !me.breach.handsBusy() &&
-      breachLower_ <= 0.0f) {
+      breachLower_ <= 0.0f && !me.aegis.handsBusy() && aegisView_ <= 0.0f) {
     const erebus::Weapon& gun = *me.weapon();
     ViewModelPose vm;
     vm.eye = pose.position;
@@ -823,6 +836,7 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   extractCombat(frame, blend);
   extractPhase(frame);
   extractBreach(frame, pose);
+  extractAegis(frame, pose);
 }
 
 // PHASE STEP: while it is drawn, the right arm, its gauntlet and the
@@ -1072,7 +1086,9 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
     // Ourselves only in PHASE STEP's third person, and only once the view
     // is well out behind us (swinging back in, it would pass through our head).
     const bool self = i == local_;
-    if (self && phaseView_ < kPhaseShowBody) continue;
+    // (Or out in front of us, AEGIS BARRIER's cover.)
+    // (Its view swings round us, so we show once it is clear of our head.)
+    if (self && phaseView_ < kPhaseShowBody && aegisView_ < kAegisShowBody) continue;
     const erebus::Operative& op = world_->operative(i);
     if (op.out) continue;
     // Squad mates wear the Division's cyan; in the Pit, anyone not on your
@@ -1096,7 +1112,12 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
                      .fired = daggers ? 0.0f : i < fired_.size() ? fired_[i] : 0.0f,
                      .daggers = daggers,
                      .slash = phaseSlash(op.phase),
-                     .bladeGlow = kPhaseGlow});
+                     .bladeGlow = kPhaseGlow,
+                     // AEGIS BARRIER: the see-through armour, climbing or held.
+                     .aegis = aegisShell(i).x,
+                     .aegisGlow = aegisShell(i).y,
+                     .aegisTime = static_cast<f32>(world_->missionSeconds()),
+                     .aegisTint = kAegisGlow});
   }
   crew_.append(frame.meshes, viewModel_);
   // Game::collect's items, as it draws them: each a lit box that bobs and
@@ -1313,7 +1334,8 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
                      screen.y * 0.3f, 2.0f, glm::vec4(kHudAccent, std::min(1.0f, qualityNoteT_)));
   }
   if (leaveConfirm_) drawLeaveConfirm(overlay, screen);
-  if (!scoped() && !world_->site().station && phaseView_ <= 0.0f && !world_->operative(local_).phase.active()) {
+  if (!scoped() && !world_->site().station && phaseView_ <= 0.0f && !world_->operative(local_).phase.active() &&
+      !world_->operative(local_).aegis.active()) {
     drawCrosshair(overlay, centre);
   }
   if (phaseTint_ > 0.01f) {
@@ -1323,6 +1345,20 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     for (int k = 0; k < kBands; ++k) {
       const f32 out = 1.0f - static_cast<f32>(k) / static_cast<f32>(kBands);
       const glm::vec4 c(kPhaseGlow * 0.6f, 0.22f * phaseTint_ * out * out);
+      const f32 in = static_cast<f32>(k) * band;
+      hud::rect(overlay, {0.0f, in}, {screen.x, band}, c);
+      hud::rect(overlay, {0.0f, screen.y - in - band}, {screen.x, band}, c);
+      hud::rect(overlay, {in, 0.0f}, {band, screen.y}, c);
+      hud::rect(overlay, {screen.x - in - band, 0.0f}, {band, screen.y}, c);
+    }
+  }
+  if (aegisTint_ > 0.01f) {
+    // AEGIS BARRIER: a faint blue at the edges while the shield holds.
+    constexpr int kBands = 10;
+    const f32 band = screen.y * 0.007f;
+    for (int k = 0; k < kBands; ++k) {
+      const f32 out = 1.0f - static_cast<f32>(k) / static_cast<f32>(kBands);
+      const glm::vec4 c(kAegisGlow * 0.7f, 0.11f * aegisTint_ * out * out);
       const f32 in = static_cast<f32>(k) * band;
       hud::rect(overlay, {0.0f, in}, {screen.x, band}, c);
       hud::rect(overlay, {0.0f, screen.y - in - band}, {screen.x, band}, c);
@@ -1727,6 +1763,10 @@ void MissionScene::drawCombatHud(render::OverlayList& overlay, glm::vec2 screen)
 
   // The red flash when hit; the end of the mission across the middle.
   if (me.hurtFlash > 0.0f) hud::rect(overlay, {0.0f, 0.0f}, screen, {0.5f, 0.02f, 0.02f, std::min(0.5f, me.hurtFlash * 0.4f)});
+  // AEGIS BARRIER: a hit on the shield flashes blue instead.
+  if (const f32 hit = local_ < aegisHit_.size() ? aegisHit_[local_] : 0.0f; hit > 0.0f) {
+    hud::rect(overlay, {0.0f, 0.0f}, screen, glm::vec4(kAegisGlow * 0.5f, std::min(0.3f, hit * 0.25f)));
+  }
   if (world_->complete() || world_->failed()) {
     const bool won = world_->complete();
     hud::rect(overlay, {0.0f, 0.0f}, screen, won ? glm::vec4(0.15f, 0.5f, 0.3f, 0.18f) : glm::vec4(0.5f, 0.1f, 0.1f, 0.22f));

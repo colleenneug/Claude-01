@@ -242,7 +242,7 @@ TEST_CASE("the field abilities: barrier, breach and phase step") {
   REQUIRE(range != nullptr);
   const PlayerCommand press{.ability = true};
 
-  SUBCASE("AEGIS BARRIER: sixty points of shield, taken before health") {
+  SUBCASE("AEGIS BARRIER: the menu on the gauntlet, then sixty points of shield at the tap") {
     Loadout l = sturdy();
     l.maxHp = 100.0f;
     l.ability = AbilityKind::Barrier;
@@ -252,11 +252,33 @@ TEST_CASE("the field abilities: barrier, breach and phase step") {
     world->start();
     world->step(kDt, press);
     const Operative& me = world->operative(0);
-    CHECK(me.overshield == doctest::Approx(60.0f));
+    CHECK(me.note == "AEGIS BARRIER");
+    CHECK(me.aegis.stage == AegisStage::Hand);
     CHECK(me.abilityCool == doctest::Approx(12.0f).epsilon(0.01));
+    // The swipes: left, left, left, then right, back to the page tapped.
+    CHECK(aegisPageAfter(1) == 1);
+    CHECK(aegisPageAfter(3) == 3);
+    CHECK(aegisPageAfter(kAegis.swipes) == kAegisShieldPage);
+    // While the hands work the menu: no shield yet, and no guns.
+    REQUIRE(me.weapon() != nullptr);
+    const i32 mag = me.weapon()->ammoInMag;
+    const int handSteps = static_cast<int>(kAegis.handSeconds() / kDt) - 3;
+    for (int i = 0; i < handSteps; ++i) world->step(kDt, PlayerCommand{.fire = (i % 2) == 0, .ability = (i % 2) == 0});
+    CHECK(me.aegis.stage == AegisStage::Hand);
+    CHECK(me.overshield == 0.0f);
+    CHECK(me.weapon()->ammoInMag == mag);
+    // The tap: the shield goes up and the cover begins.
+    for (int i = 0; i < 20 && me.aegis.stage == AegisStage::Hand; ++i) world->step(kDt, PlayerCommand{});
+    CHECK(me.aegis.stage == AegisStage::Cover);
+    CHECK(me.overshield == doctest::Approx(kAegis.shield));
+    CHECK(me.overshieldMax == doctest::Approx(60.0f));
+    // The cover ends and the guns are back; the shield stays.
+    for (int i = 0; i < 400 && me.aegis.active(); ++i) world->step(kDt, PlayerCommand{});
+    CHECK_FALSE(me.aegis.active());
+    CHECK(me.overshield == doctest::Approx(60.0f));
     // Held through the cooldown: no second barrier.
     world->step(kDt, press);
-    CHECK(me.note == "AEGIS BARRIER");
+    CHECK_FALSE(me.aegis.active());
   }
   SUBCASE("SYSTEMS BREACH: keyed on the gauntlet, thrown, and what is near where it lands stops") {
     Loadout l = sturdy();

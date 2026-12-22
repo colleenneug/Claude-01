@@ -200,6 +200,21 @@ TEST_CASE("co-op messages come back off the wire as they went on") {
   CHECK(b->world.operatives[1].name == "TWO");
   CHECK(s->world.operatives[0].breachStage == BreachStage::None);
 
+  // A Bulwark's AEGIS BARRIER covering them: the run travels too.
+  WorldSnapshot shielding = snap;
+  WorldSnapshot::Op& bulwark = shielding.operatives[1];
+  bulwark.aegisStage = AegisStage::Cover;
+  bulwark.aegisT = 0.3f;
+  bulwark.overshield = bulwark.overshieldMax = 60.0f;
+  const auto a = coop::decodeSnapshot(coop::encode(coop::Snapshot{.placeSerial = 5, .world = shielding}));
+  REQUIRE(a);
+  const WorldSnapshot::Op& covered = a->world.operatives[1];
+  CHECK(covered.aegisStage == AegisStage::Cover);
+  CHECK(covered.aegisT == 0.3f);
+  CHECK(covered.overshield == 60.0f);
+  CHECK(covered.name == "TWO");  // and what follows it still reads right
+  CHECK(s->world.operatives[0].aegisStage == AegisStage::None);
+
   // Cut short anywhere, or read as another kind: refused.
   for (usize cut : {usize{1}, bytes.size() / 2, bytes.size() - 1}) {
     CHECK_FALSE(coop::decodeSnapshot(std::span(bytes).first(cut)));

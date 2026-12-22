@@ -42,7 +42,6 @@ constexpr f32 kAmmoMags = 8.0f;         // an ammo drop tops the reserve up to t
 constexpr f32 kHealthDrop = 25.0f;
 constexpr f32 kSupplyHeight = 0.55f;    // a resupply sits this high off the floor
 constexpr f32 kCoreHeight = 0.8f;
-constexpr f32 kBarrier = 60.0f;         // AEGIS BARRIER: points of shield
 constexpr f32 kAbilityNoteSeconds = 1.4f;
 constexpr f32 kPrimedBlast = 1.5f;      // a primed launcher round
 constexpr usize kMaxReinforcementsAwake = 6;
@@ -601,7 +600,9 @@ void MissionWorld::movePlayers(f32 dt, std::span<const PlayerCommand> commands) 
     // Drawing the zigzag (PHASE STEP), the Wraith stands where it is.
     // (SYSTEMS BREACH keeps the legs going unless kBreach says otherwise.)
     const bool still = cutscenePlaying() || !op.up() || complete_ || failed_ || op.phase.active() ||
-                       (!kBreach.walkWhileKeying && op.breach.handsBusy());
+                       (!kBreach.walkWhileKeying && op.breach.handsBusy()) ||
+                       (!kAegis.walkWhileHands && op.aegis.stage == AegisStage::Hand) ||
+                       op.aegis.stage == AegisStage::Cover;  // AEGIS BARRIER: stands while it covers you
     const glm::vec3 v = op.motor.update(dt, still ? MotorInput{} : cmd.move, cmd.yaw, op.feet, colliders_);
     cc.moveVelocity = {v.x, 0.0f, v.z};
     cc.verticalVelocity = v.y;
@@ -618,6 +619,7 @@ void MissionWorld::movePlayers(f32 dt, std::span<const PlayerCommand> commands) 
   if (!replica_) {
     updatePhase(dt);
     updateBreach(dt);
+    updateAegis(dt);
   }
 }
 
@@ -629,7 +631,9 @@ void MissionWorld::predictLocal(f32 dt, usize local, const PlayerCommand& comman
   // PHASE STEP runs on the server: the body stands still here, and each
   // snapshot puts it where the dash has got to.
   const bool still = cutscenePlaying() || !op.up() || complete_ || failed_ || op.phase.active() ||
-                     (!kBreach.walkWhileKeying && op.breach.handsBusy());
+                     (!kBreach.walkWhileKeying && op.breach.handsBusy()) ||
+                     (!kAegis.walkWhileHands && op.aegis.stage == AegisStage::Hand) ||
+                     op.aegis.stage == AegisStage::Cover;
   engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
   const glm::vec3 v = op.motor.update(dt, still ? MotorInput{} : command.move, command.yaw, op.feet, colliders_);
   cc.moveVelocity = {v.x, 0.0f, v.z};
@@ -673,6 +677,7 @@ void MissionWorld::setAbsent(usize player) {
   op.downT = 0.0f;
   op.phase = {};
   op.breach = {};
+  op.aegis = {};
   if (!replica_) {  // a body nobody steers stops where it is
     engine::CharacterController& cc = world_.get<engine::CharacterController>(op.body);
     cc.moveVelocity = glm::vec3(0.0f);
@@ -723,6 +728,7 @@ void MissionWorld::stepReplica(f32 dt) {
     op.hurtFlash = std::max(0.0f, op.hurtFlash - dt * 1.6f);
     op.hitMarker = std::max(0.0f, op.hitMarker - dt * 7.0f);
     if (op.phase.active()) op.phase.t += dt;  // PHASE STEP's clock runs on; the next snapshot sets it right
+    if (op.aegis.active()) op.aegis.t += dt;  // and AEGIS BARRIER's
     if (op.breach.active()) {  // and SYSTEMS BREACH's, the disc flying on as it was thrown
       op.breach.t += dt;
       if (op.breach.stage == BreachStage::Flight) {
@@ -759,8 +765,10 @@ void MissionWorld::updateWeapons(f32 dt, std::span<const PlayerCommand> commands
     op.abilityCool = std::max(0.0f, op.abilityCool - dt);
     if (cmd.idle) continue;  // nothing pressed, nothing let go
     // No guns while PHASE STEP runs (both hands are busy drawing, then
-    // running), or while SYSTEMS BREACH is in the hands (keying, the throw).
-    const bool canAct = op.up() && !cutscenePlaying() && !op.phase.active() && !op.breach.handsBusy();
+    // running), while SYSTEMS BREACH is in the hands (keying, the throw), or
+    // while AEGIS BARRIER runs (the menu, then the view out in front of you).
+    const bool canAct = op.up() && !cutscenePlaying() && !op.phase.active() && !op.breach.handsBusy() &&
+                        !op.aegis.handsBusy();
     const bool reloadPressed = cmd.reload && !op.reloadWas;
     op.reloadWas = cmd.reload;
     const bool firePressed = cmd.fire && !op.fireWas;
@@ -906,7 +914,7 @@ void MissionWorld::hurtPlayer(usize player, f32 damage, glm::vec3 from) {
   op.overshield -= soaked;
   const f32 taken = dmg - soaked;
   op.hp = std::max(0.0f, op.hp - taken);
-  op.hurtFlash = 1.0f;
+  if (taken > 0.0f) op.hurtFlash = 1.0f;  // a hit the barrier soaked whole flashes it, not you (the scene's)
   emit({.kind = MissionEvent::Kind::PlayerHurt, .player = static_cast<u8>(player), .at = from, .amount = dmg});
   if (hadShield && op.overshield <= 0.0f) {
     emit({.kind = MissionEvent::Kind::ShieldBroken, .player = static_cast<u8>(player)});
@@ -922,9 +930,9 @@ void MissionWorld::useAbility(usize player) {
   std::string said;
   switch (op.ability) {
     case AbilityKind::Barrier:
-      // Replaces whatever is left of the last one: holding the button through
-      // a fight does not stack into immunity.
-      op.overshieldMax = op.overshield = kBarrier;
+      // The hands first (the gauntlet, the menu, the tap); the shield goes
+      // up at the tap (updateAegis).
+      op.aegis = {.stage = AegisStage::Hand};
       said = "AEGIS BARRIER";
       break;
     case AbilityKind::Breach:
@@ -1116,6 +1124,31 @@ void MissionWorld::updateBreach(f32 dt) {
         if (run.t >= kBreach.burstSeconds) run = {};
         break;
       case BreachStage::None: break;
+    }
+  }
+}
+
+// ------------------------------------------------------------ AEGIS BARRIER
+
+// After the physics step: the hands' clock (the gauntlet, the menu, the
+// tap); at the tap the shield goes up, then the cover (the scene's view of
+// it climbing over the body), and it is over.
+void MissionWorld::updateAegis(f32 dt) {
+  for (Operative& op : players_) {
+    AegisRun& run = op.aegis;
+    if (!run.active()) continue;
+    if (cutscenePlaying() || complete_ || failed_ || !op.up()) {
+      run = {};  // cut short: a shield already up stays up
+      continue;
+    }
+    run.t += dt;
+    if (run.stage == AegisStage::Hand && run.t >= kAegis.handSeconds()) {
+      // The tap. Replaces whatever is left of the last one: holding the
+      // button through a fight does not stack into immunity.
+      op.overshieldMax = op.overshield = kAegis.shield;
+      run = {.stage = AegisStage::Cover};
+    } else if (run.stage == AegisStage::Cover && run.t >= kAegis.coverSeconds) {
+      run = {};
     }
   }
 }
@@ -1727,6 +1760,8 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
                         .breachDisc = op.breach.disc,
                         .breachDiscVel = op.breach.discVel,
                         .breachCaught = op.breach.caught,
+                        .aegisStage = op.aegis.stage,
+                        .aegisT = op.aegis.t,
                         .harnessLeft = op.harnessLeft,
                         .out = op.out,
                         .active = op.active,
@@ -1821,6 +1856,8 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     op.breach.disc = o.breachDisc;
     op.breach.discVel = o.breachDiscVel;
     op.breach.caught = o.breachCaught;
+    op.aegis.stage = o.aegisStage;
+    op.aegis.t = o.aegisT;
     op.found = o.found;
     op.harnessLeft = o.harnessLeft;
     op.out = o.out;

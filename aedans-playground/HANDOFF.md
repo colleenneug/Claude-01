@@ -619,8 +619,18 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   tap back), boss. Reinforcements from the area's walls, the boss when the
   waves are down (arena) or when you walk into its room (expedition), and
   the original's completion rules.
-- [x] **The field ability** (Q or E): AEGIS BARRIER (60 shield, taken
-  before health), SYSTEMS BREACH (the Oracle's: the view turns to the
+- [x] **The field ability** (Q or E): AEGIS BARRIER (the Bulwark's: the
+  view turns down to the left hand, which comes up palm up and turns, a
+  screen lighting on the gauntlet; the right forefinger swipes it up and
+  it projects in front of you as a menu; the right hand swipes it left,
+  left, left, then right, back to the shield's page, and taps it. At the
+  tap, 60 points of shield (taken before health) and the view swings out
+  in front of you to watch see-through armour in your own shape climb
+  your body, feet to head. Its numbers are `kAegis` in `MissionWorld.h`,
+  its drawing `app/MissionSceneAegis.cpp` and the armour
+  `appendAegisShell` in `app/Figures.cpp`, drawn with the renderer's
+  see-through glow pass, `MeshInstance::glow`; the arms both abilities
+  share are in `app/MissionHands.h`), SYSTEMS BREACH (the Oracle's: the view turns to the
   right gauntlet, the left forefinger keys a four-digit code on its
   screen, the hand turns palm up and a disc rises out of the glove; the
   left hand flicks it out where you look, and every Cyber within 7 m of

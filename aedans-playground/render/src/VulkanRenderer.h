@@ -181,7 +181,8 @@ class VulkanRenderer final : public Renderer {
     u32 blendedCount = 0;          // ...the next blendedCount are translucent, back to front
     gpu::Buffer meshDraws;         // this frame's MeshDrawGpu[], persistently mapped
     std::vector<MeshCommand> meshCommands;  // one per entry of meshDraws, in order
-    u32 singleSidedCount = 0;      // meshCommands [0, n) are culled; the rest are double-sided
+    u32 singleSidedCount = 0;      // meshCommands [0, n) are culled; the rest are double-sided...
+    u32 glowStart = 0;             // ...up to here; from here on, MeshInstance::glow (added, no depth)
     bool drawSky = false;          // FrameData::drawSky, for recording
     bool drawUi = false;           // FrameData::drawUi (and the overlay exists)
     bool useHdr = false;           // meshes or sky this frame: scene -> HDR -> composite; else sprites only
@@ -249,6 +250,7 @@ class VulkanRenderer final : public Renderer {
   gpu::PipelineLayout overlayLayout_;           // the HUD: no sets, an address and the screen size
   gpu::Pipeline meshPipeline_;     // lit, textured meshes: back faces culled, depth test + write
   gpu::Pipeline doubleSidedPipeline_;  // the same, no culling (Material::doubleSided)
+  gpu::Pipeline glowPipeline_;         // the same, no culling, no depth write, added (MeshInstance::glow)
   gpu::Pipeline skyPipeline_;          // the environment behind everything: far plane, no depth writes
   gpu::Pipeline opaquePipeline_;   // sprites: depth test + depth write
   gpu::Pipeline blendedPipeline_;  // sprites: depth test, NO depth write (translucent, sorted back to front)
