@@ -219,11 +219,34 @@ class Canvas:
     def rim_stitch(self, d, **k):
         return self.stitch(np.abs(self.rim - d), self.arc, **k)
 
-    def weld(self, pts, r=0.0022):
+    def weld(self, pts, r=0.0022, heat=0.0):
+        """Raised weld bead. heat: metres of scorched, tinted steel either side."""
         d, a = _seg_dist(self.x, self.y, pts)
         rip = 0.75 + 0.25 * np.sin(a / 0.0011)
-        self.h += 0.0011 * np.sqrt(np.clip(1 - (d / r) ** 2, 0, 1)) * rip
+        if heat:
+            # hand-laid: the bead wanders and every ripple is a half moon
+            d = np.abs(d + 0.12 * r * np.sin(a * 210) + 0.08 * r * np.sin(a * 530 + 1))
+            rip = 0.62 + 0.38 * np.abs(np.sin((a + 1.1 * d) / (0.55 * r)))
+            k = (np.exp(-(d / heat) ** 2) * np.clip(self.rim / 0.003, 0, 1)).astype(np.float32)
+            self.m["thread"] = np.maximum(self.m["thread"], k) if "thread" in self.m else k
+        self.h += (0.0011 * r / 0.0022 * np.sqrt(np.clip(1 - (d / r) ** 2, 0, 1)) * rip).astype(np.float32)
         return self.paint("trim", d - r * 1.4, 0.9)
+
+    def scorch(self, cx, cy, r, v=1.0, hit=0.006):
+        """Blast mark: soot thrown outward in streaks round a small melted dimple."""
+        X, Y = self.x - cx, self.y - cy
+        q, ang = np.hypot(X, Y), np.arctan2(Y, X)
+        ph = self.rng.uniform(0, 6.28, 6)
+        lean = 1 + 0.30 * np.cos(ang - ph[5])                             # blown to one side
+        ray = 0.30 * sum(np.sin(ang * f + p) / (i + 2) for i, (f, p) in enumerate(zip((2, 3, 7, 13, 29), ph)))
+        t = q / (r * lean)
+        k = v * np.exp(-(t * 1.35) ** 1.6) * np.clip(1 + ray * np.clip(t * 1.6, 0, 1), 0, 1.4)
+        self.m["extra"] = np.maximum(self.m["extra"], k.astype(np.float32)) if "extra" in self.m else k.astype(np.float32)
+        if hit:
+            w = hit * (1 + 0.16 * np.sin(ang * 3 + ph[0]) + 0.08 * np.sin(ang * 7 + ph[1]))
+            self.h += (0.0009 * np.exp(-((q - w) / (hit * 0.28)) ** 2) - 0.0022 * np.clip(1 - (q / w) ** 2, 0, 1)).astype(np.float32)
+            self.paint("trim", np.abs(q - w * 0.9) - hit * 0.22, 0.95, 0.0014)
+        return self
 
     def dents(self, n, r=(0.002, 0.005), depth=0.0003):
         x0, x1, y0, y1 = self.poly[:, 0].min(), self.poly[:, 0].max(), self.poly[:, 1].min(), self.poly[:, 1].max()
@@ -276,6 +299,7 @@ class Canvases:
         return self._put(Canvas(X, Y, poly, 1, len(self.items) if seed is None else seed), art)
 
     def new(self, s, tu, La, Lb, edges, art, sided, seed):
+        """Canvas x always runs to the right for someone looking at the plate."""
         t0, t1, u0, u1 = edges
         b, a = self._grid(Lb, La)
         clip = lambda v: np.clip(v, 0, 1)
@@ -296,6 +320,10 @@ class Canvases:
         poly = np.array([((uu - uc) * np.interp(tt, ts, su), (tt - tc) * st) for tt, uu in ring])
         poly = _thin(np.vstack([poly, poly[:1]]), 0.0003)[:-1]
         sd = len(self.items) if seed is None else seed
+        o, e = s.P(tc, uc), 1e-3
+        right = np.cross(s.P(tc, uc + (us[-1] - us[0]) * e) - o, s.P(tc + (ts[-1] - ts[0]) * e, uc) - o) @ s.N(tc, uc)
+        if right < 0:
+            X, poly = -X, poly * np.array([-1, 1])
         if sided == "R":
             j = self._put(Canvas(-X, Y, poly * np.array([-1, 1]), -1, sd), art)
             return j, j
