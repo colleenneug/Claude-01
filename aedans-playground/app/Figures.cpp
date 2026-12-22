@@ -660,6 +660,99 @@ glm::vec3 operativeColour(u64 id) noexcept {
   return glm::mix(glm::vec3(0.42f), glm::vec3(ch(0.0f), ch(4.0f), ch(2.0f)), 0.55f);
 }
 
+// AEGIS BARRIER's armour round the parts out[from, to): a see-through
+// copy of each part (a unit box or sphere, scaled and turned in place) a
+// little bigger than it, its light added to what is behind it, so the whole
+// reads as a suit of light in the body's own shape; a fine lit line along
+// each box's edges, like plate seams; and, while it climbs, a ring of light
+// round the body where it has got to, the parts it is passing burning.
+static void appendAegisShell(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes, usize from,
+                             usize to, const OperativeLook& op) {
+  constexpr f32 kBodyHeight = 1.85f;  // feet to the top of the helmet
+  constexpr f32 kInflate = 0.045f;    // metres the shell stands off each part
+  const render::MeshHandle box = meshes.box;
+  const bool climbing = op.aegis < 1.0f;
+  const f32 edgeAt = op.aegis * kBodyHeight;
+  auto glow = [&](f32 strength) {
+    render::Material m{.type = MaterialType::Emissive, .baseColourFactor = glm::vec4(op.aegisTint, 1.0f)};
+    m.emissiveFactor = op.aegisTint * strength;
+    m.doubleSided = true;
+    return m;
+  };
+  std::vector<render::MeshInstance> shell;
+  auto add = [&](render::MeshHandle mesh, const glm::mat4& t, f32 strength) {
+    shell.push_back({.mesh = mesh, .material = glow(strength), .transform = t, .castsShadow = false, .glow = true});
+  };
+  // A lit line from a to b, `wide` thick.
+  auto bar = [&](glm::vec3 a, glm::vec3 b, f32 wide, f32 strength) {
+    const glm::vec3 d = b - a;
+    const f32 len = glm::length(d);
+    if (len < 1e-4f || wide <= 1e-4f) return;
+    const glm::vec3 x = d / len;
+    const glm::vec3 any = std::abs(x.y) < 0.9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+    const glm::vec3 z = glm::normalize(glm::cross(x, any));
+    const glm::vec3 y = glm::cross(z, x);
+    glm::mat4 t(1.0f);
+    t[0] = glm::vec4(x * (len + wide), 0.0f);
+    t[1] = glm::vec4(y * wide, 0.0f);
+    t[2] = glm::vec4(z * wide, 0.0f);
+    t[3] = glm::vec4((a + b) * 0.5f, 1.0f);
+    add(box, t, strength);
+  };
+  const f32 flare = std::clamp(op.aegisGlow, 0.2f, 3.0f);
+  for (usize i = from; i < to && i < out.size(); ++i) {
+    const glm::mat4& m = out[i].transform;
+    const glm::vec3 c(m[3]);
+    const f32 h = c.y - op.feet.y;
+    if (h > edgeAt + 0.04f) continue;  // not reached yet
+    // What the climbing edge is passing burns; what it has passed settles.
+    const f32 near = climbing ? std::clamp(1.0f - std::abs(h - edgeAt) / 0.25f, 0.0f, 1.0f) : 0.0f;
+    const f32 shimmer = 0.8f + 0.2f * std::sin(op.aegisTime * 6.0f + static_cast<f32>(i) * 1.7f);
+    glm::vec3 ax(m[0]), ay(m[1]), az(m[2]);
+    auto grow = [](glm::vec3 v) {
+      const f32 l = glm::length(v);
+      return l > 1e-5f ? v * ((l + 2.0f * kInflate) / l) : v;
+    };
+    ax = grow(ax);
+    ay = grow(ay);
+    az = grow(az);
+    glm::mat4 skin(1.0f);
+    skin[0] = glm::vec4(ax, 0.0f);
+    skin[1] = glm::vec4(ay, 0.0f);
+    skin[2] = glm::vec4(az, 0.0f);
+    skin[3] = glm::vec4(c, 1.0f);
+    // The see-through skin (both its faces add, so this is half of it).
+    add(out[i].mesh, skin, (0.07f + 0.35f * near) * flare * shimmer);
+    if (out[i].mesh == meshes.sphere) continue;
+    // The seams: a box's twelve edges, fine.
+    auto corner = [&](f32 sx, f32 sy, f32 sz) { return c + (ax * sx + ay * sy + az * sz) * 0.5f; };
+    const f32 wide = 0.0035f + 0.006f * near;
+    const f32 strength = (0.9f + 3.0f * near) * flare;
+    for (int a = -1; a <= 1; a += 2) {
+      for (int b = -1; b <= 1; b += 2) {
+        const f32 fa = static_cast<f32>(a), fb = static_cast<f32>(b);
+        bar(corner(-1, fa, fb), corner(1, fa, fb), wide, strength);
+        bar(corner(fa, -1, fb), corner(fa, 1, fb), wide, strength);
+        bar(corner(fa, fb, -1), corner(fa, fb, 1), wide, strength);
+      }
+    }
+  }
+  if (climbing && op.aegis > 0.0f) {
+    // The ring round the body where the armour has got to.
+    const glm::vec3 centre = op.feet + glm::vec3(0.0f, edgeAt, 0.0f);
+    const glm::vec3 fwd(std::cos(op.yaw), 0.0f, std::sin(op.yaw));
+    const glm::vec3 side(-fwd.z, 0.0f, fwd.x);
+    const f32 across = edgeAt > 1.55f ? 0.22f : 0.36f, deep = edgeAt > 1.55f ? 0.2f : 0.26f;
+    constexpr int kSegs = 28;
+    for (int k = 0; k < kSegs; ++k) {
+      const f32 t0 = 6.2831853f * static_cast<f32>(k) / kSegs, t1 = 6.2831853f * static_cast<f32>(k + 1) / kSegs;
+      bar(centre + side * (std::cos(t0) * across) + fwd * (std::sin(t0) * deep),
+          centre + side * (std::cos(t1) * across) + fwd * (std::sin(t1) * deep), 0.012f, 5.0f);
+    }
+  }
+  out.insert(out.end(), shell.begin(), shell.end());
+}
+
 void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes, const OperativeLook& op) {
   const render::MeshHandle box = meshes.box, sph = meshes.sphere;
   glm::mat4 root = glm::translate(glm::mat4(1.0f), op.feet);
@@ -688,6 +781,7 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
     plate = under = lit = glow;
   }
 
+  const usize bodyFrom = out.size();  // AEGIS BARRIER's armour goes round what follows, up to the gun
   const f32 swing = std::sin(op.walk) * 28.0f;
   // Legs, hinged at the hip so they swing.
   for (int s = -1; s <= 1; s += 2) {
@@ -768,6 +862,7 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
   for (int s = -1; s <= 1; s += 2) {
     part(out, under, box, aim, {0.20f * static_cast<f32>(s), -0.04f, -0.22f}, {0, 0, 0}, {0.09f, 0.09f, 0.40f});
   }
+  if (op.aegis > 0.0f) appendAegisShell(out, meshes, bodyFrom, out.size(), op);
   // The gun: its silhouette from its shape, its colours from its look.
   const erebus::WeaponDef* wd = op.weapon;
   std::string shape = wd != nullptr ? wd->shape : std::string("rifle");

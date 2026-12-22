@@ -142,6 +142,11 @@ struct MeshInstance {
   Material material;
   glm::mat4 transform{1.0f};  // model -> world
   bool castsShadow = true;    // drawn into the sun's shadow map (it receives shadows either way)
+  // A see-through glow: drawn after everything solid (and the sky), both
+  // sides, writing no depth and casting no shadow, its light added to
+  // whatever is behind it. Give it an Emissive material: what it adds is
+  // its emissive colour (AEGIS BARRIER's armour).
+  bool glow = false;
 };
 
 // Sunlight: parallel rays from far away.

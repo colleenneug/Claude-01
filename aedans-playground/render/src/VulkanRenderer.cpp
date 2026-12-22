@@ -354,6 +354,7 @@ enum class Blend : u8 {
   Alpha,          // src * srcAlpha + dst * (1 - srcAlpha): sprites, the HUD
   NearestDepth,   // alpha only, min(src, dst): particles marking their depth for depth of field
   Premultiplied,  // src + dst * (1 - srcAlpha), colour only: particles (alpha 0 = pure added light)
+  Additive,       // src + dst, colour only: glowing meshes you can see through
 };
 
 // What differs between the renderer's pipelines; everything else (dynamic
@@ -432,13 +433,15 @@ Result<gpu::Pipeline> buildPipeline(VkDevice device, VkPipelineLayout layout, Vk
   // colour = src + dst * (1 - srcAlpha), and alpha left alone (in the HDR
   // image it holds depth, for depth of field).
   // NearestDepth: alpha only, min(src, dst): the nearer view depth wins.
-  const bool premultiplied = spec.blend == Blend::Premultiplied;
+  // Additive: colour = src + dst, alpha left alone too.
+  const bool additive = spec.blend == Blend::Additive;
+  const bool premultiplied = spec.blend == Blend::Premultiplied || additive;
   const bool nearest = spec.blend == Blend::NearestDepth;
   constexpr VkColorComponentFlags kRgb = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
   const VkPipelineColorBlendAttachmentState blendAttachment{
       .blendEnable = spec.blend != Blend::Off ? VK_TRUE : VK_FALSE,
       .srcColorBlendFactor = premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA,
-      .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+      .dstColorBlendFactor = additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
       .colorBlendOp = VK_BLEND_OP_ADD,
       .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
       .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
@@ -642,6 +645,11 @@ Status VulkanRenderer::createPipeline(VkFormat colourFormat) {
                                     .name = "double-sided mesh", .vertexInput = &meshVertices,
                                     .cullMode = VK_CULL_MODE_NONE, .depthWrite = true, .blend = Blend::Off});
   if (!doubleSided) return tl::unexpected(std::move(doubleSided.error()));
+  auto glow = buildPipeline(device, pipelineLayout_.get(), kHdrFormat,
+                            {.vertexSpirv = kMeshVertSpirv, .fragmentSpirv = kMeshFragSpirv, .name = "glowing mesh",
+                             .vertexInput = &meshVertices, .cullMode = VK_CULL_MODE_NONE, .depthWrite = false,
+                             .blend = Blend::Additive});
+  if (!glow) return tl::unexpected(std::move(glow.error()));
   // 2D sprites: drawn whichever way they face. The translucent pipeline is
   // the same without depth writes.
   auto opaque = buildPipeline(device, pipelineLayout_.get(), colourFormat,
@@ -690,12 +698,13 @@ Status VulkanRenderer::createPipeline(VkFormat colourFormat) {
   skyPipeline_ = std::move(*sky);
   meshPipeline_ = std::move(*mesh);  // replaces (and destroys) any old ones
   doubleSidedPipeline_ = std::move(*doubleSided);
+  glowPipeline_ = std::move(*glow);
   opaquePipeline_ = std::move(*opaque);
   blendedPipeline_ = std::move(*blended);
   if (Status s = post_->buildComposite(colourFormat); !s) return s;
   if (Status s = shadowMap_->buildPipeline(pipelineLayout_.get()); !s) return s;
   pipelineFormat_ = colourFormat;
-  log::info(Category::Render, "pipelines built: mesh, double-sided mesh, sky and particles into the HDR target; "
+  log::info(Category::Render, "pipelines built: mesh, double-sided mesh, glowing mesh, sky and particles into the HDR target; "
             "shadow map; sprites, composite and HUD for {} ({})", gpu::describe(colourFormat),
             encode ? "the shaders encode sRGB" : "the swapchain encodes sRGB");
   return {};
@@ -1154,6 +1163,7 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
   const usize count = frameData.meshes.size();
   frame.meshCommands.clear();
   frame.singleSidedCount = 0;
+  frame.glowStart = 0;
   lastMeshDraws_ = 0;
   lastShadowCasters_ = 0;
   lastSceneBounds_ = Aabb{};
@@ -1176,14 +1186,17 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
 
   // Front to back into write-combined memory, as for sprites. A stale or
   // invalid mesh handle (destroyed, never created) is skipped, not drawn.
-  // Two passes: culled meshes first, then double-sided ones, so each group
-  // is one run of draws with one pipeline.
+  // Three passes: culled meshes first, then double-sided ones, then the
+  // glowing ones (drawn last, after the sky), so each group is one run of
+  // draws with one pipeline.
   auto* out = reinterpret_cast<MeshDrawGpu*>(frame.meshDraws.mapped().data());
   u32 written = 0;
-  for (const bool doubleSided : {false, true}) {
-  if (doubleSided) frame.singleSidedCount = written;
+  for (const int pass : {0, 1, 2}) {
+  if (pass == 1) frame.singleSidedCount = written;
+  if (pass == 2) frame.glowStart = written;
   for (const MeshInstance& instance : frameData.meshes) {
-    if (instance.material.doubleSided != doubleSided) continue;
+    if (instance.glow != (pass == 2)) continue;
+    if (pass < 2 && instance.material.doubleSided != (pass == 1)) continue;
     const Mesh* mesh = meshes_.get(instance.mesh);
     if (mesh == nullptr) continue;
     const Material& material = instance.material;
@@ -1205,10 +1218,11 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
     };
     const Aabb worldBounds = mesh->bounds().transformed(instance.transform);
     frame.meshCommands.push_back({.vertices = mesh->vertexBuffer(), .indices = mesh->indexBuffer(),
-                                  .indexCount = mesh->indexCount(), .castsShadow = instance.castsShadow,
+                                  .indexCount = mesh->indexCount(),
+                                  .castsShadow = instance.castsShadow && !instance.glow,
                                   .bounds = worldBounds});
     lastSceneBounds_.add(worldBounds);
-    lastShadowCasters_ += instance.castsShadow ? 1 : 0;
+    lastShadowCasters_ += instance.castsShadow && !instance.glow ? 1 : 0;
     ++written;
   }
   }
@@ -1529,12 +1543,13 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
   // i makes gl_InstanceIndex = i, the draw's entry in the meshDraws buffer.
   // With a cascade: only the shadow casters that land in that cascade's map.
   constexpr u32 kAllMeshes = ~0u;
-  const auto drawMeshes = [&](u32 cascade, bool switchToDoubleSided) {
+  // [first, last) of the list (the glowing ones are drawn on their own).
+  const auto drawMeshes = [&](u32 cascade, bool switchToDoubleSided, u32 first, u32 last) {
     const DrawPushConstants push{.list = frameSlot.meshDraws.deviceAddress(),
                                  .cascade = cascade == kAllMeshes ? 0u : cascade};
     vkCmdPushConstants(commands, pipelineLayout_.get(), kPushStages, 0, sizeof(push), &push);
     VkBuffer bound = VK_NULL_HANDLE;
-    for (u32 i = 0; i < frameSlot.meshCommands.size(); ++i) {
+    for (u32 i = first; i < last; ++i) {
       const MeshCommand& draw = frameSlot.meshCommands[i];
       if (switchToDoubleSided && i == frameSlot.singleSidedCount) {  // same layout: sets and push stay bound
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, doubleSidedPipeline_.get());
@@ -1565,7 +1580,7 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
     if (frameSlot.drawShadows) {
       shadowMap_->record(commands, frameSlot.shadows, frameSlot.cascades, [&](VkCommandBuffer, u32 cascade) {
         bindSceneSets();
-        drawMeshes(cascade, /*switchToDoubleSided=*/false);
+        drawMeshes(cascade, /*switchToDoubleSided=*/false, 0, frameSlot.glowStart);
       });
     }
 
@@ -1606,11 +1621,18 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
     bindSceneSets();
     if (!frameSlot.meshCommands.empty()) {
       vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, meshPipeline_.get());
-      drawMeshes(kAllMeshes, /*switchToDoubleSided=*/true);
+      drawMeshes(kAllMeshes, /*switchToDoubleSided=*/true, 0, frameSlot.glowStart);
     }
     if (frameSlot.drawSky) {
       vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_.get());
       vkCmdDraw(commands, 3, 1, 0, 0);
+    }
+    // The glowing meshes, after the sky (they write no depth, so the sky
+    // would paint over them), their light added to what is behind them.
+    if (frameSlot.glowStart < frameSlot.meshCommands.size()) {
+      vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, glowPipeline_.get());
+      drawMeshes(kAllMeshes, /*switchToDoubleSided=*/false, frameSlot.glowStart,
+                 static_cast<u32>(frameSlot.meshCommands.size()));
     }
     // PARTICLES, last: they write no depth, so anything drawn after them
     // (the sky) would paint over them. 6 vertices per particle, one draw.

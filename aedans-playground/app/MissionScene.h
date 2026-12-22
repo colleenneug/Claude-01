@@ -60,6 +60,10 @@ class JobSystem;
 
 namespace playground::app {
 
+// AEGIS BARRIER's light: the menu, the armour, the edges of the screen
+// (the shield bar's blue).
+inline const glm::vec3 kAegisGlow{0.5f, 0.9f, 1.0f};
+
 struct MissionSceneDesc {
   std::filesystem::path contentRoot;     // Erebus Cradle's content folder (missions/, weapons/)
   // Already loaded (the game flow loads it once); null: load from contentRoot.
@@ -147,6 +151,15 @@ class MissionScene final : public Scene {
   void updateBreach(f32 dt);  // each step: the keys' beeps, the disc's trail, the burst, the crackle
   void extractBreach(render::FrameData& frame, const engine::CameraPose& pose) const;
   [[nodiscard]] static i32 breachDigit(i32 key);  // the code the left finger keys
+  // AEGIS BARRIER, as the Bulwark sees it (the world runs it: Operative::aegis;
+  // drawn in MissionSceneAegis.cpp).
+  [[nodiscard]] glm::vec2 aegisViewDegrees() const;  // the view turned to the left hand: (right, down)
+  [[nodiscard]] engine::CameraPose aegisPose(f32 alpha, glm::vec3 eye, glm::vec3 look, f32 fov) const;  // out in front
+  [[nodiscard]] glm::vec2 aegisShell(usize player) const;  // the armour: (how far up the body, how bright)
+  void makeAegisEmitters();
+  void updateAegis(f32 dt);  // each step: the swipes' sounds, the view out and back, the motes, the edge tint
+  void aegisHit(usize player, bool broke);  // a hit on a shield flares it; breaking flings shards
+  void extractAegis(render::FrameData& frame, const engine::CameraPose& pose) const;
 
   render::Renderer& renderer_;
   platform::Window& window_;
@@ -182,6 +195,7 @@ class MissionScene final : public Scene {
   engine::EmitterId motes_;
   engine::EmitterId phaseSparks_, phaseMotes_, phaseSmoke_;  // PHASE STEP's
   engine::EmitterId breachSparks_, breachTrail_;              // SYSTEMS BREACH's
+  engine::EmitterId aegisMotes_, aegisShards_;                // AEGIS BARRIER's
 
   class ErebusAudio* audio_ = nullptr;
   f32 stepClock_ = 0.0f;
@@ -251,6 +265,16 @@ class MissionScene final : public Scene {
   };
   std::vector<BreachZap> breachZaps_;
   f32 breachCrackleT_ = 0.0f;
+  // AEGIS BARRIER: each player's stage last step and their armour's flare
+  // from a hit (1 .. 0); our own swipes already ticked and the lift heard;
+  // our view out in front of us (0 .. 1); the blue at the screen's edges.
+  std::vector<game::erebus::AegisStage> aegisWas_;
+  std::vector<f32> aegisHit_;
+  i32 aegisSwipesHeard_ = 0;
+  bool aegisLiftHeard_ = false;
+  f32 aegisView_ = 0.0f;
+  f32 aegisTint_ = 0.0f;
+  u32 aegisSeed_ = 1;
   [[nodiscard]] f32 fieldOfView() const noexcept;  // narrower down the sights, far narrower through a scope
   [[nodiscard]] bool scoped() const noexcept;
   // Escape in a mission: "LEAVE THE MISSION?" (main.cpp's leave confirm).

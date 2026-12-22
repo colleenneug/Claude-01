@@ -85,6 +85,15 @@ struct OperativeLook {
   // > 0: drawn as a glowing after-image in bladeGlow, this bright (0..1),
   // where a teleport left from.
   f32 ghost = 0.0f;
+  // > 0: AEGIS BARRIER's see-through armour over the whole body, taking its
+  // shape (a lit shell round each part), climbed this far up it (0 the feet
+  // .. 1 the head; the climbing edge burns brightest). `aegisGlow` is how
+  // bright the rest is (a shield held up idles faint, a hit flares it);
+  // `aegisTime` sets its shimmer going.
+  f32 aegis = 0.0f;
+  f32 aegisGlow = 1.0f;
+  f32 aegisTime = 0.0f;
+  glm::vec3 aegisTint{0.5f, 0.9f, 1.0f};
 };
 
 // A colour of their own for a player, from any number that tells them apart.

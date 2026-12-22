@@ -48,7 +48,8 @@
 //  arena.
 //
 //  THE FIELD ABILITY (Q or E; Game::useAbility), the doctrine's, on its
-//  cooldown: AEGIS BARRIER (60 points of shield that soak hits first),
+//  cooldown: AEGIS BARRIER (the menu on the left gauntlet, then 60 points
+//  of shield that soak hits first),
 //  SYSTEMS BREACH (the Oracle's: the view turns to the right hand, the
 //  left forefinger keys a code on the gauntlet's screen, the hand turns palm
 //  up and a disc rises out of the glove; the left hand takes it and flicks
@@ -245,6 +246,62 @@ struct BreachRun {
   [[nodiscard]] bool handsBusy() const noexcept { return stage == BreachStage::Hand; }
 };
 
+// AEGIS BARRIER, the Bulwark's field ability, as the world runs it (the
+// scene, app/MissionSceneAegis.cpp, draws it from these same numbers):
+//
+//   THE HAND: the view turns down and left to the left hand, which comes up
+//   palm up, then turns, back of the hand to you, and a screen lights on the
+//   gauntlet. The right hand swipes it up off the glove and it projects in
+//   front of you as a menu, the view coming back to the middle. The right
+//   hand swipes the menu once left, twice more left, then once right (back
+//   to the page the last left swipe left), and taps it.
+//   THE COVER: the shield goes up at the tap. The view swings out in front
+//   of you to watch it climb over your body, feet to head, see-through
+//   armour that takes your shape, then swings back in.
+struct AegisTuning {
+  f32 raiseSeconds = 0.26f;    // the left hand up, palm up; the view turning to it
+  f32 turnSeconds = 0.24f;     // the hand turned, back of it to you; the screen lights
+  f32 swipeUpSeconds = 0.28f;  // the right hand swipes the screen up off the gauntlet
+  f32 projectSeconds = 0.26f;  // it opens out in front of you; the view back to the middle
+  f32 swipeSeconds = 0.2f;     // each swipe across the menu
+  i32 swipes = 4;              // left, left, left, right (aegisPageAfter)
+  f32 tapSeconds = 0.22f;      // the tap; the shield goes up at its end
+  f32 coverSeconds = 1.3f;     // the view out in front of you and back
+  f32 sweepSeconds = 0.6f;     // the armour climbing feet to head (the start of the cover)
+  f32 shield = 60.0f;          // points of shield: they soak hits before health
+  f32 viewLeftDegrees = 14.0f;  // how far the view turns toward the left hand
+  f32 viewDownDegrees = 18.0f;  // and down to it
+  bool walkWhileHands = true;   // the legs keep going while the hands work the menu
+  [[nodiscard]] constexpr f32 turnEnd() const noexcept { return raiseSeconds + turnSeconds; }
+  [[nodiscard]] constexpr f32 swipeUpEnd() const noexcept { return turnEnd() + swipeUpSeconds; }
+  [[nodiscard]] constexpr f32 projectEnd() const noexcept { return swipeUpEnd() + projectSeconds; }
+  [[nodiscard]] constexpr f32 swipesEnd() const noexcept {
+    return projectEnd() + swipeSeconds * static_cast<f32>(swipes);
+  }
+  [[nodiscard]] constexpr f32 handSeconds() const noexcept { return swipesEnd() + tapSeconds; }
+};
+inline constexpr AegisTuning kAegis{};
+
+// The menu's page after `swipes` swipes (0 the first page): left, left,
+// left, then right, back to the page the last left swipe left.
+[[nodiscard]] constexpr i32 aegisPageAfter(i32 swipes) noexcept {
+  constexpr i32 kPages[] = {0, 1, 2, 3, 2};
+  return kPages[swipes < 0 ? 0 : swipes > 4 ? 4 : swipes];
+}
+inline constexpr i32 kAegisPages = 4;       // pages on the menu
+inline constexpr i32 kAegisShieldPage = 2;  // the one tapped
+
+// Where a player's AEGIS BARRIER is (Operative::aegis).
+enum class AegisStage : u8 { None, Hand, Cover };
+struct AegisRun {
+  AegisStage stage = AegisStage::None;
+  f32 t = 0.0f;  // seconds into the stage
+  [[nodiscard]] bool active() const noexcept { return stage != AegisStage::None; }
+  // No guns while it runs: the hands work the menu, then the view is out in
+  // front of you.
+  [[nodiscard]] bool handsBusy() const noexcept { return active(); }
+};
+
 // Seconds on the ground before the trauma harness stands you up.
 inline constexpr f32 kDownSeconds = 2.6f;
 
@@ -326,6 +383,7 @@ struct Operative {
   bool abilityWas = false;            // the ability is a press, not a hold
   PhaseRun phase;                     // PHASE STEP, while it runs
   BreachRun breach;                   // SYSTEMS BREACH, while it runs
+  AegisRun aegis;                     // AEGIS BARRIER, while it runs
   i32 lootTierCap = 1;
   std::vector<std::string> ownedWeapons;  // owned before the mission (no loot of these)
   std::vector<std::string> found;         // loot picked up (or swept up at the end)
@@ -390,6 +448,9 @@ struct WorldSnapshot {
     f32 breachT = 0.0f;
     glm::vec3 breachDisc{0.0f}, breachDiscVel{0.0f};
     i32 breachCaught = 0;
+    // AEGIS BARRIER, while it runs (its clock only when the stage is not None).
+    AegisStage aegisStage = AegisStage::None;
+    f32 aegisT = 0.0f;
     i32 harnessLeft = 0;
     bool out = false;
     i32 active = -1;
@@ -665,6 +726,7 @@ class MissionWorld {
   void endPhase(usize player);
   void updateBreach(f32 dt);
   void breachBurst(usize player);
+  void updateAegis(f32 dt);
   void maybeDropWeapon(const Hostile& h, usize byPlayer);
   usize addHostile(const EnemyType& type, glm::vec3 at, std::string group, std::string wakeOn = {},
                    bool boss = false, f32 hpMult = 1.0f);

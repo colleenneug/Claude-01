@@ -159,6 +159,8 @@ void writeOp(net::BitWriter& out, const WorldSnapshot::Op& o) {
     writeVec3(out, o.breachDiscVel);
     out.writeI32(o.breachCaught);
   }
+  out.writeU8(static_cast<u8>(o.aegisStage));
+  if (o.aegisStage != AegisStage::None) out.writeF32(o.aegisT);
   out.writeI32(o.harnessLeft);
   out.writeBool(o.out);
   out.writeI32(o.active);
@@ -214,6 +216,9 @@ std::optional<WorldSnapshot::Op> readOp(net::BitReader& in) {
     o.breachDiscVel = readVec3(in);
     o.breachCaught = in.readI32();
   }
+  const u8 aegis = in.readU8();
+  o.aegisStage = aegis <= static_cast<u8>(AegisStage::Cover) ? static_cast<AegisStage>(aegis) : AegisStage::None;
+  if (aegis != static_cast<u8>(AegisStage::None)) o.aegisT = in.readF32();
   o.harnessLeft = in.readI32();
   o.out = in.readBool();
   o.active = in.readI32();
