@@ -3192,7 +3192,8 @@ def finish(R, out_dir, tex):
     for name, parts in R["sets"].items():
         pack_uvs([o for o, _ in parts], .0018)
         cutout = name.endswith(("cape", "tabard", "cloth"))
-        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024), folds=R.get("folds", ())), 5.0, cutout)
+        reach = R.get("reach", {}).get(name) or ((.006, .018) if cutout else (.008, .024))
+        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=reach, folds=R.get("folds", ())), 5.0, cutout)
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()
@@ -4550,7 +4551,7 @@ def build_executor_1():
     cloth, cloth_hi, K = banner([sinew, *up.values(), *lo.values()], mats)
     ex = K.build("Clamps", mats)
     sets = {"executor_torso": [(up["hard"], None)], "executor_arms": [(ar["hard"], None), (we["hard"], None)], "executor_lower": [(lo["hard"], None), (ex["hard"], None)],
-            "executor_soft": [(sinew, sinew_hi), (cloth, cloth_hi)] + [(q["soft"], None) for q in (up, ar, we, lo, ex) if "soft" in q]}
+            "executor_cloth": [(sinew, sinew_hi), (cloth, cloth_hi)] + [(q["soft"], None) for q in (up, ar, we, lo, ex) if "soft" in q]}
     every = [o for ps in sets.values() for p in ps for o in p if o]
     assert all(o in every for q in (up, ar, we, lo, ex) for o in q.values()), "a part was left out of the texture sets"
     CANVASES.finish(every, mats.values())
@@ -4569,7 +4570,7 @@ def build_executor_1():
                 even_normals(o)
     rig = make_rig("Executor", joints, extra)
     skin_suit(sinew, rig)
-    return dict(rig=rig, sets=sets, mats=mats, cull=("Banner",), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
+    return dict(rig=rig, sets=sets, mats=mats, cull=("Banner",), reach={"executor_cloth": (.008, .024)}, parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
 
 
 if __name__ == "__main__":

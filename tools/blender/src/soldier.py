@@ -1292,7 +1292,8 @@ def finish(R, out_dir, tex):
     for name, parts in R["sets"].items():
         pack_uvs([o for o, _ in parts], .0018)
         cutout = name.endswith(("cape", "tabard", "cloth"))
-        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024), folds=R.get("folds", ())), 5.0, cutout)
+        reach = R.get("reach", {}).get(name) or ((.006, .018) if cutout else (.008, .024))
+        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=reach, folds=R.get("folds", ())), 5.0, cutout)
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()
