@@ -190,7 +190,7 @@ def limb_coords(S, P):
         Q[:, 0] = np.abs(Q[:, 0])
         t, off = arm_run(Q)
         arm = (Q[:, 0] > SH[0] + .004) & (t > 0) & (off < .105 * S["k"]) & (Q[:, 2] > .80)
-        leg = ~arm & (P[:, 2] < .94)
+        leg = ~arm & (P[:, 2] < S.get("fork", .94))                      # coats and long shirts hang in one piece
         out = np.zeros((len(P), 4), np.float32)
         for m, limb, run, z in ((arm, "arm", t, 1), (leg, "leg", P[:, 2], 2), (~arm & ~leg, "torso", P[:, 2], 0)):
             L = S[limb]

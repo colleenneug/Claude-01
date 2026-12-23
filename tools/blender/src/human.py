@@ -723,7 +723,7 @@ class Locks:
             ns.append(n if near < .05 else unit(ns[-1] * .6 + n * .4))
         return np.array(out), np.array(ns)
 
-    def card(self, pts, ns, w0, w1, column, short=False, across=1, arch=.12, bone="DEF-spine.006", v0=0.0, v1=1.0, flip=False, soft=.72, tilt=0.0):
+    def card(self, pts, ns, w0, w1, column, short=False, across=1, arch=.12, bone="DEF-spine.006", v0=0.0, v1=1.0, flip=False, soft=.72, tilt=0.0, pinch=0.0):
         """Ribbon along pts, facing ns. column: which lock of the strand sheet."""
         n = len(pts)
         T = np.gradient(np.asarray(pts), axis=0)
@@ -738,7 +738,7 @@ class Locks:
             up = up if up @ ns[i] > 0 else -up
             if tilt:
                 side, up = side * math.cos(tilt) + up * math.sin(tilt), up * math.cos(tilt) - side * math.sin(tilt)
-            w = w0 + (w1 - w0) * s
+            w = (w0 + (w1 - w0) * s) * (1 - pinch * max(0.0, 1 - s / .22))
             for j in range(cols):
                 x = j / across - .5
                 self.v.append(pts[i] + side * x * w + up * (arch * w * (1 - (2 * x) ** 2)))
@@ -848,13 +848,15 @@ def hair_material(name, tex):
     return baked_material(name, tex, 0, True)
 
 
-def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess=.25, gap=.0082, back=None, seed=2, fringe=.6, curl=0.0, wide=.017, lift=.35, up=0.0, hug=.62):
+def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess=.25, gap=.0082, back=None, seed=2, fringe=.6, curl=0.0, wide=.017, lift=.35, up=0.0, hug=.62, only=None):
     """Short to medium hair falling from a parting. part: cm from the middle; sweep: how far the top is combed over;
     fringe: 1 falls forward on the forehead, 0 is combed off it, -1 is swept right back; curl: waves in each lock."""
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     R = [q for q in L.roots(inside, gap, seed) if q[2][2] > .6 or q[2][1] > -4.2 or q[2][2] > s.get("sideburn", 1.2)]      # no loose tufts in front of the ears
     R += [q for q in L.roots(inside, gap * .55, seed + 1) if abs(q[2][0] - part) < 1.1 and q[2][2] > 4]
+    if only:                                                             # e.g. just what shows below a cap
+        R = [q for q in R if only(q[2])]
     R.sort(key=lambda r: r[2][2])
     back = side * 1.3 if back is None else back
     for p, n, c in R:
@@ -882,8 +884,158 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         edge = e < .8
         col = int(g.choice((5, 6, 6, 7))) if edge else int(g.choice((1, 2, 2, 3, 3, 4)) if g.random() < .72 else g.choice((4, 5, 6)))
         w = wide * g.uniform(.75, 1.2) * (.62 if edge else 1) * (.8 + .2 * h)
-        L.card(pts, ns, w, w * .62, col, flip=g.random() < .5, soft=.70, tilt=g.normal(0, .16))
+        L.card(pts, ns, w, w * .62, col, flip=g.random() < .5, soft=.70, tilt=g.normal(0, .16), pinch=.7 if edge else 0)
     log("hair: %d locks" % len(R))
+
+
+def scalp_spot(L, x, y, z):
+    """The place on this head that sits at (x, y, z) cm on the average one, and the way out of it."""
+    loc, n, i, d = L.Tc.find_nearest(Vector((x, y, z)))
+    q = L.F[i]
+    w = 1 / (np.linalg.norm(np.array([L.canon[k] for k in q]) - np.array(loc), axis=1) + 1e-6) ** 2
+    return L.skin((w / w.sum()) @ L.co[q])
+
+
+def hair_tied(L, s, to=(0, 9.5, 2.0), gap=.0078, volume=.0050, wide=.0165, seed=2, loose=.06, wisps=10, part=None, only=None):
+    """Hair combed tight toward one place at the back of the head. to: that place in cm on the average head. part: cm, combed to both sides of it first."""
+    g = np.random.default_rng(seed)
+    inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
+    G, gn = scalp_spot(L, *to)
+    G = G + gn * .010
+    mid = vec(0, float(G[1]) * .35 + float(L.co[:, 1].min()) * .35, float(scalp_spot(L, 0, 0, 14)[0][2]) - .095)
+    R = [q for q in L.roots(inside, gap, seed) if only is None or only(q[2])]
+    front_ = [q for q in L.roots(inside, gap * .62, seed + 3) if (only is None or only(q[2])) and (float(inside(q[2][None])[0]) < 1.3 or (part is not None and abs(q[2][0] - part) < 1.2 and q[2][2] > 5))]
+    R += front_                                                          # thicker along the hairline and the parting
+    R.sort(key=lambda q: -np.linalg.norm(q[0] - G))
+    for p, n, c in R:
+        e = float(inside(c[None])[0])
+        a, b = unit(p - mid), unit(G - mid)
+        ln = math.acos(max(-1, min(1, float(a @ b)))) * .5 * (np.linalg.norm(p - mid) + np.linalg.norm(G - mid)) * 1.04
+        if ln < .012:
+            continue
+        side = 0.0 if part is None else float(smooth(5.0, 0, abs(c[0] - part))) * float(smooth(0, 5, c[2])) * (1 if c[0] > part else -1)
+        aim = lambda q, t, sd=side: unit(G - q) + vec(sd * .9 * (1 - t) ** 2, 0, 0)
+        d0 = aim(p, 0) - n * float(aim(p, 0) @ n)
+        d0 = unit(d0) + g.normal(0, loose, 3)
+        th = volume * g.uniform(.25, 1.15)
+        keep = lambda t, k=th: .0012 + k * math.sin(min(1, .1 + t * 1.1) * math.pi * .6)
+        k = 5 if ln < .06 else 7 if ln < .13 else 9
+        pts, ns = L.grow(p, d0, ln, k, keep, aim, fall=.0, stiff=.45, hug=.9)
+        edge = e < .7
+        w = wide * g.uniform(.8, 1.2) * (.72 if edge else 1)
+        L.card(pts, ns, w, w * .75, int(g.choice((2, 3, 4, 5))) if edge else int(g.choice((0, 1, 1, 2, 2, 3))), flip=g.random() < .5, soft=.70, tilt=g.normal(0, .10), v1=g.uniform(.72, .9), pinch=.75 if edge else 0)
+    for _ in range(wisps):                                               # a few hairs that got away
+        near = [q for q in front_ if abs(q[2][0]) > 4.5 and -2 < q[2][2] < 7.5 and q[2][1] < -1]
+        if not near:
+            break
+        p, n, c = near[int(g.integers(len(near)))]
+        x = c[0]
+        pts, ns = L.grow(p, vec(.25 * np.sign(x), -.25, -.6), g.uniform(.03, .065), 6, lambda t: .002 + .006 * t, lambda q, t, x=x: vec(.12 * np.sign(x), .15, -1), fall=.3, stiff=.6, hug=.3)
+        L.card(pts, ns, .0075, .0035, 7, soft=.8)
+    log("tied hair: %d locks" % len(R))
+    return G, gn
+
+
+def hair_bun(L, G, n, r=.030, seed=4, flat=.72, bone="DEF-spine.006", col=(1, 2, 2, 3)):
+    """A coiled bun: ribbons of hair wound round a ball."""
+    g = np.random.default_rng(seed)
+    n = unit(n)
+    a = unit(np.cross(n, vec(1, 0, .01)))
+    b = np.cross(n, a)
+    c = G + n * r * flat * .55
+    for layer, (rr, cols, many) in enumerate(((.90, (0, 0), 16), (1.0, col, 30), (1.06, (4, 5, 6), 9))):
+        for i in range(many):
+            t0, turn = g.uniform(0, 7), g.uniform(1.3, 2.3)
+            f0, f1 = g.uniform(-25, 30), g.uniform(45, 86)
+            P, N = [], []
+            for q in np.linspace(0, 1, 8):
+                f, t = rad(f0 + (f1 - f0) * q ** 1.4), t0 + turn * q
+                d = (a * math.cos(t) + b * math.sin(t)) * math.cos(f) + n * math.sin(f) * flat
+                P.append(c + d * r * rr * g.uniform(.985, 1.015))
+                N.append(unit((a * math.cos(t) + b * math.sin(t)) * math.cos(f) + n * math.sin(f) / flat))
+            L.card(P, N, r * .62, r * .42, int(g.choice(cols)), arch=.10, soft=.75, flip=g.random() < .5, bone=bone, tilt=g.normal(0, .12), v1=.85)
+
+
+def hair_braid(L, path, r=.017, turns=5.5, seed=6, bone="DEF-spine.006", out=(0, 0, 1), tail=.05, col=(1, 2, 3)):
+    """Three-strand plait along a path. -> (end point, direction) for the hair tie."""
+    g = np.random.default_rng(seed)
+    N = int(turns * 9)
+    C = np.array(path_points([vec(*q) for q in path], N))
+    T = np.gradient(C, axis=0)
+    T /= np.linalg.norm(T, axis=1, keepdims=True)
+    for k in range(3):
+        P, S_, U_ = [], [], []
+        for i in range(N):
+            t = i / (N - 1)
+            f = 2 * math.pi * (turns * t / 1.5 + k / 3)
+            u = unit(vec(*out) - T[i] * float(vec(*out) @ T[i]))
+            sd = np.cross(T[i], u)
+            rr = r * (1 - .35 * t) * (.75 + .25 * float(smooth(0, .08, t)))
+            P.append(C[i] + sd * math.sin(f) * rr * .62 + u * math.sin(2 * f) * rr * .30)
+            S_.append(sd)
+            U_.append(u)
+        P = np.array(P)
+        D = np.gradient(P, axis=0)
+        for q in range(5):                                               # round strand out of overlapping cards
+            h = 2 * math.pi * q / 5
+            ns = [unit(U_[i] * math.cos(h) + S_[i] * math.sin(h) - unit(D[i]) * float((U_[i] * math.cos(h) + S_[i] * math.sin(h)) @ unit(D[i]))) for i in range(N)]
+            w = r * .92
+            pts = [P[i] + ns[i] * w * (.42 - .10 * i / N) * (1 - .3 * i / N) for i in range(N)]
+            L.card(pts, ns, w * 1.02, w * .66, int(g.choice(col)), arch=.16, soft=.45, bone=bone, flip=g.random() < .5, v1=.80)
+    e, d = C[-1], T[-1]
+    for _ in range(12):
+        q = unit(d + g.normal(0, .16, 3))
+        o = unit(np.cross(q, g.normal(0, 1, 3)))
+        pts = [e + q * tail * t + d * tail * .1 * t + o * .0035 * math.sin(t * 2) for t in np.linspace(-.1, 1, 6)]
+        L.card(pts, [o] * 6, .012, .009, int(g.choice((3, 4, 5, 6))), arch=.15, soft=.4, bone=bone)
+    return e, d
+
+
+def hair_crop(L, s, ln=.012, gap=.0062, seed=3, stand=.9, wide=.0085, curl=.6, top=1.5, only=None):
+    """Very short or tightly curled hair standing close to the head."""
+    g = np.random.default_rng(seed)
+    inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
+    R = [q for q in L.roots(inside, gap, seed) if (q[2][2] > s.get("sideburn", 1.2) or q[2][1] > -4.2) and (only is None or only(q[2]))]
+    for p, n, c in R:
+        e = float(inside(c[None])[0])
+        h = float(smooth(0, 8, c[2]))
+        w = wide * g.uniform(.8, 1.25)
+        q = ln * (1 + (top - 1) * h) * g.uniform(.7, 1.2) * min(1, .45 + .4 * e)
+        d = unit(n * stand + vec(0, .25 if c[1] > -5 else -.25, -.45 * (1 - h)) + g.normal(0, curl * .6, 3))
+        sd = unit(np.cross(d, n) + g.normal(0, .2, 3))
+        pts = [p + d * q * t + sd * curl * q * .30 * math.sin(t * 4) - n * curl * q * .22 * t * t for t in (0, .5, 1)]
+        L.card(pts, [n] * 3, w, w * .9, int(g.choice((0, 1, 2))) if e > .5 else int(g.choice((3, 4, 5))), True, arch=.12, soft=.85, flip=g.random() < .5, tilt=g.normal(0, .3))
+    log("cropped hair: %d tufts" % len(R))
+
+
+def beard_edge(c, s):
+    """How far (cm) inside the beard a place on the average face is."""
+    x, y, z = np.abs(c[:, 0]), c[:, 1], c[:, 2]
+    line = -4.7 + .72 * np.clip(x - 2.4, 0, 9) + s.get("beard_line", 0)
+    chin = np.minimum(np.minimum(line - z, z + 12.6), (-4.6 - y))
+    lip = 1 - np.hypot(x / 2.6, (z + 6.15) / 1.05)                       # mouth stays free
+    chin = np.where(z > -8.1, np.minimum(chin, -lip * 1.6), chin)
+    tash = np.minimum(np.minimum(z + 5.5 + .25 * x, -3.62 - .28 * x - z), 3.3 - x) * 2.0
+    return np.maximum(chin, tash)
+
+
+def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55, mess=.16):
+    """Full beard and moustache."""
+    g = np.random.default_rng(seed)
+    R = [q for q in L.roots(lambda c: beard_edge(c, s), gap, seed) if q[2][1] < -4.6 and q[1][1] < .75]
+    R.sort(key=lambda q: q[2][2])
+    for p, n, c in R:
+        x, y, z = c
+        e = float(beard_edge(c[None], s)[0])
+        up = z > -5.7 and abs(x) < 3.4
+        q = (.020 * tash if up else ln * (.55 + .45 * float(smooth(-5.5, -9.5, z)) + .35 * float(smooth(3.5, 0, abs(x))) * float(smooth(-7.6, -9.2, z)))) * g.uniform(.75, 1.15) * min(1, .45 + .5 * e)
+        d = vec(.75 * np.sign(x) * min(1, abs(x) / .7), -.12, -.85) if up else vec(-.10 * np.sign(x) * min(1, abs(x) / 2), -.10, -1)
+        d = unit(unit(d) + g.normal(0, mess, 3))
+        th = (.0035 if up else .0075) * g.uniform(.3, 1.2)
+        pts, ns = L.grow(p, unit(d + n * lift), q, 4 if up else 6, lambda t, k=th: .0010 + k * math.sin(min(1, t * 1.4) * math.pi / 2), lambda a, t, d=d: d, fall=.25, stiff=.5, hug=.30)
+        w = wide * g.uniform(.75, 1.2) * (.7 if up else 1)
+        L.card(pts, ns, w, w * .6, int(g.choice((3, 4, 5, 6))) if e < .6 or up else int(g.choice((1, 2, 3, 4, 5))), soft=.72, flip=g.random() < .5, tilt=g.normal(0, .18))
+    log("beard: %d locks" % len(R))
 
 
 # ------------------------------------------------------- a body to dress up ---
@@ -1041,8 +1193,9 @@ def level_rim(ob, planes, reach=.012):
     me.update()
 
 
-def shell(person, S, mats, mat, ease, keep, voxel=.0150, calm=18, smooths=9, planes=()):
+def shell(person, S, mats, mat, ease, keep, voxel=.0150, calm=18, smooths=9, planes=(), tube=None):
     """A garment before folding: the body swollen by ease(part, run, points) metres, made even, and cut to shape.
+    tube: rings of points for a skirt that hangs round both legs.
     keep(part, run, points): which of it is cloth. calm: how far the body's own detail is evened out first."""
     P, F = person.P, person.F
     E = edges_of(F)
@@ -1065,7 +1218,17 @@ def shell(person, S, mats, mat, ease, keep, voxel=.0150, calm=18, smooths=9, pla
     sink = np.sum((P - Q) * N, 1)                                         # smoothing must never drop below the skin
     Q = Q + N * (np.maximum(sink, 0) + ease(lc[:, 3], lc[:, 2], P))[:, None]
     me = bpy.data.meshes.new("shell")
-    me.from_pydata([tuple(v) for v in Q], [], F.tolist())
+    Q, F = [tuple(v) for v in Q], F.tolist()
+    if tube is not None:
+        k, m, n_ = len(Q), len(tube[0]), len(tube)
+        Q += [tuple(v) for ring in tube for v in ring]
+        f = [[k + i * m + j, k + i * m + (j + 1) % m, k + (i + 1) * m + (j + 1) % m, k + (i + 1) * m + j] for i in range(n_ - 1) for j in range(m)]
+        f += [[k + j for j in range(m)][::-1], [k + (n_ - 1) * m + j for j in range(m)]]
+        q = [np.array(Q[i]) for i in f[0]]
+        if np.dot(np.cross(q[1] - q[0], q[2] - q[0]), q[0] - np.mean(tube[0], 0)) < 0:
+            f = [x[::-1] for x in f]
+        F += f
+    me.from_pydata(Q, [], F)
     ob = bpy.data.objects.new("shell", me)
     bpy.context.scene.collection.objects.link(ob)
     me.uv_layers.new(name="UVMap")
@@ -1193,10 +1356,10 @@ def zip_(d, x, z, m=None):
     d.paint("cut", t, .55)
 
 
-def garment(person, S, mats, mat, name, arts, ease, keep, folds, tight=None, planes=(), voxel=.0150, grow=.12, follow=.80, bend=1.0, crisp=110, frames=22, limits=(-.008, .010), calm=18, inner=.010, C=CUT):
+def garment(person, S, mats, mat, name, arts, ease, keep, folds, tight=None, planes=(), voxel=.0150, grow=.12, follow=.80, bend=1.0, crisp=110, frames=22, limits=(-.008, .010), calm=18, inner=.010, C=CUT, tube=None):
     """Cut, fold and lay the drawn pattern on a piece of clothing. arts: {"T": trunk, "L"/"R": legs, "AL"/"AR": sleeves}.
     folds(part, run, angle, points) -> designed folds in metres. -> (game mesh, detailed mesh)"""
-    low = shell(person, S, mats, mat, ease, keep, voxel, calm, planes=planes)
+    low = shell(person, S, mats, mat, ease, keep, voxel, calm, planes=planes, tube=tube)
     shells_apart(low)
     cans = {}
     size = {"T": (C["TW"], C["TH"]), "L": (C["LW"], C["LH"]), "R": (C["LW"], C["LH"]), "AL": (C["SW"], C["SH"]), "AR": (C["SW"], C["SH"])}
