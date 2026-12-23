@@ -6017,8 +6017,8 @@ def cuff_band(M, A, t0, t1, mat, off=.0012, th=.0042, art=None, mirror=True):
     plate(M, A, (t0, t1), (-180, 180), off, th, mat, "x", bev=.0018, step=.014, lip=.004, mirror=mirror, back=True, art=art or own)
 
 
-def gloves_on(D, mat, t0=None, thick=.0021, half=False, name="Gloves", swell=0.0):
-    """Close-fitting gloves made from the hands themselves. half: fingers stay bare."""
+def gloves_on(D, mat, t0=None, thick=.0021, half=False, name="Gloves", swell=0.0, over=False):
+    """Close-fitting gloves made from the hands themselves. half: fingers stay bare. over: the cuff is worn over the sleeve and closes on it."""
     P = D.P
     c = P.P[P.F].mean(1)
     Q = c * vec(1, 1, 1)
@@ -6035,7 +6035,20 @@ def gloves_on(D, mat, t0=None, thick=.0021, half=False, name="Gloves", swell=0.0
     ob = body_part(P, np.flatnonzero(k), name, 0)
     V, N = np.array([v.co for v in ob.data.vertices]), np.array([v.normal for v in ob.data.vertices])
     run, _ = arm_run(np.abs(V) * vec(1, 0, 0) + V * vec(0, 1, 1))
-    ob.data.vertices.foreach_set("co", (V + N * (thick + swell * smooth(L_ARM + .02, L_ARM - .03, run))[:, None]).ravel())
+    W = V + N * (thick + swell * smooth(L_ARM + .02, L_ARM - .03, run))[:, None]
+    if over and D.garments:                               # sit on the real sleeve: a soft roll, then an edge that closes on the cloth
+        tree = tree_of([g[0] for g in D.garments])
+        lip = run.min()
+        for i in np.flatnonzero(run < lip + .070):
+            q, m, _, dist = tree.find_nearest(Vector(W[i]), .035)
+            if q is None:
+                continue
+            q, m = np.array(q), np.array(m)
+            m = m if m @ N[i] > 0 else -m
+            gap = .0012 + .0030 * smooth(lip + .004, lip + .016, run[i])
+            f = smooth(lip + .070, lip + .034, run[i])
+            W[i] = W[i] * (1 - f) + (q + m * gap) * f
+    ob.data.vertices.foreach_set("co", W.ravel())
     ob.data.attributes.new("cid", "INT", "FACE").data.foreach_set("value", [-1] * len(ob.data.polygons))
     ob.data.materials.append(D.mats[mat])
     metric_uvs(ob)
@@ -10362,7 +10375,7 @@ def build_mercer():
     T2 = snug(D.S["torso"], over, .90, 1.10, calm=2.0)
     belt(D.K, T2, .985, .046, .0050, .0050, bone="DEF-spine", tilt=.012)
     goggles(D, el=33, mat="brass")
-    gloves_on(D, "glove", t0=L_ARM - .062, swell=.0125, thick=.0042)
+    gloves_on(D, "glove", t0=L_ARM - .062, swell=.0100, thick=.0042, over=True)
     for t0, t1, w in ((L_ARM - .056, L_ARM - .038, .0030), (L_ARM + .004, L_ARM + .017, .0036)):
         A2 = snug(D.S["arm"], tree_of([g[0] for g in D.garments]), L_ARM - .075, L_ARM + .03)
         cuff_band(X, A2, t0, t1, "leather", off=.0006, th=w)
