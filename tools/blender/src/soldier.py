@@ -892,10 +892,11 @@ def inside_only(back, P, L, cells):
         c = q.mean(0)
         for p in [c, *(c + (q - c) * .7), *(c + ((q + np.roll(q, -1, 0)) / 2 - c) * .8)]:
             loc, n, _i, _d = tree.find_nearest(Vector(p))
-            if (Vector(p) - loc).dot(n) > 1e-5:
-                break
+            if (Vector(p) - loc).dot(n) > 1e-5 and tree.ray_cast(loc + n * .0012, n, .015)[0] is None:
+                break                                                    # through the cloth, and out where it can be seen
         else:
             keep.append(f)
+    log("lining: %d of %d faces left out" % (len(back) - len(keep), len(back)))
     return keep
 
 
@@ -1287,7 +1288,7 @@ def finish(R, out_dir, tex):
     for name, parts in R["sets"].items():
         pack_uvs([o for o, _ in parts], .0018)
         cutout = name.endswith(("cape", "tabard", "cloth"))
-        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024)), 5.0, cutout)
+        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024), folds=R.get("folds", ())), 5.0, cutout)
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()

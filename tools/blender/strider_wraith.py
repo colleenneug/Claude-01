@@ -1061,8 +1061,11 @@ def heal(img, ok):
     return np.where(ok[..., None], img, low.repeat(2, 0).repeat(2, 1))
 
 
-def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024), sharpen=0.7):
-    """Bake to one PBR set. parts: [(game mesh, detailed mesh or None), ...]."""
+def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024), sharpen=0.7, folds=()):
+    """Bake to one PBR set. parts: [(game mesh, detailed mesh or None), ...].
+    folds: names of deeply pleated cloth. Rays from inside a pleat land on the next fold or the lining, so
+    everything but the shape of the folds is baked from the cloth itself."""
+    pleated = lambda o: any(k in o.name for k in folds)
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.use_denoising = False
@@ -1087,6 +1090,8 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
         for i, (lo, hi) in enumerate(parts):
             if alpha and ch in ("color", "packed") and any(k in lo.name.lower() for k in ("cape", "tabard")):
                 hi = None                               # cut-outs come from the mesh itself: no rays, no misses
+            if pleated(lo) and ch != "normal":
+                hi = None
             bk.use_clear = i == 0
             for h in highs:
                 h.hide_render = h is not hi
@@ -1099,6 +1104,29 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
             lo.hide_render = False
         px = np.empty(px_ * px_ * 4, dtype=np.float32)
         im.pixels.foreach_get(px)
+        if ch == "normal" and any(pleated(lo) and hi for lo, hi in parts):
+            own = bpy.data.images.new("%s_own" % name, px_, px_, float_buffer=True, alpha=False)
+            own.colorspace_settings.name = "Non-Color"
+            for m in mats:
+                _bake_node(m, own)
+            for h in highs:
+                h.hide_render = True
+            bk.use_selected_to_active = False
+            bk.use_clear = True
+            for lo in [lo for lo, _ in parts if pleated(lo)]:
+                select(lo)
+                bpy.ops.object.bake(type="NORMAL")
+                bk.use_clear = False
+            po = np.empty_like(px)
+            own.pixels.foreach_get(po)
+            bpy.data.images.remove(own)
+            po, pn = po.reshape(px_, px_, 4), px.reshape(px_, px_, 4)
+            astray = pn[..., 2] * 2 - 1 < .40                             # facing back into the cloth: the ray hit another layer
+            for _ in range(2):
+                astray = astray | np.roll(astray, 1, 0) | np.roll(astray, -1, 0) | np.roll(astray, 1, 1) | np.roll(astray, -1, 1)
+            astray &= np.abs(np.linalg.norm(po[..., :3] * 2 - 1, axis=2) - 1) < .25
+            pn[astray] = po[astray]
+            log("%s: %.1f%% of the fold rays had gone astray" % (name, 100 * astray.mean()))
         if px_ != size:
             px = px.reshape(px_, px_, 4)
             g = np.clip((np.arange(size) + 0.5) / 2 - 0.5, 0, px_ - 1)
@@ -2720,10 +2748,11 @@ def inside_only(back, P, L, cells):
         c = q.mean(0)
         for p in [c, *(c + (q - c) * .7), *(c + ((q + np.roll(q, -1, 0)) / 2 - c) * .8)]:
             loc, n, _i, _d = tree.find_nearest(Vector(p))
-            if (Vector(p) - loc).dot(n) > 1e-5:
-                break
+            if (Vector(p) - loc).dot(n) > 1e-5 and tree.ray_cast(loc + n * .0012, n, .015)[0] is None:
+                break                                                    # through the cloth, and out where it can be seen
         else:
             keep.append(f)
+    log("lining: %d of %d faces left out" % (len(back) - len(keep), len(back)))
     return keep
 
 
@@ -3115,7 +3144,7 @@ def finish(R, out_dir, tex):
     for name, parts in R["sets"].items():
         pack_uvs([o for o, _ in parts], .0018)
         cutout = name.endswith(("cape", "tabard", "cloth"))
-        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024)), 5.0, cutout)
+        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024), folds=R.get("folds", ())), 5.0, cutout)
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()
