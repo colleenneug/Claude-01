@@ -6,8 +6,8 @@ Models are built one at a time, each from its own Blender script in this folder.
 - Standard Strider, Bulwark Strider, Oracle Strider, Wraith Strider
 
 ## Next: Cyber enemies
-1. Marauder (in progress; sets the look all Cyber enemies share)
-2. Thrall
+1. Marauder - done (sets the look all Cyber enemies share)
+2. Thrall (in progress)
 3. Warden
 4. Drone
 5. Scarab
