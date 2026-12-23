@@ -26,7 +26,7 @@ def hair(L, s):
 
 
 def build_oracle_unmasked():
-    return take_helmet_off(HeadOn(LOOK, IRIS, hair, size=.985, neck=(0, .010, 1.562), brim=(hz(1.60), hz(1.846))), build_strider_oracle)
+    return take_helmet_off(HeadOn(LOOK, IRIS, hair, size=.985, neck=(0, .010, 1.562), brim=(hz(1.60), hz(1.846)), neck_plug=True), build_strider_oracle)
 
 
 if __name__ == "__main__":

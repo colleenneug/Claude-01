@@ -1071,7 +1071,32 @@ def heal(img, ok):
     return np.where(ok[..., None], img, low.repeat(2, 0).repeat(2, 1))
 
 
-def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024), sharpen=0.7, folds=()):
+def grow(img, ok, steps):
+    """Continue every painted area outwards a few pixels, so seams stay clean when the picture is made smaller."""
+    n = img.shape[0]
+    a, done = img.reshape(n * n, -1), ok.copy()
+    for _ in range(steps):
+        edge = np.zeros_like(done)
+        edge[1:] |= done[:-1]
+        edge[:-1] |= done[1:]
+        edge[:, 1:] |= done[:, :-1]
+        edge[:, :-1] |= done[:, 1:]
+        edge &= ~done
+        y, x = np.nonzero(edge)
+        if not len(y):
+            break
+        total, k = np.zeros((len(y), a.shape[1]), np.float32), np.zeros((len(y), 1), np.float32)
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            v, u = np.clip(y + dy, 0, n - 1), np.clip(x + dx, 0, n - 1)
+            w = done[v, u].astype(np.float32)[:, None]
+            total += a[v * n + u] * w
+            k += w
+        a[y * n + x] = total / k
+        done[y, x] = True
+    return done
+
+
+def bake_atlas(parts, name, size, out_dir, ao_samples=24, alpha=False, reach=(0.008, 0.024), sharpen=0.7, folds=()):
     """Bake to one PBR set. parts: [(game mesh, detailed mesh or None), ...].
     folds: names of deeply pleated cloth. Rays from inside a pleat land on the next fold or the lining, so
     everything but the shape of the folds is baked from the cloth itself."""
@@ -1080,17 +1105,20 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
     sc.render.engine = "CYCLES"
     sc.cycles.use_denoising = False
     bk = sc.render.bake
-    bk.margin = max(4, size // 170)
+    bk.margin = 0                                           # Blender's own margin runs over the parts baked before: ours is grown at the end
+    bk.use_clear = False
     bk.cage_extrusion, bk.max_ray_distance = reach
+    pad = max(4, size // 170)
     highs = [h for _, h in parts if h]
-    raw = {}
+    raw, cover = {}, None
     lit = any("emit" in CHANNELS[m.name]["d"] for lo, _ in parts for m in lo.data.materials)
     chans = [("color", 4), ("packed", 4), ("normal", 6), ("ao", ao_samples)] + ([("emit", 1)] if lit else [])
     for ch, samples in chans:
         px_ = size // 2 if ch == "ao" else size          # soft shadows need no fine pixels
-        bk.margin = max(4, px_ // 170)
         im = bpy.data.images.new("%s_%s" % (name, ch), px_, px_, float_buffer=(ch != "color"), alpha=False)
         im.colorspace_settings.name = "sRGB" if ch == "color" else "Non-Color"
+        if ch != "color":                                   # less than nothing: marks what no part covers
+            im.pixels.foreach_set(np.full(px_ * px_ * 4, -1, np.float32))
         mats = {m for lo, hi in parts for o in (lo, hi) if o for m in o.data.materials}
         for m in mats:
             _bake_node(m, im)
@@ -1102,7 +1130,6 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
                 hi = None                               # cut-outs come from the mesh itself: no rays, no misses
             if pleated(lo) and ch != "normal":
                 hi = None
-            bk.use_clear = i == 0
             for h in highs:
                 h.hide_render = h is not hi
             bk.use_selected_to_active = bool(hi)
@@ -1117,16 +1144,15 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
         if ch == "normal" and any(pleated(lo) and hi for lo, hi in parts):
             own = bpy.data.images.new("%s_own" % name, px_, px_, float_buffer=True, alpha=False)
             own.colorspace_settings.name = "Non-Color"
+            own.pixels.foreach_set(np.full(px_ * px_ * 4, -1, np.float32))
             for m in mats:
                 _bake_node(m, own)
             for h in highs:
                 h.hide_render = True
             bk.use_selected_to_active = False
-            bk.use_clear = True
             for lo in [lo for lo, _ in parts if pleated(lo)]:
                 select(lo)
                 bpy.ops.object.bake(type="NORMAL")
-                bk.use_clear = False
             po = np.empty_like(px)
             own.pixels.foreach_get(po)
             bpy.data.images.remove(own)
@@ -1137,8 +1163,14 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
             astray &= np.abs(np.linalg.norm(po[..., :3] * 2 - 1, axis=2) - 1) < .25
             pn[astray] = po[astray]
             log("%s: %.1f%% of the fold rays had gone astray" % (name, 100 * astray.mean()))
+        if ch == "packed":
+            cover = px.reshape(size, size, 4)[..., 1] > -.5
         if px_ != size:
             px = px.reshape(px_, px_, 4)
+            ok = px[..., 0] > -.5
+            grow(px, ok, 4)                                 # no dark rim along the seams
+            for ax in (0, 1):                               # and no grain
+                px = (np.roll(px, 1, ax) + 2 * px + np.roll(px, -1, ax)) / 4
             g = np.clip((np.arange(size) + 0.5) / 2 - 0.5, 0, px_ - 1)
             i0 = np.minimum(g.astype(int), px_ - 2)
             f = (g - i0).astype(np.float32)[:, None, None]
@@ -1150,11 +1182,29 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
         log("baked", name, ch)
     # every shader is rougher than 0.02, so a zero there means the bake ray hit nothing
     hit = (raw["packed"][:, 1] > 0.02).reshape(size, size)
+    raw["packed"] = np.maximum(raw["packed"], 0)
     raw["packed"][~hit.ravel(), 2] = 1
     long = np.linalg.norm(raw["normal"][:, :3] * 2 - 1, axis=1).reshape(size, size)
-    log("%s: %.1f%% of texture covered" % (name, 100 * hit.mean()))
-    for ch, ok in (("color", hit), ("packed", hit), ("normal", np.abs(long - 1) < 0.25)):
-        raw[ch] = heal(raw[ch].reshape(size, size, 4), ok).reshape(-1, 4)
+    log("%s: %.1f%% of texture covered, %.2f%% of the rays met nothing" % (name, 100 * cover.mean(), 100 * (cover & ~hit).mean()))
+    # a surface cannot face away from itself: there the ray slipped through to the lining or a layer beneath,
+    # and the spot would render black. Its direction and soft shadow are taken from the good cloth round it.
+    astray = (raw["normal"][:, 2].reshape(size, size) < 0.46) & cover
+    near4 = lambda q: (np.roll(q, 1, 0), np.roll(q, -1, 0), np.roll(q, 1, 1), np.roll(q, -1, 1))
+    astray = astray & (sum(k.astype(np.int8) for k in near4(astray)) >= 2)        # single specks are only grain
+    for _ in range(3):
+        astray = np.logical_or.reduce((astray, *near4(astray)))
+    log("%s: %.2f%% of the texture healed where rays slipped through" % (name, 100 * (astray & cover).mean()))
+    for ch, ok in (("color", hit), ("packed", hit), ("normal", cover & (np.abs(long - 1) < 0.25) & ~astray), ("ao", hit & ~astray), ("emit", cover)):
+        if ch not in raw:
+            continue
+        fill = raw[ch].reshape(size, size, 4)
+        fill = heal(fill, grow(fill, ok, pad))
+        if ch in ("normal", "ao") and astray.any():                       # no steps inside the filled spots
+            for _ in range(6):
+                fill = np.where(astray[..., None], (2 * fill + sum(near4(fill))) / 6, fill)
+        raw[ch] = fill.reshape(-1, 4)
+    v = raw["normal"][:, :3] * 2 - 1
+    raw["normal"][:, :3] = np.where(astray.reshape(-1, 1), v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-6), v) * .5 + .5
     if sharpen:                                             # unsharp mask: gives back the crispness lost to pixel averaging
         for ch in ("color", "packed", "normal"):
             a = raw[ch].reshape(size, size, 4)
@@ -3631,12 +3681,13 @@ def paint_face(F, lips, spec):
             f.crease(wig([(-5.5, z + .9), (-2.5, z - .1), (0, z - .35), (2.5, z), (5.5, z + .8)], .12), .10 + .26 * age, .10, both=False)
         f.h += (A(.35) * .05 * (np.clip(crackle * 5, 0, 1) - 1) * (1 - lip)).astype(np.float32)
     # ---- pores, fine lines, lip ridges
-    pk = (.30 + .70 * f.blob(0, -1.8, 1.9, 2.6) + .55 * f.blob(3.4, -2.5, 2.2, 1.9) + .25 * f.blob(0, 4.6, 3.4, 2.0) + .25 * f.blob(0, -8.6, 1.7, 1.0)) * (1 - lip) * (1 - .8 * f.blob(3.3, -.6, 1.9, 1.0))
-    f.h -= (np.clip((.36 - pore) / .36, 0, 1) ** 1.4 * .060 * pk * s["pores"]).astype(np.float32)
-    f.h -= ((1 - np.clip(crackle * 7, 0, 1)) * .022 * (1 - lip)).astype(np.float32)
-    f.h += ((n2 - .5) * .05).astype(np.float32)
-    f.h -= (lip * np.clip(1 - np.abs(np.sin(f.x * 15 + 1.6 * (n1 - .5) * 6)) * 2.2, 0, 1) * .055).astype(np.float32)
-    col *= (1 - .10 * pk * np.clip((.30 - pore) / .30, 0, 1) * (1 - scalp))[..., None]
+    pk = (.46 + .70 * f.blob(0, -1.8, 1.9, 2.6) + .55 * f.blob(3.4, -2.5, 2.2, 1.9) + .25 * f.blob(0, 4.6, 3.4, 2.0) + .25 * f.blob(0, -8.6, 1.7, 1.0)) * (1 - lip) * (1 - .8 * f.blob(3.3, -.6, 1.9, 1.0))
+    f.h -= (np.clip((.36 - pore) / .36, 0, 1) ** 1.4 * .120 * pk * s["pores"]).astype(np.float32)
+    f.h -= ((1 - np.clip(crackle * 7, 0, 1)) * .040 * (1 - lip)).astype(np.float32)
+    f.h += ((n2 - .5) * .085 + (n1 - .5) * .16 * (1 - lip)).astype(np.float32)          # living skin is never flat: it breaks up the shine
+    f.h -= (lip * np.clip(1 - np.abs(np.sin(f.x * 15 + 5 * (n0 - .5) + 17 * (n1 - .5))) * 2.2, 0, 1) * .115 * (.5 + n0)).astype(np.float32)
+    col = mixc(col, lip * np.clip(1 - np.abs(np.sin(f.x * 15 + 5 * (n0 - .5) + 17 * (n1 - .5))) * 2.2, 0, 1) * .13 * (.4 + 1.2 * n1), lc * .55)
+    col *= (1 - .16 * pk * np.clip((.30 - pore) / .30, 0, 1) * (1 - scalp))[..., None]
     # ---- scars: ((points), width cm, how raised)
     for pts, w, up in s["scars"]:
         d, t, k = f.near(pts, False, w * 5)
@@ -3664,7 +3715,7 @@ def paint_face(F, lips, spec):
     seam = lip * np.exp(-(((f.z + 6.42) / .24) ** 2))
     shut = np.clip((.80 - F["shade"][..., 0]) / .45, 0, 1) * smooth(3.4, 2.9, f.a) * smooth(1.5, 1.0, np.abs(f.z + 6.4)) * face     # where the lips meet
     col = mixc(col, shut * .93, lc * .05)
-    rough = .47 + .30 * seam + .10 * (n1 - .5) - .09 * f.blob(0, -1.5, 1.6, 3.0) - .06 * f.blob(0, 4.5, 3.4, 2.2) - .13 * lip - .05 * s["shine"] + .10 * brow
+    rough = .47 + .30 * seam + .10 * (n1 - .5) - .09 * f.blob(0, -1.5, 1.6, 3.0) - .06 * f.blob(0, 4.5, 3.4, 2.2) - .08 * lip - .05 * s["shine"] + .10 * brow + .20 * (n2 - .5) + .16 * np.clip((.34 - pore) / .34, 0, 1) * (1 - lip)
     rough = rough + .06 * jaw * min(1, s["stubble"])
     rough = rough + (.98 - rough) * np.maximum(scalp * min(1, s["scalp"] * 1.5), shut)     # skin under hair is matt
     return np.clip(col, 0, 1), f.h, np.clip(rough, .2, .98), dict(scalp=scalp)
@@ -3724,6 +3775,24 @@ def body_part(person, keep, name, levels=0):
         m.uv_smooth = "PRESERVE_BOUNDARIES"
         bpy.ops.object.modifier_apply(modifier=m.name)
     return ob
+
+
+def round_fingers(ob, wide=.0165):
+    """One more level of detail on the fingers alone: tips and knuckles stay round in close-up."""
+    J = [[np.asarray(q, float) * vec(sg, 1, 1) for q in j] for sg in (1, -1) for n, j in fingers()]
+    line = np.array([a + (b - a) * s for j in J for a, b in list(zip(j, j[1:])) + [(j[3], j[3] + (j[3] - j[2]))] for s in np.linspace(0, 1, 7)])
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    c = np.array([f.calc_center_median() for f in bm.faces]).reshape(-1, 3)
+    near = np.array([np.linalg.norm(line - q, axis=1).min() < wide for q in c]) if len(c) else []
+    E = list({e for f, k in zip(list(bm.faces), near) if k for e in f.edges})
+    if E:
+        bmesh.ops.subdivide_edges(bm, edges=E, cuts=1, use_grid_fill=True, smooth=1.0)
+        bm.normal_update()
+        bm.to_mesh(ob.data)
+        ob.data.polygons.foreach_set("use_smooth", [True] * len(ob.data.polygons))
+    bm.free()
+    ob.data.update()
 
 
 def skin_fields(ob, crop, w, h):
@@ -3816,13 +3885,15 @@ def paint_body(F, nails, spec):
     col = mixc(col, ridge * .45, tone * (.50, .36, .32))
     h += (nail * .35 - ridge * .18).astype(np.float32)
     h -= ((1 - np.clip(crackle * 6, 0, 1)) * (.032 + .05 * hand * (.5 + age)) * (1 - nail)).astype(np.float32)
-    h -= (np.clip((.36 - pore) / .36, 0, 1) ** 1.4 * .022 * s["pores"] * (1 - nail)).astype(np.float32)
-    h += ((n2 - .5) * .05 * (1 - nail)).astype(np.float32)
-    grime = s.get("hand_dirt", s["dirt"])
+    h -= (np.clip((.36 - pore) / .36, 0, 1) ** 1.4 * .045 * s["pores"] * (1 - nail)).astype(np.float32)
+    h += (((n2 - .5) * .085 + (n1 - .5) * .14) * (1 - nail)).astype(np.float32)
+    grime, arm = s.get("hand_dirt", s["dirt"]), np.clip((x - .30) / .12, 0, 1)                  # hands may be dirtier than the neck, which matches the face
     if grime:
-        k = np.clip((n0 - .44) * 4 + (n1 - .5) * 1.6 + (n2 - .5), 0, 1) * min(1, grime * 1.5) + ridge * grime
-        col = mixc(col, k * .66, (.040, .032, .027))
-    rough = .50 + .10 * (n1 - .5) - .22 * nail
+        k = (np.clip((n0 - .44) * 4 + (n1 - .5) * 1.6 + (n2 - .5), 0, 1) * min(1, grime * 1.5) + ridge * grime) * arm
+        col = mixc(col, k * .60, (.040, .032, .027))
+    if s["dirt"]:
+        col = mixc(col, np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"] * (1 - arm) * .62, (.040, .032, .027))
+    rough = .50 + .10 * (n1 - .5) + .18 * (n2 - .5) - .22 * nail
     return np.clip(col, 0, 1), h, np.clip(rough, .2, .9)
 
 
@@ -5159,6 +5230,7 @@ def skin_parts(person, spec, masks, keep, neck=1.46, shoulders=None):
     n = int(2048 * k)
     if len(rest):
         arms = body_part(person, rest, "Arms", 0)
+        round_fingers(arms)
         out.append(arms)
     both = body_part(person, np.concatenate([rest, np.flatnonzero(head & ~face)]), "Both", 0)      # measured in one go, so neck and arms match
     F = skin_fields(both, (0, 0, 1, 1), n, n)
@@ -6057,6 +6129,7 @@ def gloves_on(D, mat, t0=None, thick=.0021, half=False, name="Gloves", swell=0.0
     t, off = arm_run(Q)
     k = (t > (L_ARM - .035 if t0 is None else t0)) & (c[:, 2] > .55) & (np.abs(c[:, 0]) > .30)
     ob = body_part(P, np.flatnonzero(k), name, 0)
+    round_fingers(ob)
     ends = open_fingers(ob) if half else []
     V, N = np.array([v.co for v in ob.data.vertices]), np.array([v.normal for v in ob.data.vertices])
     run, _ = arm_run(np.abs(V) * vec(1, 0, 0) + V * vec(0, 1, 1))
@@ -10716,7 +10789,7 @@ def torso_armour(M, S):
     disc(M, (p + n * .0005, x, y, n), .0205, .0045, "visor", CH, lambda d: art_core(d, .0205), 5, 32)
     M.density = 1.15
     # back: shoulder leaves and a spine of signal vertebrae
-    plate(M, C, (1.180, 1.400), (100, 166), .0020, .0070, LACQUER, AB, bev=.0028, step=.0215, lip=.010, mirror=True, U0=[(0, 154), (.30, 134), (.62, 108), (1, 100)], U1=[(0, 163), (1, 160)],
+    plate(M, C, (1.180, 1.400), (100, 166), .0020, .0070, LACQUER, CH, bev=.0028, step=.0215, lip=.010, mirror=True, U0=[(0, 154), (.30, 134), (.62, 108), (1, 100)], U1=[(0, 163), (1, 160)],
           art=art_fine(.0070, .0028, 0, cuts=[[(-1, .10), (.35, .10), (.62, -.20), (.62, -1)]], slots=[(.10, .42, .036, .020, 4, 0)]))
     plate(M, C, (1.275, 1.462), (104, 165), .0085, .0078, SHELL, CH, bev=.0030, step=.0200, lip=.010, mirror=True, U0=[(0, 150), (.24, 134), (.42, 112), (1, 104)], U1=[(0, 162), (.2, 164), (1, 164)], h=lambda a, b: .005 * math.sin(math.pi * a) * math.sin(math.pi * b),
           art=art_fine(.0075, .0030, .0024, cuts=[[(-1, .16), (-.25, .16), (.02, -.12), (.02, -1)]], inlay=[[(.62, -.70), (.62, .30), (.40, .52), (-.35, .52)]], nodes=[(-.35, .52), (.62, -.70)]))
@@ -11329,9 +11402,9 @@ def build_strider_oracle():
 class HeadOn:
     """Keeps one person's head between the steps of the armour's own recipe."""
 
-    def __init__(self, look, iris, style, size=1.0, lift=0.0, neck=(0, .008, 1.568), collar=None, brim=None):
+    def __init__(self, look, iris, style, size=1.0, lift=0.0, neck=(0, .008, 1.568), collar=None, brim=None, neck_plug=False):
         self.look, self.iris, self.style, self.size, self.lift, self.at, self.collar, self.brim = look, iris, style, size, lift, neck, collar, brim
-        self.mats, self.own = None, []
+        self.mats, self.own, self.neck_plug, self.plug = None, [], neck_plug, None
 
     def read(self):
         """This person's head, moved onto the neck of the suit. The suit's own arms and hands stay as they are."""
@@ -11439,6 +11512,27 @@ def lock_ring(M, H, mats_=("gun", "dark", "enamel"), t=.031, r=1.0, lugs=6):
         lathe(M, [(.0050, 0), (.0050, .0030), (.0034, .0038)], p, n, "light" if u == 0 else mats_[1], B, 12, wear=False)
 
 
+def tuck_in(hair, cover, middle, gap=.0045):
+    """Hair under a hood stays under it: strands that reach the cloth are laid flat along its inside."""
+    tree, n = tree_of([cover]), 0
+    for v in hair.data.vertices:
+        d = np.array(v.co) - middle
+        r = float(np.linalg.norm(d))
+        q = tree.ray_cast(Vector(middle), Vector(d / r), r + gap)
+        if q[0] is not None:
+            v.co = Vector(middle + d / r * max(q[3] - gap, .05))
+            n += 1
+    hair.data.update()
+    log("hair laid under", cover.name, n, "points")
+
+
+def bmesh_copy(o):
+    """A loose copy of a mesh object, outside every collection."""
+    c = o.copy()
+    c.data = o.data.copy()
+    return c
+
+
 def take_helmet_off(H, build):
     """Run an armour's own recipe with the helmet left on the shelf and the head put in its place."""
     G = globals()
@@ -11453,6 +11547,8 @@ def take_helmet_off(H, build):
         z = H.cut - .004
         for o in two:                                                     # clothes end under the ring
             if o is not None and max(v.co[2] for v in o.data.vertices) > z:
+                if H.neck_plug and o is two[0]:                           # what is draped later must not fall down the open neck
+                    H.plug = bmesh_copy(o)
                 cut_mesh(o, lambda c: c[:, 2] < z)
                 level_rim(o, [((0, .01, z), (0, 0, 1), .2)], .02)
         return two
@@ -11472,9 +11568,9 @@ def take_helmet_off(H, build):
             return was["cloth_proxy"](parts, *a, **kw)
         M = Mesh()
         grid_tube(M, loft(H.S["head"], *H.brim, 24, 36, .004), "dark", "x")
-        t = M.build("brim", H.mats)
-        out = was["cloth_proxy"]([*parts, *t.values()], *a, **kw)
-        for o in t.values():
+        t = [*M.build("brim", H.mats).values()] + ([bmesh_copy(H.plug)] if H.plug else [])
+        out = was["cloth_proxy"]([*parts, *t], *a, **kw)
+        for o in t:
             discard(o)
         return out
 
@@ -11510,7 +11606,11 @@ def take_helmet_off(H, build):
     finally:
         G.update(was)
         del CANVASES.finish
+        if H.plug:
+            discard(H.plug)
     scale_up(H.own + [H.hair], {}, [], k)
+    for o in [o for ps in R["sets"].values() for o, _ in ps if "hood" in o.name.lower()]:
+        tuck_in(H.hair, o, np.asarray(H.P.J["head"], float) * k + vec(0, 0, .09 * k))
     who = next(iter(R["sets"])).rsplit("_", 1)[0]
     R["sets"][who + "_skin"] = [(o, None) for o in H.own]
     R["ready"] = {**R.get("ready", {}), who + "_hair": (H.hair, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", H.sheet, out)))}
@@ -11548,7 +11648,7 @@ def hair(L, s):
 
 
 def build_oracle_unmasked():
-    return take_helmet_off(HeadOn(LOOK, IRIS, hair, size=.985, neck=(0, .010, 1.562), brim=(hz(1.60), hz(1.846))), build_strider_oracle)
+    return take_helmet_off(HeadOn(LOOK, IRIS, hair, size=.985, neck=(0, .010, 1.562), brim=(hz(1.60), hz(1.846)), neck_plug=True), build_strider_oracle)
 
 
 if __name__ == "__main__":

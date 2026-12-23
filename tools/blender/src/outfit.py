@@ -209,6 +209,7 @@ def skin_parts(person, spec, masks, keep, neck=1.46, shoulders=None):
     n = int(2048 * k)
     if len(rest):
         arms = body_part(person, rest, "Arms", 0)
+        round_fingers(arms)
         out.append(arms)
     both = body_part(person, np.concatenate([rest, np.flatnonzero(head & ~face)]), "Both", 0)      # measured in one go, so neck and arms match
     F = skin_fields(both, (0, 0, 1, 1), n, n)
@@ -1107,6 +1108,7 @@ def gloves_on(D, mat, t0=None, thick=.0021, half=False, name="Gloves", swell=0.0
     t, off = arm_run(Q)
     k = (t > (L_ARM - .035 if t0 is None else t0)) & (c[:, 2] > .55) & (np.abs(c[:, 0]) > .30)
     ob = body_part(P, np.flatnonzero(k), name, 0)
+    round_fingers(ob)
     ends = open_fingers(ob) if half else []
     V, N = np.array([v.co for v in ob.data.vertices]), np.array([v.normal for v in ob.data.vertices])
     run, _ = arm_run(np.abs(V) * vec(1, 0, 0) + V * vec(0, 1, 1))

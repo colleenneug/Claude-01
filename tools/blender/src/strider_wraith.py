@@ -554,7 +554,7 @@ def cowl(parts, S, mats, Ms):
     P[:, 0] = P[:, -1] = (P[:, 0] + P[:, -1]) / 2
     discard(proxy)
     L = float(np.sum(np.linalg.norm(np.diff(Q[-1], axis=0), axis=1)))
-    torn = rags(L, 21, .040, 17, (.02, .075), 3, (.05, .09))
+    torn = rags(L, 21, .036, 17, (.02, .055), 0)
 
     def art(d):
         dist, run = d.edge["hem"]

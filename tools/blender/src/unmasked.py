@@ -6,9 +6,9 @@
 class HeadOn:
     """Keeps one person's head between the steps of the armour's own recipe."""
 
-    def __init__(self, look, iris, style, size=1.0, lift=0.0, neck=(0, .008, 1.568), collar=None, brim=None):
+    def __init__(self, look, iris, style, size=1.0, lift=0.0, neck=(0, .008, 1.568), collar=None, brim=None, neck_plug=False):
         self.look, self.iris, self.style, self.size, self.lift, self.at, self.collar, self.brim = look, iris, style, size, lift, neck, collar, brim
-        self.mats, self.own = None, []
+        self.mats, self.own, self.neck_plug, self.plug = None, [], neck_plug, None
 
     def read(self):
         """This person's head, moved onto the neck of the suit. The suit's own arms and hands stay as they are."""
@@ -116,6 +116,27 @@ def lock_ring(M, H, mats_=("gun", "dark", "enamel"), t=.031, r=1.0, lugs=6):
         lathe(M, [(.0050, 0), (.0050, .0030), (.0034, .0038)], p, n, "light" if u == 0 else mats_[1], B, 12, wear=False)
 
 
+def tuck_in(hair, cover, middle, gap=.0045):
+    """Hair under a hood stays under it: strands that reach the cloth are laid flat along its inside."""
+    tree, n = tree_of([cover]), 0
+    for v in hair.data.vertices:
+        d = np.array(v.co) - middle
+        r = float(np.linalg.norm(d))
+        q = tree.ray_cast(Vector(middle), Vector(d / r), r + gap)
+        if q[0] is not None:
+            v.co = Vector(middle + d / r * max(q[3] - gap, .05))
+            n += 1
+    hair.data.update()
+    log("hair laid under", cover.name, n, "points")
+
+
+def bmesh_copy(o):
+    """A loose copy of a mesh object, outside every collection."""
+    c = o.copy()
+    c.data = o.data.copy()
+    return c
+
+
 def take_helmet_off(H, build):
     """Run an armour's own recipe with the helmet left on the shelf and the head put in its place."""
     G = globals()
@@ -130,6 +151,8 @@ def take_helmet_off(H, build):
         z = H.cut - .004
         for o in two:                                                     # clothes end under the ring
             if o is not None and max(v.co[2] for v in o.data.vertices) > z:
+                if H.neck_plug and o is two[0]:                           # what is draped later must not fall down the open neck
+                    H.plug = bmesh_copy(o)
                 cut_mesh(o, lambda c: c[:, 2] < z)
                 level_rim(o, [((0, .01, z), (0, 0, 1), .2)], .02)
         return two
@@ -149,9 +172,9 @@ def take_helmet_off(H, build):
             return was["cloth_proxy"](parts, *a, **kw)
         M = Mesh()
         grid_tube(M, loft(H.S["head"], *H.brim, 24, 36, .004), "dark", "x")
-        t = M.build("brim", H.mats)
-        out = was["cloth_proxy"]([*parts, *t.values()], *a, **kw)
-        for o in t.values():
+        t = [*M.build("brim", H.mats).values()] + ([bmesh_copy(H.plug)] if H.plug else [])
+        out = was["cloth_proxy"]([*parts, *t], *a, **kw)
+        for o in t:
             discard(o)
         return out
 
@@ -187,7 +210,11 @@ def take_helmet_off(H, build):
     finally:
         G.update(was)
         del CANVASES.finish
+        if H.plug:
+            discard(H.plug)
     scale_up(H.own + [H.hair], {}, [], k)
+    for o in [o for ps in R["sets"].values() for o, _ in ps if "hood" in o.name.lower()]:
+        tuck_in(H.hair, o, np.asarray(H.P.J["head"], float) * k + vec(0, 0, .09 * k))
     who = next(iter(R["sets"])).rsplit("_", 1)[0]
     R["sets"][who + "_skin"] = [(o, None) for o in H.own]
     R["ready"] = {**R.get("ready", {}), who + "_hair": (H.hair, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", H.sheet, out)))}

@@ -61,6 +61,8 @@ def heavy_helmet(M):
     plate(M, H, (1.600, 1.7290), (-80, 80), .0040, .0120, "gun", B, bev=.0036, step=.015, lip=.009, h=keel, T0=[(0, 1.640), (.18, 1.616), (.38, 1.604), (.5, 1.592), (.62, 1.604), (.82, 1.616), (1, 1.640)], T1=lambda b: 1.7290 + dip(b),
           art=lambda d: (art_jog(.0075, .0038, .0030, slots=[(s * x, y, .0062, .022, 1, 0) for s in (-1, 1) for x, y in ((.13, .40), (.21, .40), (.29, .40), (.37, .40), (.17, -.02), (.25, -.02), (.33, -.02))], cuts=[[(-1, .28), (-.56, .28), (-.52, -1)], [(1, .28), (.56, .28), (.52, -1)]])(d),
                          d.raise_(np.abs(d.t / 2 - d.y - .0110) - .0040, .0016, .0014)))
+    # steel under-shell at the temples: what shows between the plates is armour, not a hole
+    plate(M, H, (1.600, 1.8250), (76, 124), -.0050, .0075, "gun", B, bev=.0020, step=.018, lip=.004, mirror=True, art=lambda d: (art_jog(0, 0, 0, slots=[(0, .60, .024, .016, 4, 0)], cuts=[[(-1, .40), (1, .40)]])(d), [d.bolt(x * d.w / 2, .52 * d.t / 2, .0021) for x in (-.5, .5)]))
     # brow: heavy overhang carried back to the ears
     gilded(M, H, (1.7440, 1.7860), (-84, 84), .0060, .0150, "gun", B, bev=.0036, step=.016, lip=.008, back=True, h=lambda a, b: .0130 * ridge(b, .5, 1.3) * (1 - .5 * a), T0=lambda b: 1.7425 + dip(b), T1=[(0, 1.766), (.25, 1.784), (.42, 1.792), (.5, 1.806), (.58, 1.792), (.75, 1.784), (1, 1.766)], art=art_jog(.0085, .0036, 0, rivet=.021))
     # skull: two halves under a comb with a crimson inlay
@@ -109,6 +111,8 @@ def armoured_neck(M):
     for k, (z, off, mat) in enumerate(((1.4900, .0170, "gun"), (1.5200, .0092, "enamel"), (1.5500, .0015, "gun"))):
         plate(M, G, (z, z + .046), (-176, 176), off, .0095, mat, CH, bev=.0034, step=.022, lip=.008, back=True, T0=lambda b, z=z: full(b, z), T1=lambda b, z=z: full(b, z + .046), h=lambda a, b: .0025 * (1 - a) ** 1.4,
               art=lambda d: (d.raise_(d.rim - .0040, .0011, .0014), d.paint("trim", d.rim - .0036), d.rivets(.0105, .034), d.dents(5)))
+    # clasp over the joint of the lowest lame
+    plate(M, G, (1.5280, 1.5790), (172.5, 187.5), .0190, .0065, "gun", CH, bev=.0022, step=.014, lip=.004, art=lambda d: (d.raise_(d.rim - .0036, .0009, .0012), d.bolt(0, .26 * d.t, .0030), d.bolt(0, -.26 * d.t, .0030)))
     # bevor: rises in front of the jaw
     gilded(M, G, (1.505, 1.640), (-66, 66), .0190, .0120, "gun", CH, bev=.0042, step=.020, lip=.012, back=True, T0=[(0, 1.540), (.25, 1.505), (.5, 1.488), (.75, 1.505), (1, 1.540)], T1=[(0, 1.590), (.14, 1.622), (.34, 1.632), (.5, 1.620), (.66, 1.632), (.86, 1.622), (1, 1.590)],
           h=lambda a, b: .0160 * ridge(b, .7, 1.2) + .0040 * a, art=art_jog(.0100, .0046, .0034, cuts=[[(-.36, -1), (-.36, 1)], [(.36, -1), (.36, 1)]], slots=[(s * .62, .10, .026, .026, 4, 0) for s in (-1, 1)]))

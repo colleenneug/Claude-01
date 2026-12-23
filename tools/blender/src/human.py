@@ -339,12 +339,13 @@ def paint_face(F, lips, spec):
             f.crease(wig([(-5.5, z + .9), (-2.5, z - .1), (0, z - .35), (2.5, z), (5.5, z + .8)], .12), .10 + .26 * age, .10, both=False)
         f.h += (A(.35) * .05 * (np.clip(crackle * 5, 0, 1) - 1) * (1 - lip)).astype(np.float32)
     # ---- pores, fine lines, lip ridges
-    pk = (.30 + .70 * f.blob(0, -1.8, 1.9, 2.6) + .55 * f.blob(3.4, -2.5, 2.2, 1.9) + .25 * f.blob(0, 4.6, 3.4, 2.0) + .25 * f.blob(0, -8.6, 1.7, 1.0)) * (1 - lip) * (1 - .8 * f.blob(3.3, -.6, 1.9, 1.0))
-    f.h -= (np.clip((.36 - pore) / .36, 0, 1) ** 1.4 * .060 * pk * s["pores"]).astype(np.float32)
-    f.h -= ((1 - np.clip(crackle * 7, 0, 1)) * .022 * (1 - lip)).astype(np.float32)
-    f.h += ((n2 - .5) * .05).astype(np.float32)
-    f.h -= (lip * np.clip(1 - np.abs(np.sin(f.x * 15 + 1.6 * (n1 - .5) * 6)) * 2.2, 0, 1) * .055).astype(np.float32)
-    col *= (1 - .10 * pk * np.clip((.30 - pore) / .30, 0, 1) * (1 - scalp))[..., None]
+    pk = (.46 + .70 * f.blob(0, -1.8, 1.9, 2.6) + .55 * f.blob(3.4, -2.5, 2.2, 1.9) + .25 * f.blob(0, 4.6, 3.4, 2.0) + .25 * f.blob(0, -8.6, 1.7, 1.0)) * (1 - lip) * (1 - .8 * f.blob(3.3, -.6, 1.9, 1.0))
+    f.h -= (np.clip((.36 - pore) / .36, 0, 1) ** 1.4 * .120 * pk * s["pores"]).astype(np.float32)
+    f.h -= ((1 - np.clip(crackle * 7, 0, 1)) * .040 * (1 - lip)).astype(np.float32)
+    f.h += ((n2 - .5) * .085 + (n1 - .5) * .16 * (1 - lip)).astype(np.float32)          # living skin is never flat: it breaks up the shine
+    f.h -= (lip * np.clip(1 - np.abs(np.sin(f.x * 15 + 5 * (n0 - .5) + 17 * (n1 - .5))) * 2.2, 0, 1) * .115 * (.5 + n0)).astype(np.float32)
+    col = mixc(col, lip * np.clip(1 - np.abs(np.sin(f.x * 15 + 5 * (n0 - .5) + 17 * (n1 - .5))) * 2.2, 0, 1) * .13 * (.4 + 1.2 * n1), lc * .55)
+    col *= (1 - .16 * pk * np.clip((.30 - pore) / .30, 0, 1) * (1 - scalp))[..., None]
     # ---- scars: ((points), width cm, how raised)
     for pts, w, up in s["scars"]:
         d, t, k = f.near(pts, False, w * 5)
@@ -372,7 +373,7 @@ def paint_face(F, lips, spec):
     seam = lip * np.exp(-(((f.z + 6.42) / .24) ** 2))
     shut = np.clip((.80 - F["shade"][..., 0]) / .45, 0, 1) * smooth(3.4, 2.9, f.a) * smooth(1.5, 1.0, np.abs(f.z + 6.4)) * face     # where the lips meet
     col = mixc(col, shut * .93, lc * .05)
-    rough = .47 + .30 * seam + .10 * (n1 - .5) - .09 * f.blob(0, -1.5, 1.6, 3.0) - .06 * f.blob(0, 4.5, 3.4, 2.2) - .13 * lip - .05 * s["shine"] + .10 * brow
+    rough = .47 + .30 * seam + .10 * (n1 - .5) - .09 * f.blob(0, -1.5, 1.6, 3.0) - .06 * f.blob(0, 4.5, 3.4, 2.2) - .08 * lip - .05 * s["shine"] + .10 * brow + .20 * (n2 - .5) + .16 * np.clip((.34 - pore) / .34, 0, 1) * (1 - lip)
     rough = rough + .06 * jaw * min(1, s["stubble"])
     rough = rough + (.98 - rough) * np.maximum(scalp * min(1, s["scalp"] * 1.5), shut)     # skin under hair is matt
     return np.clip(col, 0, 1), f.h, np.clip(rough, .2, .98), dict(scalp=scalp)
@@ -432,6 +433,24 @@ def body_part(person, keep, name, levels=0):
         m.uv_smooth = "PRESERVE_BOUNDARIES"
         bpy.ops.object.modifier_apply(modifier=m.name)
     return ob
+
+
+def round_fingers(ob, wide=.0165):
+    """One more level of detail on the fingers alone: tips and knuckles stay round in close-up."""
+    J = [[np.asarray(q, float) * vec(sg, 1, 1) for q in j] for sg in (1, -1) for n, j in fingers()]
+    line = np.array([a + (b - a) * s for j in J for a, b in list(zip(j, j[1:])) + [(j[3], j[3] + (j[3] - j[2]))] for s in np.linspace(0, 1, 7)])
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    c = np.array([f.calc_center_median() for f in bm.faces]).reshape(-1, 3)
+    near = np.array([np.linalg.norm(line - q, axis=1).min() < wide for q in c]) if len(c) else []
+    E = list({e for f, k in zip(list(bm.faces), near) if k for e in f.edges})
+    if E:
+        bmesh.ops.subdivide_edges(bm, edges=E, cuts=1, use_grid_fill=True, smooth=1.0)
+        bm.normal_update()
+        bm.to_mesh(ob.data)
+        ob.data.polygons.foreach_set("use_smooth", [True] * len(ob.data.polygons))
+    bm.free()
+    ob.data.update()
 
 
 def skin_fields(ob, crop, w, h):
@@ -524,13 +543,15 @@ def paint_body(F, nails, spec):
     col = mixc(col, ridge * .45, tone * (.50, .36, .32))
     h += (nail * .35 - ridge * .18).astype(np.float32)
     h -= ((1 - np.clip(crackle * 6, 0, 1)) * (.032 + .05 * hand * (.5 + age)) * (1 - nail)).astype(np.float32)
-    h -= (np.clip((.36 - pore) / .36, 0, 1) ** 1.4 * .022 * s["pores"] * (1 - nail)).astype(np.float32)
-    h += ((n2 - .5) * .05 * (1 - nail)).astype(np.float32)
-    grime = s.get("hand_dirt", s["dirt"])
+    h -= (np.clip((.36 - pore) / .36, 0, 1) ** 1.4 * .045 * s["pores"] * (1 - nail)).astype(np.float32)
+    h += (((n2 - .5) * .085 + (n1 - .5) * .14) * (1 - nail)).astype(np.float32)
+    grime, arm = s.get("hand_dirt", s["dirt"]), np.clip((x - .30) / .12, 0, 1)                  # hands may be dirtier than the neck, which matches the face
     if grime:
-        k = np.clip((n0 - .44) * 4 + (n1 - .5) * 1.6 + (n2 - .5), 0, 1) * min(1, grime * 1.5) + ridge * grime
-        col = mixc(col, k * .66, (.040, .032, .027))
-    rough = .50 + .10 * (n1 - .5) - .22 * nail
+        k = (np.clip((n0 - .44) * 4 + (n1 - .5) * 1.6 + (n2 - .5), 0, 1) * min(1, grime * 1.5) + ridge * grime) * arm
+        col = mixc(col, k * .60, (.040, .032, .027))
+    if s["dirt"]:
+        col = mixc(col, np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"] * (1 - arm) * .62, (.040, .032, .027))
+    rough = .50 + .10 * (n1 - .5) + .18 * (n2 - .5) - .22 * nail
     return np.clip(col, 0, 1), h, np.clip(rough, .2, .9)
 
 

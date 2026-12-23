@@ -141,9 +141,12 @@ def _tear(d, x, y, ang, L, w, mouth=1.0):
     c, s = math.cos(rad(ang)), math.sin(rad(ang))
     u, v = (d.x - x) * c + (d.y - y) * s, (d.y - y) * c - (d.x - x) * s
     f = np.clip(1 - (u / (L / 2)) ** 2, 0, 1)
-    wd = w * f ** .8 * (.75 + .25 * np.sin(u * 420 + x * 99)) * mouth
-    sd = np.abs(v + .004 * np.sin(u * 60)) - wd
-    thr = (np.abs((u / .0036) % 1 - .5) * .0036 < .00045) & (np.abs(np.sin(np.floor(u / .0036) * 12.9)) > .35)
+    wd = w * f ** .8 * (.72 + .20 * np.sin(u * 95 + x * 99) + .13 * np.sin(u * 420 + x * 31)) * mouth
+    side = np.sign(v)                                                   # each lip frays in its own way
+    sd = np.abs(v + .004 * np.sin(u * 60)) - wd + .00085 * np.sin(u * 1700 + side * 2 + x * 60) + .00060 * np.sin(u * 3900 + side)
+    lean = u + v * .55 * np.sin(u * 70 + x * 40) + .0018 * np.sin(u * 260 + x * 7)       # a few crooked threads, never a ladder
+    n = np.floor(lean / .0088)
+    thr = (np.abs((lean / .0088) % 1 - .5 - .32 * np.sin(n * 7.7 + x * 50)) * .0088 < .00034) & (np.sin(n * 12.9 + x * 80) > .10)
     k = d.cov(sd, .0010) * (f > 0)
     d._mask("scuff", np.where(thr, .25, 1.0) * k)
     d.h -= (.0022 * k).astype(np.float32)
@@ -608,8 +611,8 @@ def torso_grafts(M, S):
     plate(M, T, (1.09, 1.18), (-60, -8), .0100, .0080, "deep", LO, bev=.0028, step=.0200, lip=.007, T0=[(0, 1.112), (.4, 1.092), (.8, 1.104), (1, 1.126)], T1=[(0, 1.158), (.3, 1.176), (.7, 1.168), (1, 1.182)], h=lambda a, b: .004 * math.sin(math.pi * a), art=art_shell(.0056, .0025, songs=[dict(pts=[(-.7, .1), (0, -.15), (.7, .15)], lines=3, gap=.0056, notes=5, lit=1)], more=lambda d: d.bolts(.0130, .0044)))
     staples(M, T, [(1.262, 26, 80), (1.246, 40, 95), (1.300, 24, 10), (1.330, 27, 5), (1.312, -44, 0), (1.285, -43, 10), (1.300, -62, 85), (1.165, -78, 85), (1.180, -60, 60), (1.452, -36, 30)], CH)
     # collar of the uniform, ripped open down to the cables
-    plate(M, C, (1.480, 1.530), (-168, -34), .0040, .0055, "cloth", CH, bev=.0020, step=.0170, lip=.004, back=True, T0=1.474, T1=[(0, 1.522), (.3, 1.534), (.62, 1.526), (.78, 1.534), (.86, 1.508), (.93, 1.514), (1, 1.484)], h=lambda a, b: .005 * math.sin(9 * b + 1) * a, art=art_collar)
-    plate(M, C, (1.480, 1.530), (62, 170), .0040, .0055, "cloth", CH, bev=.0020, step=.0170, lip=.004, back=True, T0=1.474, T1=[(0, 1.482), (.10, 1.502), (.18, 1.496), (.30, 1.526), (.6, 1.534), (1, 1.524)], h=lambda a, b: .005 * math.sin(8 * b + 2) * a, art=art_collar)
+    plate(M, C, (1.480, 1.530), (-172, -122), .0040, .0055, "cloth", CH, bev=.0020, step=.0170, lip=.004, back=True, T0=1.474, T1=[(0, 1.522), (.3, 1.532), (.55, 1.524), (.72, 1.530), (.84, 1.504), (.92, 1.510), (1, 1.486)], h=lambda a, b: .005 * math.sin(9 * b + 1) * a, art=art_collar)
+    plate(M, C, (1.480, 1.530), (122, 172), .0040, .0055, "cloth", CH, bev=.0020, step=.0170, lip=.004, back=True, T0=1.474, T1=[(0, 1.486), (.10, 1.504), (.20, 1.498), (.34, 1.524), (.6, 1.532), (1, 1.524)], h=lambda a, b: .005 * math.sin(8 * b + 2) * a, art=art_collar)
     M.density = 1.0
 
 

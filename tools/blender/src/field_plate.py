@@ -62,6 +62,9 @@ def field_helmet(M):
         plate(M, H, (a, q), (-82, 82), off, th, "dark", B, bev=.0024, step=.016, lip=.005, T0=lambda b, a=a: a + droop(b), T1=lambda b, q=q: q + droop(b), art=art_jog(0, .0018, 0, rivet=.024))
     for s in (-1, 1):                                                    # bolted cheeks where the frame ends
         plate(M, H, (1.7060, 1.7700), (min(s * 74, s * 90), max(s * 74, s * 90)), .0050, .0100, "gun", B, bev=.0028, step=.016, lip=.005, art=art_jog(.0048, .0024, .0026))
+    # steel under-shell at the temples: what shows between the white shells is armour, not a hole
+    plate(M, H, (1.590, 1.8250), (78, 122), -.0050, .0070, "gun", B, bev=.0020, step=.018, lip=.004, mirror=True, T0=lambda b: low(78 + 44 * b) + .012,
+          art=lambda d: (art_jog(0, 0, 0, slots=[(-.02, .66, .020, .016, 4, 0)], cuts=[[(-1, .42), (1, .42)], [(-1, .92), (1, .92)]])(d), [d.bolt(x * d.w / 2, y * d.t / 2, .0021) for x in (-.42, .42) for y in (.50, .84)]))
     # raised sun shield on two hinge drums
     plate(M, H, (1.7720, 1.8180), (-84, 84), .0200, .0045, "brass", B, bev=.0016, step=.015, lip=.004, back=True, T0=lambda b: 1.7730 - .0100 * side(b) ** 3, T1=lambda b: 1.8160 - .0230 * side(b) ** 2.4, h=lambda a, b: .0030 * math.sin(math.pi * a),
           art=lambda d: (d.raise_(d.rim - .0040, .0008, .0010), d.paint("trim", d.rim - .0040), d.dents(3)))
@@ -125,6 +128,8 @@ def hard_torso(D, M, T, K):
     cuff_ring(M, R, 1.5640, .0440, .0, .0140, "gun", CH, seg=48, mirror=False, bolts=16, tilt=lean)
     cuff_ring(M, R, 1.5480, .0200, .0120, .0070, "blue", CH, seg=48, mirror=False, tilt=lean)
     us = np.linspace(0, 360, 41)[:-1]
+    skirt_ = lambda f: [R.P(1.5500 - .0440 * math.cos(rad(u)), u) - R.N(1.55, u) * .005 - vec(0, 0, .060 * f) for u in np.linspace(0, 360, 49)[:-1]]
+    grid_tube(M, [skirt_(f) for f in (0, .25, .5, .75, 1)], "hose", CH, (False, False))          # rubber seal inside the collar: no gap under the ring
     N0 = Limb([(1.42, (0, -.010, 1.42), .100, .104, .096, 2.0), (1.70, (0, -.030, 1.70), .100, .108, .098, 2.0)])
     rings, ws = [], []
     for i in range(17):

@@ -1071,7 +1071,32 @@ def heal(img, ok):
     return np.where(ok[..., None], img, low.repeat(2, 0).repeat(2, 1))
 
 
-def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024), sharpen=0.7, folds=()):
+def grow(img, ok, steps):
+    """Continue every painted area outwards a few pixels, so seams stay clean when the picture is made smaller."""
+    n = img.shape[0]
+    a, done = img.reshape(n * n, -1), ok.copy()
+    for _ in range(steps):
+        edge = np.zeros_like(done)
+        edge[1:] |= done[:-1]
+        edge[:-1] |= done[1:]
+        edge[:, 1:] |= done[:, :-1]
+        edge[:, :-1] |= done[:, 1:]
+        edge &= ~done
+        y, x = np.nonzero(edge)
+        if not len(y):
+            break
+        total, k = np.zeros((len(y), a.shape[1]), np.float32), np.zeros((len(y), 1), np.float32)
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            v, u = np.clip(y + dy, 0, n - 1), np.clip(x + dx, 0, n - 1)
+            w = done[v, u].astype(np.float32)[:, None]
+            total += a[v * n + u] * w
+            k += w
+        a[y * n + x] = total / k
+        done[y, x] = True
+    return done
+
+
+def bake_atlas(parts, name, size, out_dir, ao_samples=24, alpha=False, reach=(0.008, 0.024), sharpen=0.7, folds=()):
     """Bake to one PBR set. parts: [(game mesh, detailed mesh or None), ...].
     folds: names of deeply pleated cloth. Rays from inside a pleat land on the next fold or the lining, so
     everything but the shape of the folds is baked from the cloth itself."""
@@ -1080,17 +1105,20 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
     sc.render.engine = "CYCLES"
     sc.cycles.use_denoising = False
     bk = sc.render.bake
-    bk.margin = max(4, size // 170)
+    bk.margin = 0                                           # Blender's own margin runs over the parts baked before: ours is grown at the end
+    bk.use_clear = False
     bk.cage_extrusion, bk.max_ray_distance = reach
+    pad = max(4, size // 170)
     highs = [h for _, h in parts if h]
-    raw = {}
+    raw, cover = {}, None
     lit = any("emit" in CHANNELS[m.name]["d"] for lo, _ in parts for m in lo.data.materials)
     chans = [("color", 4), ("packed", 4), ("normal", 6), ("ao", ao_samples)] + ([("emit", 1)] if lit else [])
     for ch, samples in chans:
         px_ = size // 2 if ch == "ao" else size          # soft shadows need no fine pixels
-        bk.margin = max(4, px_ // 170)
         im = bpy.data.images.new("%s_%s" % (name, ch), px_, px_, float_buffer=(ch != "color"), alpha=False)
         im.colorspace_settings.name = "sRGB" if ch == "color" else "Non-Color"
+        if ch != "color":                                   # less than nothing: marks what no part covers
+            im.pixels.foreach_set(np.full(px_ * px_ * 4, -1, np.float32))
         mats = {m for lo, hi in parts for o in (lo, hi) if o for m in o.data.materials}
         for m in mats:
             _bake_node(m, im)
@@ -1102,7 +1130,6 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
                 hi = None                               # cut-outs come from the mesh itself: no rays, no misses
             if pleated(lo) and ch != "normal":
                 hi = None
-            bk.use_clear = i == 0
             for h in highs:
                 h.hide_render = h is not hi
             bk.use_selected_to_active = bool(hi)
@@ -1117,16 +1144,15 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
         if ch == "normal" and any(pleated(lo) and hi for lo, hi in parts):
             own = bpy.data.images.new("%s_own" % name, px_, px_, float_buffer=True, alpha=False)
             own.colorspace_settings.name = "Non-Color"
+            own.pixels.foreach_set(np.full(px_ * px_ * 4, -1, np.float32))
             for m in mats:
                 _bake_node(m, own)
             for h in highs:
                 h.hide_render = True
             bk.use_selected_to_active = False
-            bk.use_clear = True
             for lo in [lo for lo, _ in parts if pleated(lo)]:
                 select(lo)
                 bpy.ops.object.bake(type="NORMAL")
-                bk.use_clear = False
             po = np.empty_like(px)
             own.pixels.foreach_get(po)
             bpy.data.images.remove(own)
@@ -1137,8 +1163,14 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
             astray &= np.abs(np.linalg.norm(po[..., :3] * 2 - 1, axis=2) - 1) < .25
             pn[astray] = po[astray]
             log("%s: %.1f%% of the fold rays had gone astray" % (name, 100 * astray.mean()))
+        if ch == "packed":
+            cover = px.reshape(size, size, 4)[..., 1] > -.5
         if px_ != size:
             px = px.reshape(px_, px_, 4)
+            ok = px[..., 0] > -.5
+            grow(px, ok, 4)                                 # no dark rim along the seams
+            for ax in (0, 1):                               # and no grain
+                px = (np.roll(px, 1, ax) + 2 * px + np.roll(px, -1, ax)) / 4
             g = np.clip((np.arange(size) + 0.5) / 2 - 0.5, 0, px_ - 1)
             i0 = np.minimum(g.astype(int), px_ - 2)
             f = (g - i0).astype(np.float32)[:, None, None]
@@ -1150,11 +1182,29 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
         log("baked", name, ch)
     # every shader is rougher than 0.02, so a zero there means the bake ray hit nothing
     hit = (raw["packed"][:, 1] > 0.02).reshape(size, size)
+    raw["packed"] = np.maximum(raw["packed"], 0)
     raw["packed"][~hit.ravel(), 2] = 1
     long = np.linalg.norm(raw["normal"][:, :3] * 2 - 1, axis=1).reshape(size, size)
-    log("%s: %.1f%% of texture covered" % (name, 100 * hit.mean()))
-    for ch, ok in (("color", hit), ("packed", hit), ("normal", np.abs(long - 1) < 0.25)):
-        raw[ch] = heal(raw[ch].reshape(size, size, 4), ok).reshape(-1, 4)
+    log("%s: %.1f%% of texture covered, %.2f%% of the rays met nothing" % (name, 100 * cover.mean(), 100 * (cover & ~hit).mean()))
+    # a surface cannot face away from itself: there the ray slipped through to the lining or a layer beneath,
+    # and the spot would render black. Its direction and soft shadow are taken from the good cloth round it.
+    astray = (raw["normal"][:, 2].reshape(size, size) < 0.46) & cover
+    near4 = lambda q: (np.roll(q, 1, 0), np.roll(q, -1, 0), np.roll(q, 1, 1), np.roll(q, -1, 1))
+    astray = astray & (sum(k.astype(np.int8) for k in near4(astray)) >= 2)        # single specks are only grain
+    for _ in range(3):
+        astray = np.logical_or.reduce((astray, *near4(astray)))
+    log("%s: %.2f%% of the texture healed where rays slipped through" % (name, 100 * (astray & cover).mean()))
+    for ch, ok in (("color", hit), ("packed", hit), ("normal", cover & (np.abs(long - 1) < 0.25) & ~astray), ("ao", hit & ~astray), ("emit", cover)):
+        if ch not in raw:
+            continue
+        fill = raw[ch].reshape(size, size, 4)
+        fill = heal(fill, grow(fill, ok, pad))
+        if ch in ("normal", "ao") and astray.any():                       # no steps inside the filled spots
+            for _ in range(6):
+                fill = np.where(astray[..., None], (2 * fill + sum(near4(fill))) / 6, fill)
+        raw[ch] = fill.reshape(-1, 4)
+    v = raw["normal"][:, :3] * 2 - 1
+    raw["normal"][:, :3] = np.where(astray.reshape(-1, 1), v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-6), v) * .5 + .5
     if sharpen:                                             # unsharp mask: gives back the crispness lost to pixel averaging
         for ch in ("color", "packed", "normal"):
             a = raw[ch].reshape(size, size, 4)

@@ -406,8 +406,8 @@ def cape_holes(x, h, a):
         c, d, w = r.uniform(.05, .97), r.uniform(.05, .20), r.uniform(.006, .017)
         cx = -CAPE_W / 2 + c * CAPE_W + .010 * np.sin(h * 34 + c * 20)
         out = np.maximum(out, np.where(h < d, w * (1 - h / d) ** .8 - np.abs(x - cx) + .0010 * np.sin(h * 900), -1))
-    for _ in range(5):
-        cx, cy, q = r.uniform(-.40, .42) * CAPE_W, r.uniform(.10, .30), r.uniform(.005, .012)
+    for _ in range(3):                                                   # worn through on the back only: on the chest they look like mistakes
+        cx, cy, q = r.uniform(.08, .40) * CAPE_W, r.uniform(.15, .30), r.uniform(.005, .010)
         out = np.maximum(out, q * (1 + .22 * np.sin(np.arctan2(h - cy, x - cx) * 2 + cx * 90) + .10 * np.sin(np.arctan2(h - cy, x - cx) * 7)) - np.hypot((x - cx) * 2.1, h - cy))
     return out
 
@@ -477,6 +477,16 @@ def cape(body_parts, mats):
     log("cape draped")
     arm_dir = unit(EL - SH)
     chain = ["DEF-spine.003", "DEF-cape.01", "DEF-cape.02", "DEF-cape.03", "DEF-cape.04"]
+    pad = []                                                            # the armour on the left upper arm, which turns with it
+    for o in body_parts:
+        g = o.vertex_groups.get("DEF-upper_arm.L")
+        pad += [tuple(o.matrix_world @ q.co) for q in o.data.vertices if g and any(e.group == g.index and e.weight > .5 for e in q.groups)]
+    from mathutils.kdtree import KDTree
+    tree = KDTree(len(pad))
+    for i, q in enumerate(pad):
+        tree.insert(q, i)
+    tree.balance()
+    log("cape rides on", len(pad), "points of the left arm")
 
     def weights(p, v, x):
         # cloth resting on the arm moves with the arm, so the elbow cannot push through
@@ -484,6 +494,8 @@ def cape(body_parts, mats):
         lo = min(int(f), 3)
         run = min(max(float(q @ arm_dir), 0), L_UP + .04)
         k = .88 * float(smooth(.24, .10, np.linalg.norm(q - arm_dir * run))) * float(smooth(-.06, .07, q @ arm_dir))
+        if len(pad):                                                    # and cloth lying on the shoulder guard moves with the guard
+            k = max(k, .94 * float(smooth(.085, .035, tree.find(Vector(p))[2])) * float(smooth(.02, .16, v)))
         return {"DEF-upper_arm.L": k, chain[lo]: (1 - k) * (1 - f + lo), chain[lo + 1]: (1 - k) * (f - lo)}
 
     Ms = Mesh(), Mesh()
