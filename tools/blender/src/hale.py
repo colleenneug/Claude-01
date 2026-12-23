@@ -13,7 +13,7 @@ CUFF, HEM, WAIST = .175, .205, 1.045
 
 
 def hair(L, s):
-    G, n = hair_tied(L, s, (0, 8.8, -1.5), volume=.0048, loose=.035, wisps=9)
+    G, n = hair_tied(L, s, (0, 8.8, -1.5), volume=.0048, loose=.035, wisps=9, over=True)
     path = [G + n * .006, vec(.034, .098, 1.660), vec(.084, .072, 1.606), vec(.112, .018, 1.582), vec(.121, -.046, 1.548), vec(.119, -.098, 1.490), vec(.115, -.138, 1.430), vec(.111, -.166, 1.372), vec(.108, -.174, 1.325)]
     hair_braid(L, path, .0175, 6.5, out=(0, -.6, .8), bone="DEF-spine.006")
 

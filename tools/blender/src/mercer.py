@@ -13,7 +13,7 @@ CUFF, HEM, WAIST = .478, .205, 1.050
 
 
 def hair(L, s):
-    hair_short(L, s, top=.042, side=.014, part=2.5, sweep=.7, volume=.012, mess=.38, fringe=.1, lift=.6, seed=12)
+    hair_short(L, s, top=.042, side=.014, part=2.5, sweep=.7, volume=.012, mess=.38, fringe=.1, lift=.6, seed=12, only=lambda c: not (abs(c[0]) > 5.8 and c[1] < -6.4 and c[2] < 3.6))
 
 
 def waffle(d):

@@ -3567,6 +3567,11 @@ def paint_face(F, lips, spec):
         hc = np.array(s["hair"])
         col = mixc(col, scalp * (.55 + .40 * min(1, s["scalp"]) + .45 * st * (1.6 - s["scalp"])) * min(1, s["scalp"] * 1.4) * .95, hc * 1.05 + tone * .03)
         f.h += (scalp * st * .05).astype(np.float32)
+    if s.get("beard"):                                                    # and of the chin under a beard
+        c3 = np.stack([f.x, f.y, f.z], -1).reshape(-1, 3)
+        root = np.clip((beard_edge(c3, s).reshape(f.x.shape) + .10 + (n2 - .5) * 1.1 + (n1 - .5) * .5) / .9, 0, 1) * (1 - lip) * face * (f.z > -14.5)
+        col = mixc(col, root * (.62 + .38 * np.clip((.45 - pore) * 5, 0, 1)) * s["beard"], np.array(s["hair"]) * 1.05 + tone * .03)
+        scalp = np.maximum(scalp, root * s["beard"])
     # ---- brows: every hair drawn
     brow = np.zeros(f.x.shape, np.float32)
     if s["brow"]:
@@ -3632,6 +3637,17 @@ def paint_face(F, lips, spec):
         col = mixc(col, tmp * .72, tone * (1.10, .92, .92) + (.03, .0, .0))
         col = mixc(col, np.clip(tmp * (1 - tmp) * 2.4, 0, 1) * .35, warm * .9)
         f.h += (tmp * up).astype(np.float32)
+    if s.get("warpaint"):                                                # smeared band across the eyes: colour, middle, half height, strength
+        pc, z0, hh, k_ = s["warpaint"]
+        e = hh - np.abs(f.z - z0 - .10 * f.a * (f.a > 4)) + (n1 - .5) * .55 + (n2 - .5) * .45 + .22 * np.sin(f.x * 1.7 + 6 * n0)
+        w_ = smooth(-.05, .32, e) * smooth(8.6, 6.8, f.a + 1.2 * (n1 - .5)) * face * (1 - .55 * np.clip((n2 - .52) * 5, 0, 1) * (1 - smooth(.3, .9, e) * .6))
+        col = mixc(col, w_ * k_ * (.86 + .2 * n1), pc)
+        f.h += (.03 * w_).astype(np.float32)
+    for pts, w_, ic, both in s.get("ink", ()):                            # fine lines drawn on the skin
+        d, t, k = f.near(pts, both, .4)
+        tmp = np.zeros(f.x.shape)
+        tmp.ravel()[k] = np.clip((w_ - d) / .022 + .5, 0, 1) * (t > 0) * (t < 1)
+        col = mixc(col, tmp * (.80 + .15 * n2), ic)
     if s["dirt"]:
         d = np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"]
         col = mixc(col, d * (1 - .7 * lip) * .62, (.040, .032, .027))
@@ -4284,12 +4300,13 @@ def scalp_spot(L, x, y, z):
     return L.skin((w / w.sum()) @ L.co[q])
 
 
-def hair_tied(L, s, to=(0, 9.5, 2.0), gap=.0078, volume=.0050, wide=.0165, seed=2, loose=.06, wisps=10, part=None, only=None):
+def hair_tied(L, s, to=(0, 9.5, 2.0), gap=.0078, volume=.0050, wide=.0165, seed=2, loose=.06, wisps=10, part=None, only=None, over=False):
     """Hair combed tight toward one place at the back of the head. to: that place in cm on the average head. part: cm, combed to both sides of it first."""
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     G, gn = scalp_spot(L, *to)
     G = G + gn * .010
+    top_ = scalp_spot(L, 0, 4.5, 12.5)[0] + vec(0, .010, .012)
     mid = vec(0, float(G[1]) * .35 + float(L.co[:, 1].min()) * .35, float(scalp_spot(L, 0, 0, 14)[0][2]) - .095)
     R = [q for q in L.roots(inside, gap, seed) if only is None or only(q[2])]
     front_ = [q for q in L.roots(inside, gap * .62, seed + 3) if (only is None or only(q[2])) and (float(inside(q[2][None])[0]) < 1.3 or (part is not None and abs(q[2][0] - part) < 1.2 and q[2][2] > 5))]
@@ -4303,6 +4320,10 @@ def hair_tied(L, s, to=(0, 9.5, 2.0), gap=.0078, volume=.0050, wide=.0165, seed=
             continue
         side = 0.0 if part is None else float(smooth(5.0, 0, abs(c[0] - part))) * float(smooth(0, 5, c[2])) * (1 if c[0] > part else -1)
         aim = lambda q, t, sd=side: unit(G - q) + vec(sd * .9 * (1 - t) ** 2, 0, 0)
+        if over:                                                         # a low tail: hair from the brow first goes back over the crown
+            k_ = float(smooth(-1.0, -6.0, c[1])) * float(smooth(3.0, 6.0, c[2]))
+            ln *= 1 + .12 * k_
+            aim = lambda q, t, k_=k_: unit(G - q) * (1 - k_ * float(smooth(.62, .30, t))) + unit(top_ + vec(q[0] * .95, 0, 0) - q) * k_ * float(smooth(.62, .30, t)) * 1.4
         d0 = aim(p, 0) - n * float(aim(p, 0) @ n)
         d0 = unit(d0) + g.normal(0, loose, 3)
         th = volume * g.uniform(.25, 1.15)
@@ -4311,6 +4332,13 @@ def hair_tied(L, s, to=(0, 9.5, 2.0), gap=.0078, volume=.0050, wide=.0165, seed=
         pts, ns = L.grow(p, d0, ln, k, keep, aim, fall=.0, stiff=.45, hug=.9, ears=True)
         if len(pts) < 3:
             continue
+        if over:                                                         # the head curves between two steps: lift both ends clear of it
+            lift = np.zeros(len(pts))
+            for i in range(len(pts) - 1):
+                m = (pts[i] + pts[i + 1]) / 2
+                q, n_ = L.skin(m)
+                lift[i:i + 2] = np.maximum(lift[i:i + 2], .0011 - float((m - q) @ n_))
+            pts = pts + ns * np.clip(lift, 0, .004)[:, None]
         edge = e < .7
         w = wide * g.uniform(.8, 1.2) * (.72 if edge else 1)
         L.card(pts, ns, w, w * .75, int(g.choice((2, 3, 4, 5))) if edge else int(g.choice((0, 1, 1, 2, 2, 3))), flip=g.random() < .5, soft=.70, tilt=g.normal(0, .10), v1=g.uniform(.72, .9), pinch=.75 if edge else 0)
@@ -4346,7 +4374,7 @@ def hair_bun(L, G, n, r=.030, seed=4, flat=.72, bone="DEF-spine.006", col=(1, 2,
             L.card(P, N, r * .62, r * .42, int(g.choice(cols)), arch=.10, soft=.75, flip=g.random() < .5, bone=bone, tilt=g.normal(0, .12), v1=.85)
 
 
-def hair_braid(L, path, r=.017, turns=5.5, seed=6, bone="DEF-spine.006", out=(0, 0, 1), tail=.05, col=(1, 2, 3)):
+def hair_braid(L, path, r=.017, turns=5.5, seed=6, bone="DEF-spine.006", out=(0, 0, 1), tail=.05, col=(1, 2, 3), start=.75):
     """Three-strand plait along a path. -> (end point, direction) for the hair tie."""
     g = np.random.default_rng(seed)
     N = int(turns * 9)
@@ -4360,7 +4388,7 @@ def hair_braid(L, path, r=.017, turns=5.5, seed=6, bone="DEF-spine.006", out=(0,
             f = 2 * math.pi * (turns * t / 1.5 + k / 3)
             u = unit(vec(*out) - T[i] * float(vec(*out) @ T[i]))
             sd = np.cross(T[i], u)
-            rr = r * (1 - .35 * t) * (.75 + .25 * float(smooth(0, .08, t)))
+            rr = r * (1 - .35 * t) * (start + (1 - start) * float(smooth(0, .08, t)))
             P.append(C[i] + sd * math.sin(f) * rr * .62 + u * math.sin(2 * f) * rr * .30)
             S_.append(sd)
             U_.append(u)
@@ -4403,7 +4431,7 @@ def beard_edge(c, s):
     """How far (cm) inside the beard a place on the average face is."""
     x, y, z = np.abs(c[:, 0]), c[:, 1], c[:, 2]
     line = -4.7 + .72 * np.clip(x - 2.4, 0, 9) + s.get("beard_line", 0)
-    chin = np.minimum(np.minimum(line - z, z + 12.6), np.minimum(-4.6 - y, np.where((x > 6.5) & (z > -6.5), -8.1 - y, 9)))      # not on the ears
+    chin = np.minimum(np.minimum(line - z, z + 12.6), np.minimum(-4.6 - y, np.where(x > 5.2, -np.interp(z, (-13, -9.5, -6.5), (5.6, 6.7, 8.1)) - y + 2.5 * np.clip((6.4 - x) / 1.2, 0, 1), 9)))      # its back edge slants from the ear down to the throat
     lip = 1 - np.hypot(x / 2.6, (z + 6.15) / 1.05)                       # mouth stays free
     chin = np.where(z > -8.1, np.minimum(chin, -lip * 1.6), chin)
     tash = np.minimum(np.minimum(z + 5.5 + .25 * x, -3.62 - .28 * x - z), 3.3 - x) * 2.0
@@ -4989,8 +5017,24 @@ def ride_along(ob, person):
     bits = {}
     for i in mine:
         bits.setdefault(root(i), []).append(i)
+    from mathutils.kdtree import KDTree
+    mid, big = {}, {}
+    for r, l in bits.items():
+        q = np.array([ob.data.vertices[i].co for i in l])
+        mid[r], big[r] = q.mean(0), float(np.linalg.norm(q.max(0) - q.min(0)))
+    host = [(i, r) for r, l in bits.items() if big[r] > .035 for i in l]
+    if host:                                                             # a button moves with the pocket or strap it is sewn to
+        kd = KDTree(len(host))
+        for k, (i, r) in enumerate(host):
+            kd.insert(ob.data.vertices[i].co, k)
+        kd.balance()
+        for r in bits:
+            if big[r] < .020:
+                _, k, d = kd.find(Vector(mid[r]))
+                if d < .012:
+                    mid[r] = mid[host[k][1]]
     probe = bpy.data.meshes.new("probe")
-    probe.from_pydata([tuple(np.mean([ob.data.vertices[i].co for i in l], 0)) for l in bits.values()], [], [])
+    probe.from_pydata([tuple(mid[r]) for r in bits], [], [])
     p = bpy.data.objects.new("probe", probe)
     bpy.context.scene.collection.objects.link(p)
     wear_weights(p, person, 0)
@@ -6303,7 +6347,7 @@ def patch_pocket(M, s, z, u, w, h, mat, bone="x", deep=.016, off=.0008, flap=Tru
         plate(M, f, (z - h * .34, z + .022), (u - du * 1.05, u + du * 1.05), 0, .0038, mat, bone, bev=.0017, step=.012, lip=.004, back=True, T0=[(0, z - h * .30), (.5, z - h * .40), (1, z - h * .30)], art=art_cloth(seams=(.0035,)))
         if button:
             n = f.N(z - h * .29, u)
-            lathe(M, [(.0062, 0), (.0066, .0016), (.0050, .0030), (.0030, .0024), (.0006, .0024)], f.P(z - h * .29, u) + n * .0036, n, button, bone if bone != "x" else "DEF-spine.002", 12, wear=False)
+            lathe(M, [(.0062, 0), (.0066, .0016), (.0050, .0030), (.0030, .0024), (.0006, .0024)], f.P(z - h * .29, u) + n * .0036, n, button, bone, 12, wear=False)
 
 
 def big_wrench(M, o, d, face, L=.34, bone="DEF-spine", mat="gun"):
@@ -6573,8 +6617,12 @@ def hood(D, M, mat, gap=.026, out=-13, end=116, wide=(.104, .116, .128), pivot=(
             f = float(creases(np.array([p / 17.0]), np.array([abs(q) / 60 + (2 if q > 0 else 7)]), np.array([seed * 2.3]), seed, .6)[0]) * smooth(-13, 10, p)
             G[i, j] = O + d * (R[i] * c ** .80 + k * (.0070 * w + .0060 * v + .0045 * f)) + vec(1 if q > 0 else -1, 0, 0) * (W[i] * s ** .80 + k * (.0070 * w + .0055 * v + .0050 * f))
     net = Net(G, th, lambda t, u: O + vec(0, .05, .12), False)
+    first = len(M.w)
     plate(M, net, (0, 1), (-87, 87), 0, .0046, mat, "x", bev=.0018, step=.0175, lip=.005, back=True, art=art or art_cloth(seams=(.0050, .0100), more=lambda d: [d.groove(np.abs(d.x) - .0004, .0012, .0014, .7)] + [d.stitch(np.abs(d.x - k), d.y, pitch=.0048, r=.0005) for k in (-.0045, .0045)]))
     plate(M, net, (.004, .070), (-86, 86), .0046, .0026, band, "x", bev=.0012, step=.0150, lip=.004, art=art_cloth(seams=(.0040, .0080)))
+    for i in range(first, len(M.w)):                                      # the head turns the top, the chest holds the bottom
+        k = float(smooth(1.470, 1.565, float(M.v[i][2])))
+        M.w[i] = {b: w for b, w in (("DEF-spine.006", k), ("DEF-spine.003", 1 - k)) if w > .001}
     return net
 
 

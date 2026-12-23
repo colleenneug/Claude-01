@@ -12,7 +12,7 @@ CUFF, HEM, BELT = .196, .205, 1.040
 
 
 def hair(L, s):
-    hair_short(L, s, top=.050, side=.026, part=-1.5, fringe=.5, mess=.3, volume=.006, only=lambda c: c[2] < 5.2 or (c[1] < -5.0 and c[2] < 10.5 and abs(c[0]) < 3.4))
+    hair_short(L, s, top=.050, side=.026, part=-1.5, fringe=.5, mess=.3, volume=.006, only=lambda c: c[2] < 8.2 and c[1] > -8.6 or c[2] < 5.2 or (c[1] < -5.0 and c[2] < 10.5 and abs(c[0]) < 3.4))
 
 
 def shirt_art(d):

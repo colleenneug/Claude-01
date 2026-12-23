@@ -47,6 +47,23 @@ PEOPLE = {
     "field_plate": dict(male=.60, age=.55, muscle=.62, weight=.48, race=(.33, .33, .34), face={}, unit={}),
     "heavy_plate": dict(male=.80, age=.58, muscle=.88, weight=.58, race=(.33, .33, .34), face={}, unit={}),
 }
+# Faces of the people kit. They all share one skull, neck and pair of ears, so any hairstyle fits any of them.
+KIT_BASE = dict(male=.52, age=.56, muscle=.62, weight=.48, race=(.33, .33, .34), face={}, unit={})
+KIT = {
+    "strider_unmasked": dict(male=.46, age=.55, muscle=.66, weight=.44, race=(.38, .22, .40),
+                             face={"head-oval": .2, "cheek-bones-incr": .40, "cheek-volume-decr": .15, "chin-prominent-incr": .18, "nose-point-width-decr": .15, "eye-scale-incr": .08},
+                             unit={"eyebrows-#-down": .16, "eye-#-closure": .08, "mouth-compression": .05}),
+    "bulwark_unmasked": dict(male=.86, age=.64, muscle=.95, weight=.72, race=(.10, .50, .40),
+                             face={"head-square": .45, "chin-width-incr": .45, "chin-prominent-incr": .25, "nose-hump-incr": .30, "nose-width1-incr": .35, "nose-width3-incr": .35, "cheek-bones-incr": .25, "forehead-temple-decr": .1, "eye-bag-incr": .25},
+                             unit={"eyebrows-#-down": .30, "eye-#-closure": .12, "mouth-compression": .10}),
+    "oracle_unmasked": dict(male=.16, age=.58, muscle=.45, weight=.36, race=(.72, .12, .16),
+                            face={"head-oval": .5, "cheek-bones-incr": .55, "cheek-volume-decr": .30, "eye-corner2-up": .30, "eye-scale-incr": .14, "chin-width-decr": .25, "nose-scale-vert-incr": .10},
+                            unit={"eye-#-closure": .14, "eyebrows-#-inner-up": .10, "mouth-corner-puller": .06}),
+    "wraith_unmasked": dict(male=.40, age=.54, muscle=.55, weight=.34, race=(0, .74, .26),
+                            face={"head-triangular": .35, "cheek-bones-incr": .50, "cheek-volume-decr": .40, "chin-width-decr": .20, "nose-width1-decr": .15, "eye-corner2-up": .20},
+                            unit={"eyebrows-#-down": .34, "eye-#-closure": .16, "mouth-compression": .10}),
+}
 for _n, _p in PEOPLE.items():                                              # make every face a little more its own
     if _n not in ("crew", "voss", "bright", "patrol_vest", "scout_rig"):
         _p["face"] = {k: v * 1.35 for k, v in _p["face"].items()}
+PEOPLE.update(KIT)

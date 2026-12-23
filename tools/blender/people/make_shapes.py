@@ -196,7 +196,7 @@ def finish_shape(S, X):
 
 
 def main():
-    from people import PEOPLE
+    from people import KIT, KIT_BASE, PEOPLE
     S = Shaper(sys.argv[1])
     want = sys.argv[2:] or list(PEOPLE)
     body = [f for f in S.F if f[2] == "body"]
@@ -216,8 +216,20 @@ def main():
         txt = pack(faces=F, tex=uv, corner=inv.reshape(F.shape).astype(np.uint16), who=idx.astype(np.uint8), much=val, canon=q(neutral[:13380]))
         open(HERE + "/base.b85", "w").write(json.dumps(names) + "\n" + txt)
         print("base", len(txt))
+    shared = None
     for p in want:
-        P, J, _, _ = finish_shape(S, S.body(**PEOPLE[p]))
+        X = S.body(**PEOPLE[p])
+        if p in KIT:                                                     # the face is this person's; skull, ears and neck are everybody's
+            if shared is None:
+                shared = S.body(**KIT_BASE)
+            c = (neutral - (0, 0, 1.725)) * 100                          # cm on the average head, eyes at height 0
+            up = lambda v, lo, hi: np.clip((v - lo) / (hi - lo), 0, 1) ** 2 * (3 - 2 * np.clip((v - lo) / (hi - lo), 0, 1))
+            w = up(-c[:, 1], 2.5, 7.0) * up(-c[:, 2], -7.8, -4.2) * up(c[:, 2], -16.5, -12.0) * (np.abs(c[:, 0]) < 11)
+            sk = (w[:13380] < .02) & (c[:13380, 2] > -9) & (np.abs(c[:13380, 0]) < 11)           # lay skull on skull first
+            a, b = X[:13380][sk], shared[:13380][sk]
+            X = (X - a.mean(0)) * np.sqrt(((b - b.mean(0)) ** 2).sum() / ((a - a.mean(0)) ** 2).sum()) + b.mean(0)
+            X = shared + (X - shared) * w[:, None]
+        P, J, _, _ = finish_shape(S, X)
         jn = sorted(J)
         eyes = np.array([[*P[a:b + 1].mean(0), np.ptp(P[a:b + 1, 2]) / 2] for a, b in eye])
         # drop the noise a scan of 1/30 mm cannot show; neighbours differ little, so store steps

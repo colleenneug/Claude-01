@@ -88,8 +88,24 @@ def ride_along(ob, person):
     bits = {}
     for i in mine:
         bits.setdefault(root(i), []).append(i)
+    from mathutils.kdtree import KDTree
+    mid, big = {}, {}
+    for r, l in bits.items():
+        q = np.array([ob.data.vertices[i].co for i in l])
+        mid[r], big[r] = q.mean(0), float(np.linalg.norm(q.max(0) - q.min(0)))
+    host = [(i, r) for r, l in bits.items() if big[r] > .035 for i in l]
+    if host:                                                             # a button moves with the pocket or strap it is sewn to
+        kd = KDTree(len(host))
+        for k, (i, r) in enumerate(host):
+            kd.insert(ob.data.vertices[i].co, k)
+        kd.balance()
+        for r in bits:
+            if big[r] < .020:
+                _, k, d = kd.find(Vector(mid[r]))
+                if d < .012:
+                    mid[r] = mid[host[k][1]]
     probe = bpy.data.meshes.new("probe")
-    probe.from_pydata([tuple(np.mean([ob.data.vertices[i].co for i in l], 0)) for l in bits.values()], [], [])
+    probe.from_pydata([tuple(mid[r]) for r in bits], [], [])
     p = bpy.data.objects.new("probe", probe)
     bpy.context.scene.collection.objects.link(p)
     wear_weights(p, person, 0)
@@ -1402,7 +1418,7 @@ def patch_pocket(M, s, z, u, w, h, mat, bone="x", deep=.016, off=.0008, flap=Tru
         plate(M, f, (z - h * .34, z + .022), (u - du * 1.05, u + du * 1.05), 0, .0038, mat, bone, bev=.0017, step=.012, lip=.004, back=True, T0=[(0, z - h * .30), (.5, z - h * .40), (1, z - h * .30)], art=art_cloth(seams=(.0035,)))
         if button:
             n = f.N(z - h * .29, u)
-            lathe(M, [(.0062, 0), (.0066, .0016), (.0050, .0030), (.0030, .0024), (.0006, .0024)], f.P(z - h * .29, u) + n * .0036, n, button, bone if bone != "x" else "DEF-spine.002", 12, wear=False)
+            lathe(M, [(.0062, 0), (.0066, .0016), (.0050, .0030), (.0030, .0024), (.0006, .0024)], f.P(z - h * .29, u) + n * .0036, n, button, bone, 12, wear=False)
 
 
 def big_wrench(M, o, d, face, L=.34, bone="DEF-spine", mat="gun"):
@@ -1672,8 +1688,12 @@ def hood(D, M, mat, gap=.026, out=-13, end=116, wide=(.104, .116, .128), pivot=(
             f = float(creases(np.array([p / 17.0]), np.array([abs(q) / 60 + (2 if q > 0 else 7)]), np.array([seed * 2.3]), seed, .6)[0]) * smooth(-13, 10, p)
             G[i, j] = O + d * (R[i] * c ** .80 + k * (.0070 * w + .0060 * v + .0045 * f)) + vec(1 if q > 0 else -1, 0, 0) * (W[i] * s ** .80 + k * (.0070 * w + .0055 * v + .0050 * f))
     net = Net(G, th, lambda t, u: O + vec(0, .05, .12), False)
+    first = len(M.w)
     plate(M, net, (0, 1), (-87, 87), 0, .0046, mat, "x", bev=.0018, step=.0175, lip=.005, back=True, art=art or art_cloth(seams=(.0050, .0100), more=lambda d: [d.groove(np.abs(d.x) - .0004, .0012, .0014, .7)] + [d.stitch(np.abs(d.x - k), d.y, pitch=.0048, r=.0005) for k in (-.0045, .0045)]))
     plate(M, net, (.004, .070), (-86, 86), .0046, .0026, band, "x", bev=.0012, step=.0150, lip=.004, art=art_cloth(seams=(.0040, .0080)))
+    for i in range(first, len(M.w)):                                      # the head turns the top, the chest holds the bottom
+        k = float(smooth(1.470, 1.565, float(M.v[i][2])))
+        M.w[i] = {b: w for b, w in (("DEF-spine.006", k), ("DEF-spine.003", 1 - k)) if w > .001}
     return net
 
 

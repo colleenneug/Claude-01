@@ -144,7 +144,7 @@ def build_crew():
         u = 31 + 4.5 * k
         pen(X, T.P(1.384, u) + T.N(1.384, u) * .0030, vec(0, .10, 1), "DEF-spine.003", m)
     earpiece(X, P, 1)
-    hair = head_of_hair(skins[0], P, CREW, mats, (hair_short, dict(top=.060, side=.022, part=2.0)))
+    hair = head_of_hair(skins[0], P, CREW, mats, (hair_short, dict(top=.060, side=.022, part=2.0, only=lambda c: not (abs(c[0]) > 5.8 and c[1] < -6.4 and c[2] < 3.6))))
     log("dressed")
     return ready_person("crew", 1.76 / 1.85, P, CREW, skins, [E.build("Eyes", mats), X.build("Kit", mats), B.build("Boots", mats)], [suit, (tee, None)], mats, fit, hair=hair)
 
