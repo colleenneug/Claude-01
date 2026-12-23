@@ -171,6 +171,12 @@ class MissionScene final : public Scene {
   void updateAegis(f32 dt);  // each step: the swipes' sounds, the view out and back, the motes, the edge tint
   void aegisHit(usize player, bool broke);  // a hit on a shield flares it; breaking flings shards
   void extractAegis(render::FrameData& frame, const engine::CameraPose& pose) const;
+  // The gun basics, as you see them (drawn in MissionSceneGun.cpp; the
+  // numbers are game/erebus/GunMotion.h): each kind's kick, reload, swap,
+  // sprint and dry click, the spent cases, and the arms that do it.
+  void gunShot(const game::erebus::WeaponDef& weapon);  // our own shot: the kick, the case on its way
+  void updateGun(f32 dt);
+  void extractGun(render::FrameData& frame, const engine::CameraPose& pose);
 
   render::Renderer& renderer_;
   platform::Window& window_;
@@ -238,7 +244,29 @@ class MissionScene final : public Scene {
   std::vector<f32> walk_, fired_;
   std::vector<u32> lastShots_;
   f32 aim_ = 0.0f;          // 0 hip .. 1 down the sights (the right mouse button)
-  f32 recoil_ = 0.0f, bobT_ = 0.0f;
+  f32 bobT_ = 0.0f;
+  // The gun basics (MissionSceneGun.cpp).
+  game::erebus::GunOffset kick_, kickVel_;  // the kick, on its spring
+  f32 kickStiffness_ = 300.0f, kickDamping_ = 24.0f;
+  f32 gunShake_ = 0.0f;                     // the view's own jolt from a heavy shot
+  f32 sinceShot_ = 10.0f, shotInterval_ = 0.1f;
+  const game::erebus::WeaponDef* heldDef_ = nullptr;  // the gun in hand last step
+  const game::erebus::WeaponDef* swapFrom_ = nullptr; // the one going down in a swap
+  f32 swapT_ = 10.0f, dryT_ = 10.0f;        // seconds into the swap, and into an empty gun's click
+  f32 sprint_ = 0.0f;                       // 0 .. 1 into the sprint's carry
+  f32 gunClock_ = 0.0f;
+  bool reloadSeen_ = false, reloadEmpty_ = false, reloadSeatHeard_ = false;
+  i32 reloadRounds_ = 1, reloadRoundsHeard_ = 0;
+  struct Casing {
+    glm::vec3 pos{0.0f}, vel{0.0f}, axis{0.0f, 0.0f, 1.0f};
+    f32 spin = 0.0f, angle = 0.0f, life = 0.0f, size = 1.0f;
+    bool shell = false;  // a shotgun's hull
+  };
+  std::vector<Casing> casings_;
+  f32 casingDue_ = -1.0f;  // seconds until the next case leaves the port
+  bool casingShell_ = false;
+  ViewModelOut lastGun_;   // where the port was last frame
+  bool gunDrawn_ = false;
   glm::vec2 sway_{0.0f};
   f32 lastYaw_ = 0.0f, lastPitch_ = 0.0f;
   // PHASE STEP: 0 first person .. 1 behind the Wraith for the dash (eased

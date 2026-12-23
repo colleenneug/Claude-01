@@ -38,5 +38,6 @@ target_sources(playground_game PRIVATE
   src/erebus/Posts.cpp
   src/erebus/Sounds.cpp
   src/erebus/WeaponLooks.cpp
+  src/erebus/GunMotion.cpp
   src/erebus/Account.cpp
   src/erebus/Settings.cpp)

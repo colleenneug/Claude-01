@@ -48,7 +48,7 @@
 //  arena.
 //
 //  THE FIELD ABILITY (Q or E; Game::useAbility), the doctrine's, on its
-//  cooldown: AEGIS BARRIER (the menu on the left gauntlet, then 60 points
+//  cooldown: AEGIS BARRIER (the menu on the left gauntlet, then 300 points
 //  of shield that soak hits first),
 //  SYSTEMS BREACH (the Oracle's: the view turns to the right hand, the
 //  left forefinger keys a code on the gauntlet's screen, the hand turns palm
@@ -160,7 +160,7 @@ struct PhaseStepTuning {
   f32 blinkSeconds = 0.22f;   // the wind-up and slash before each teleport
   f32 finishSeconds = 0.45f;  // after the last teleport: the finishing slash
   f32 killRadius = 2.5f;      // metres either side of the path: everything inside goes down
-  f32 bossDamage = 400.0f;    // a boss is not killed outright: it takes this much, once per use
+  f32 bossDamage = 2000.0f;   // a boss is not killed outright: it takes this much, once per use (5x the first 400)
   bool untouchable = true;    // no damage lands on the Wraith while it runs
   [[nodiscard]] constexpr f32 drawSeconds() const noexcept {
     return lookUpSeconds + 3.0f * strokeSeconds + levelSeconds;
@@ -222,8 +222,8 @@ struct BreachTuning {
   // The burst: every Cyber within stunRadius of where it went off stands
   // still, unable to attack, for stunSeconds (a boss stunBossSeconds).
   f32 stunRadius = 7.0f;      // metres
-  f32 stunSeconds = 3.5f;
-  f32 stunBossSeconds = 1.2f;
+  f32 stunSeconds = 17.5f;      // 5x the first 3.5 s
+  f32 stunBossSeconds = 6.0f;   // 5x the first 1.2 s
   f32 burstSeconds = 0.7f;    // the scene's flash and ring
   bool walkWhileKeying = true;  // the legs keep going; only the hands are busy
   [[nodiscard]] constexpr f32 typeEnd() const noexcept { return raiseSeconds + keySeconds * static_cast<f32>(keys); }
@@ -268,7 +268,7 @@ struct AegisTuning {
   f32 tapSeconds = 0.22f;      // the tap; the shield goes up at its end
   f32 coverSeconds = 1.3f;     // the view out in front of you and back
   f32 sweepSeconds = 0.6f;     // the armour climbing feet to head (the start of the cover)
-  f32 shield = 60.0f;          // points of shield: they soak hits before health
+  f32 shield = 300.0f;         // points of shield: they soak hits before health (5x the first 60)
   f32 viewLeftDegrees = 14.0f;  // how far the view turns toward the left hand
   f32 viewDownDegrees = 18.0f;  // and down to it
   bool walkWhileHands = true;   // the legs keep going while the hands work the menu
@@ -469,6 +469,10 @@ struct WorldSnapshot {
     std::string enemyId;  // reinforcements and the boss arrive mid-mission
     glm::vec3 pos{0.0f};
     f32 yaw = 0.0f, hp = 0.0f, maxHp = 0.0f, deathT = 0.0f, bob = 0.0f, singT = 0.0f;
+    // The attack, posed (Hostile's fields of the same names).
+    f32 cooldown = 0.0f, aimRaise = 0.0f, sinceAttack = 99.0f, crouch = 0.0f, lean = 0.0f, lungeT = -1.0f;
+    glm::vec3 aimPoint{0.0f}, lungeDir{0.0f, 0.0f, 1.0f};
+    bool climbing = false;
     HostileState state = HostileState::Idle;
     bool asleep = false;
     bool boss = false;

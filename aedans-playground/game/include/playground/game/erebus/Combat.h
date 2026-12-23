@@ -68,6 +68,45 @@ bool resolveBody(std::span<const Collider> boxes, f32 floorY, glm::vec3& feet, f
 
 enum class HostileState : u8 { Idle, Chase, Attack, Dying, Gone };
 
+// The Marauder's cover (EnemyType::takesCover), while it is in range.
+//   None    out in the open (or looking for some every coverRetry seconds)
+//   Moving  walking to the spot behind it
+//   Hidden  crouched behind low cover, or standing behind tall cover
+//   Peeking up over low cover, or stepped out past tall cover's edge, to fire
+enum class CoverPhase : u8 { None, Moving, Hidden, Peeking };
+
+// How the attacks move: the timings the AI and the drawing share.
+struct CyberMoves {
+  // aim (the Marauder)
+  f32 aimRaiseSeconds = 0.35f;  // from the hip to levelled
+  f32 aimHold = 0.55f;          // levelled (and out of cover) this long before a shot: the charge
+  f32 recoilSeconds = 0.35f;
+  // cover and peek
+  f32 coverSearch = 7.0f;       // metres it will walk to a crate
+  f32 coverMinTop = 1.15f;      // a box top this far above its feet hides it crouched...
+  f32 coverLowTop = 1.75f;      // ...up to here; taller, it hides standing and steps out
+  f32 coverMaxTop = 4.5f;
+  f32 coverRetry = 2.5f;        // seconds between looks for cover
+  f32 coverMoveTimeout = 3.5f;
+  f32 peekLead = 0.8f;          // comes up this long before the shot
+  f32 peekStay = 0.45f;         // stays up this long after it
+  f32 crouchSeconds = 0.25f;
+  f32 duck = 0.40f;             // of its height: how far the hit spheres drop at a full crouch
+  // lunge and bite (the Scarab)
+  f32 coilSeconds = 0.28f;
+  f32 dartSeconds = 0.14f;
+  f32 springSeconds = 0.34f;
+  f32 springBack = 1.8f;        // metres it springs back after the bite
+  f32 biteReach = 1.25f;        // x attackRange: further than this at the bite, it misses
+  // swarm (climbs)
+  f32 climbSpeed = 3.4f;        // metres a second up a face
+  f32 climbMaxTop = 2.8f;       // nothing taller is climbed (arena walls are 6 m)
+  f32 gravity = 18.0f;
+  f32 swarmSpacing = 1.0f;      // climbers keep this far apart
+  f32 swarmCall = 14.0f;        // one climber that gives chase brings the idle ones this near
+};
+inline constexpr CyberMoves kCyber{};
+
 struct Hostile {
   const EnemyType* type = nullptr;  // into the ContentLibrary, which outlives it
   glm::vec3 pos{0.0f}, vel{0.0f};   // feet
@@ -86,6 +125,29 @@ struct Hostile {
   f32 stunT = 0.0f;
   f32 stuckT = 0.0f;      // how long walking at you has not been getting anywhere
   f32 avoidSide = 1.0f;   // which way it sidesteps when stuck, fixed per spawn point
+  // The attacks (CyberMoves). aim: how far up the weapon is and how long it
+  // has been held there; cover: where it hides and where it peeks from;
+  // lunge: the clock from the coil (-1 when not lunging); climbs: going up
+  // a face, and falling off the far side.
+  f32 aimRaise = 0.0f;           // 0 at the hip .. 1 levelled
+  f32 aimHeld = 0.0f;            // seconds levelled and out of cover
+  f32 sinceAttack = 99.0f;       // seconds since its last attack landed (or a bite missed)
+  glm::vec3 aimPoint{0.0f};      // the target's chest
+  CoverPhase cover = CoverPhase::None;
+  bool lowCover = true;          // crouches (else stands behind and steps out)
+  bool peekFired = false;        // has fired this peek
+  bool returning = false;        // Moving back to `anchor`: cover lost its line on the target
+  glm::vec3 anchor{0.0f};        // where it stood when it came into range (it could see you there)
+  glm::vec3 hideSpot{0.0f}, peekSpot{0.0f};
+  f32 coverClock = 0.0f, coverRetry = 0.0f;
+  f32 crouch = 0.0f;             // 0 standing .. 1 down behind low cover
+  f32 lean = 0.0f;               // -1 .. 1: leaning out past tall cover's edge
+  f32 lungeT = -1.0f;
+  glm::vec3 lungeDir{0.0f, 0.0f, 1.0f};
+  f32 lungeReach = 0.0f;
+  bool bit = false;              // the last bite landed
+  bool climbing = false;
+  f32 climbTop = 0.0f, fallV = 0.0f;
   std::string wakeOn;     // the trigger that wakes it ("": awake from the start)
   std::string group;      // its encounter (Site::Spawn::group), for objectives that clear one
 
@@ -106,6 +168,17 @@ struct Hostile {
   [[nodiscard]] bool asleep() const noexcept { return stunT > 1e8f; }
   [[nodiscard]] glm::vec3 headCentre() const noexcept;
   [[nodiscard]] glm::vec3 bodyCentre() const noexcept;
+  // How far the hit spheres drop crouched (CyberMoves::duck).
+  [[nodiscard]] f32 duckDrop() const noexcept;
+  [[nodiscard]] bool lunging() const noexcept { return lungeT >= 0.0f; }
+
+ private:
+  // The Marauder's cover: one step of it, and the look for a crate.
+  void stepCover(f32 dt, glm::vec3 target, std::span<const Collider> boxes, f32 floorY);
+  bool findCover(glm::vec3 target, std::span<const Collider> boxes, f32 floorY);
+  // Walks along `heading` at `speed`: sidesteps once stuck, or (climbs)
+  // goes up the face in its way; climbers fall off edges.
+  void walk(f32 dt, glm::vec3 heading, f32 speed, std::span<const Collider> boxes, f32 floorY);
 };
 
 // ----------------------------------------------------------------- guns

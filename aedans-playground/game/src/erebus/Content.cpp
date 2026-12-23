@@ -355,6 +355,14 @@ void parseEnemyKey(std::string_view k, std::string_view v, Reporter& report, Ene
   else if (k == "flying") e.flying = report.flag(k, v);
   else if (k == "structure") e.structure = report.flag(k, v);
   else if (k == "elite") e.elite = report.flag(k, v);
+  else if (k == "attack") {
+    if (v == "aim") e.attack = AttackStyle::Aim;
+    else if (v == "lunge") e.attack = AttackStyle::Lunge;
+    else if (v == "plain") e.attack = AttackStyle::Plain;
+    else report.warn("unknown attack '{}', treated as plain", v);
+  }
+  else if (k == "takes_cover") e.takesCover = report.flag(k, v);
+  else if (k == "climbs") e.climbs = report.flag(k, v);
   else if (k == "xp") report.set(e.xp, k, v);
   else report.warn("unknown key '{}', ignored", k);
 }

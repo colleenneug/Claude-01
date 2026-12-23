@@ -624,7 +624,7 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   screen lighting on the gauntlet; the right forefinger swipes it up and
   it projects in front of you as a menu; the right hand swipes it left,
   left, left, then right, back to the shield's page, and taps it. At the
-  tap, 60 points of shield (taken before health) and the view swings out
+  tap, 300 points of shield (taken before health) and the view swings out
   in front of you to watch see-through armour in your own shape climb
   your body, feet to head. Its numbers are `kAegis` in `MissionWorld.h`,
   its drawing `app/MissionSceneAegis.cpp` and the armour
@@ -634,15 +634,55 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   right gauntlet, the left forefinger keys a four-digit code on its
   screen, the hand turns palm up and a disc rises out of the glove; the
   left hand flicks it out where you look, and every Cyber within 7 m of
-  where it goes off is stunned 3.5 s, a boss 1.2 s. Its numbers are
+  where it goes off is stunned 17.5 s, a boss 6 s. Its numbers are
   `kBreach` in `MissionWorld.h`, its drawing `app/MissionSceneBreach.cpp`),
   PHASE STEP (the
   Wraith's: the view tips up and the right finger draws a zigzag, the view
   levels and goes to third person, and the Wraith teleports to each corner
   of the zigzag with a dagger slash, putting down everything within 2.5 m
-  of the path; the next shot counts as a headshot.
+  of the path (a boss takes 2000); the next shot counts as a headshot.
   Its numbers are `kPhaseStep` in `MissionWorld.h`, the camera's
   `kPhaseCam*` in `app/MissionScene.cpp`).
+- [x] **Gun basics** (the gun in your hands, now held in two armoured
+  hands): each of the eleven kinds kicks its own way on a spring, so fast
+  fire stacks (a pistol's slide blows back, an SMG chatters, a shotgun
+  shoves and is pumped by the left hand, a sniper's bolt is worked by the
+  right, a grenade launcher's drum turns, ARC LANCE's rings dim and
+  refill), and spent cases fly from the port. Each kind has its own
+  reload: pistol and SMG drop the empty and seat a new one with the heel
+  of the hand (an empty pistol's slide stays locked back until it is
+  racked); rifle, marksman and WHISPER (quietly, no slap) pull the
+  magazine, fetch one and seat it, racking the charging handle when the
+  gun ran dry; the sniper's bolt goes up and back round the magazine
+  change; MAUL-12 is rolled over and takes its shells one at a time; the
+  LMG's feed cover opens, the box is changed, the belt is laid and the
+  cover slammed; the launcher is tipped up and a rocket pushed into the
+  back of the tube; the grenade launcher's drum swings out and takes its
+  grenades one by one; ARC LANCE kicks out its spent cell, takes a fresh
+  one and its rings come up with arcs crackling. The swap lowers the old
+  gun out of frame and draws the new one up; the sprint carries it
+  across the body (a pistol down at the side); an empty gun's trigger
+  clicks and the gun is turned to look at. The numbers are
+  `game/erebus/GunMotion.h`; the moving parts `app/ViewModel.cpp`; the
+  springs, beats, cases and arms `app/MissionSceneGun.cpp`. Purely what you
+  see: nothing in the world's rules changed (a gun can still fire the
+  moment it is selected; the draw snaps up when it does).
+- [x] **The Marauder's and Scarab's attacks** (`attack = aim | lunge`,
+  `takes_cover`, `climbs` in `content/enemies/*.cfg`; timings in
+  `kCyber`, `Combat.h`). The Marauder plants its feet, raises its forearm
+  cannon level with the other hand bracing it, holds while the muzzle
+  charges (`aimHold`, never a snap shot) and fires a bolt you can see come
+  at you, rocking back from the kick. In range near a crate it walks
+  behind it: low cover, it crouches (its hit spheres drop with it,
+  `duck`) and comes up to fire; tall cover, it stands hidden near an edge
+  and steps out past it to fire; flanked, it goes back to where it last
+  saw you rather than straight at you into the crate. The Scarab (still the
+  flyer body, now with mandibles) coils, darts in, bites when its jaws
+  close (a target that stepped away is missed) and springs back; it goes
+  up and over anything 0.45 to 2.8 m tall in its way (arena walls are 6 m)
+  and drops off the far side; one giving chase brings the idle ones within
+  14 m, and the swarm keeps 1 m apart. Poses travel in co-op (protocol
+  1009, one bit for a Cyber with none). Drawing in `app/Figures.cpp`.
 - [x] **Loot**: `maybeDropWeapon`'s odds and pool (field weapons up to the
   player's rank tier, none owned); picked up, or swept up at the end, and
   banked into the record like a pickup.
