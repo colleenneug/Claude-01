@@ -13,6 +13,7 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/ext/scalar_constants.hpp>
 #include <glm/geometric.hpp>
+#include <glm/matrix.hpp>
 #include <glm/trigonometric.hpp>
 
 namespace playground::app {
@@ -84,6 +85,32 @@ struct HostileParts {
 
   [[nodiscard]] bool stunned() const { return h.stunT > 0.0f; }
 
+  // The attack, as the drawing needs it (CyberMoves for the timings).
+  glm::vec3 muzzle{0.0f};   // world: where the Marauder's bolt leaves the cannon
+  bool hasMuzzle = false;
+  [[nodiscard]] bool aims() const { return h.type->attack == erebus::AttackStyle::Aim; }
+  [[nodiscard]] f32 raise() const {
+    const f32 a = std::clamp(h.aimRaise, 0.0f, 1.0f);
+    return a * a * (3.0f - 2.0f * a);
+  }
+  // 1 the moment it fires, easing back to 0 over recoilSeconds.
+  [[nodiscard]] f32 recoil() const {
+    if (!aims() || h.sinceAttack >= erebus::kCyber.recoilSeconds) return 0.0f;
+    const f32 k = 1.0f - h.sinceAttack / erebus::kCyber.recoilSeconds;
+    return k * k;
+  }
+  // The muzzle charging while it holds (0..1), once it is levelled.
+  [[nodiscard]] f32 charge() const {
+    if (!aims() || h.state != erebus::HostileState::Attack || h.aimRaise < 0.98f || h.sinceAttack < 0.1f) return 0.0f;
+    return std::clamp(1.0f - h.cooldown / erebus::kCyber.aimHold, 0.0f, 1.0f);
+  }
+  // Up (+) or down to its aim point from its shoulder, radians.
+  [[nodiscard]] f32 aimPitch(f32 hgt) const {
+    const glm::vec3 from = h.pos + glm::vec3(0.0f, hgt * 0.78f - h.duckDrop(), 0.0f);
+    const glm::vec3 d = h.aimPoint - from;
+    return std::clamp(std::atan2(d.y, std::max(0.5f, glm::length(glm::vec2(d.x, d.z)))), -0.6f, 0.6f);
+  }
+
   [[nodiscard]] Look glowOf(const Look& base) const {
     Look glow = base;
     glow.type = MaterialType::Emissive;
@@ -107,11 +134,20 @@ struct HostileParts {
     const Look glow = glowOf(base);
 
     const f32 hipLift = std::fabs(std::sin(h.bob)) * hgt * 0.02f * stride;
-    glm::mat4 hips = joint(root, {0, hgt * 0.46f + hipLift, 0}, 0.0f, swing * 0.10f);
+    // The attack's pose: crouched behind low cover, leaning out past tall
+    // cover, the cannon raised and levelled (the other hand bracing it),
+    // and the kick of a shot.
+    const f32 crouch = std::clamp(h.crouch, 0.0f, 1.0f);
+    const f32 up = raise(), kick = recoil();
+    const f32 pitch = aims() ? aimPitch(hgt) : 0.0f;
+    const f32 plant = up * (1.0f - crouch);  // feet apart, knees soft, while it aims standing
+    glm::mat4 hips = joint(root, {0, hgt * (0.46f - 0.315f * crouch - 0.02f * plant) + hipLift, hgt * 0.035f * kick},
+                           0.0f, swing * 0.10f, h.lean * 0.10f);
     part(out, base, box, hips, {0, 0, 0}, {0, 0, 0}, {r * 1.5f * w, hgt * 0.10f, r * 1.0f});
 
-    const f32 lean = stride < 0.05f ? 0.07f + std::sin(h.bob * 0.6f) * 0.012f : 0.07f + stride * 0.11f;
-    glm::mat4 spine = joint(hips, {0, hgt * 0.05f, 0}, lean);
+    const f32 lean = (stride < 0.05f ? 0.07f + std::sin(h.bob * 0.6f) * 0.012f : 0.07f + stride * 0.11f) +
+                     -crouch * 0.70f + kick * 0.16f - plant * 0.04f;  // + leans back
+    glm::mat4 spine = joint(hips, {0, hgt * 0.05f, 0}, lean, 0.0f, h.lean * 0.24f);
     part(out, base, box, spine, {0, hgt * 0.055f, 0}, {0, 0, 0}, {r * 1.30f * w, hgt * 0.13f, r * 0.92f});
 
     glm::mat4 chest = joint(spine, {0, hgt * 0.14f, 0}, 0.0f, -swing * 0.16f);
@@ -143,7 +179,9 @@ struct HostileParts {
 
     // Head: skull, brow, a lit visor slit, and a jaw sunk into the collar.
     glm::mat4 neck = joint(chest, {0, hgt * 0.155f, 0});
-    glm::mat4 headJ = joint(neck, {0, hgt * 0.125f - hipLift, 0}, 0.0f, -swing * 0.17f);
+    // Crouched it looks up over the cover; aiming it sights down the cannon.
+    glm::mat4 headJ = joint(neck, {0, hgt * 0.125f - hipLift, 0}, crouch * 0.60f + pitch * up * 0.6f + kick * 0.10f,
+                            -swing * 0.17f + up * 0.12f, -h.lean * 0.12f - up * 0.10f);
     part(out, base, box, headJ, {0, 0, 0}, {0, 0, 0}, {r * 0.94f, r * 0.86f, r * 0.98f});
     part(out, base, box, headJ, {0, r * 0.30f, -r * 0.34f}, {0, 0, 0}, {r * 1.00f, r * 0.18f, r * 0.34f});
     part(out, glow, box, headJ, {0, r * 0.02f, -r * 0.45f}, {0, 0, 0}, {r * 0.58f, r * 0.11f, r * 0.06f});
@@ -155,23 +193,39 @@ struct HostileParts {
       const auto s = static_cast<f32>(side);
       const f32 leg = swing * s;
 
-      glm::mat4 shoulder = joint(chest, {s * r * (heavy ? 0.94f : 0.84f), hgt * 0.055f, 0}, -leg * 0.72f, 0.0f,
-                                 s * (0.06f + stride * 0.05f));
+      // The gun arm (right, +x) comes up level with the aim point; the
+      // other comes across under the cannon to brace it. A shot kicks both up.
+      const bool gunArm = side > 0 && h.type->ranged && !heavy;
+      f32 armX = -leg * 0.72f, armZ = s * (0.06f + stride * 0.05f), elbowX = -0.32f - std::max(0.0f, leg) * 0.55f;
+      if (h.type->ranged && !heavy) {
+        const f32 aimX = (gunArm ? 1.50f : 1.30f) + pitch - lean + (gunArm ? 0.55f : 0.40f) * kick;
+        const f32 aimZ = gunArm ? -0.16f : 0.62f;
+        const f32 aimElbow = gunArm ? 0.02f : 0.55f;
+        // Crouched and hidden, it holds the cannon at its chest.
+        armX = glm::mix(armX, aimX, up);
+        armZ = glm::mix(armZ, aimZ, up);
+        elbowX = glm::mix(elbowX, aimElbow, up);
+      }
+      glm::mat4 shoulder = joint(chest, {s * r * (heavy ? 0.94f : 0.84f), hgt * 0.055f, 0}, armX, 0.0f, armZ);
       part(out, base, sph, shoulder, {s * r * 0.10f, hgt * 0.012f, 0}, {0, 0, 0}, {r * 1.06f, r * 0.81f, r * 1.09f});  // pauldron
       part(out, base, tpr, shoulder, {0, -hgt * 0.095f, 0}, {0, 0, 0}, {r * 0.34f, hgt * 0.19f, r * 0.34f});
 
-      glm::mat4 elbow = joint(shoulder, {0, -hgt * 0.19f, 0}, -0.32f - std::max(0.0f, leg) * 0.55f);
+      glm::mat4 elbow = joint(shoulder, {0, -hgt * 0.19f, 0}, elbowX);
       part(out, base, sph, elbow, {0, 0, 0}, {0, 0, 0}, {r * 0.34f, r * 0.34f, r * 0.34f});
       part(out, base, tpr, elbow, {0, -hgt * 0.09f, 0}, {0, 0, 0}, {r * 0.30f, hgt * 0.18f, r * 0.30f});
       part(out, base, box, elbow, {0, -hgt * 0.195f, -r * 0.04f}, {0, 0, 0}, {r * 0.22f, r * 0.26f, r * 0.20f});  // hand
       if (side > 0) rightElbow = elbow;
 
       // A knee that bends backwards is the clearest tell of a fake walk.
-      glm::mat4 hip = joint(hips, {s * r * 0.45f, -hgt * 0.02f, 0}, leg);
+      // Crouched: thighs forward, shins back, the body down on its heels;
+      // one knee lower than the other, so it reads as braced and not seated.
+      const f32 kneel = crouch * (side > 0 ? 1.0f : 0.85f);
+      glm::mat4 hip = joint(hips, {s * r * 0.45f, -hgt * 0.02f, 0}, leg + kneel * 1.45f + plant * 0.14f - h.lean * s * 0.05f,
+                            0.0f, s * (plant * 0.10f + crouch * 0.12f));
       part(out, base, sph, hip, {0, 0, 0}, {0, 0, 0}, {r * 0.52f, r * 0.52f, r * 0.52f});
       part(out, base, tpr, hip, {0, -hgt * 0.115f, 0}, {0, 0, 0}, {r * 0.48f, hgt * 0.23f, r * 0.48f});
 
-      glm::mat4 knee = joint(hip, {0, -hgt * 0.23f, 0}, std::max(0.0f, -leg) * 1.7f + 0.06f);
+      glm::mat4 knee = joint(hip, {0, -hgt * 0.23f, 0}, std::max(0.0f, -leg) * 1.7f + 0.06f - kneel * 2.50f - plant * 0.30f);
       part(out, base, sph, knee, {0, 0, 0}, {0, 0, 0}, {r * 0.42f, r * 0.42f, r * 0.42f});
       part(out, base, tpr, knee, {0, -hgt * 0.115f, 0}, {0, 0, 0}, {r * 0.40f, hgt * 0.23f, r * 0.40f});
       part(out, base, box, knee, {0, -hgt * 0.195f, -r * 0.14f}, {0, 0, 0}, {r * 0.34f, hgt * 0.045f, r * 0.72f});  // foot
@@ -186,9 +240,32 @@ struct HostileParts {
         part(out, base, tpr, mount, {0, r * 0.30f, -hgt * 0.17f}, {90, 0, 0}, {r * 0.24f, hgt * 0.24f, r * 0.24f});
         part(out, glow, cyl, mount, {0, r * 0.30f, -hgt * 0.29f}, {90, 0, 0}, {r * 0.26f, r * 0.05f, r * 0.26f});
       } else {
-        part(out, base, box, rightElbow, {0, -hgt * 0.10f, -r * 0.28f}, {0, 0, 0}, {r * 0.37f, r * 0.34f, hgt * 0.24f});
-        part(out, base, tpr, rightElbow, {0, -hgt * 0.13f, -r * 0.55f}, {90, 0, 0}, {r * 0.24f, hgt * 0.24f, r * 0.24f});
-        part(out, glow, cyl, rightElbow, {0, -hgt * 0.13f, -r * 0.72f}, {90, 0, 0}, {r * 0.18f, r * 0.05f, r * 0.18f});
+        // The forearm cannon. At the hip it points ahead off the hanging
+        // forearm; raised, it turns to lie along the forearm, out past the fist.
+        glm::mat4 gun = joint(rightElbow, {0, -hgt * 0.13f, 0}, -glm::half_pi<f32>() * up);
+        const f32 lift = r * 0.10f * up;  // sits on top of the arm, not through it
+        part(out, base, box, gun, {0, hgt * 0.03f + lift, -r * 0.28f}, {0, 0, 0}, {r * 0.37f, r * 0.34f, hgt * 0.24f});
+        part(out, base, tpr, gun, {0, lift, -r * 0.55f}, {90, 0, 0}, {r * 0.24f, hgt * 0.24f, r * 0.24f});
+        // Cooling fins along the barrel that light as it charges.
+        const f32 heat = charge();
+        Look fin = glow;
+        fin.emissiveIntensity = glow.emissiveIntensity * (0.25f + heat * 2.2f);
+        for (int i = 0; i < 3; i++) {
+          part(out, fin, box, gun, {0, lift + r * 0.13f, -r * (0.40f + 0.14f * static_cast<f32>(i))}, {0, 0, 0},
+               {r * 0.30f, r * 0.03f, r * 0.05f});
+        }
+        Look mouth = glow;
+        mouth.emissive = glm::mix(glow.emissive, glm::vec3(1.0f, 0.95f, 0.85f), heat * 0.7f);
+        mouth.emissiveIntensity = glow.emissiveIntensity * (1.0f + heat * 4.0f + kick * 8.0f);
+        part(out, mouth, cyl, gun, {0, lift, -r * 0.72f}, {90, 0, 0}, {r * 0.18f, r * 0.05f, r * 0.18f});
+        if (heat > 0.05f) {
+          // The bolt gathering in the muzzle.
+          Look ball = mouth;
+          ball.emissiveIntensity = 2.0f + heat * 6.0f;
+          part(out, ball, sph, gun, {0, lift, -r * 0.80f}, {0, 0, 0}, glm::vec3(r * (0.06f + heat * 0.16f)));
+        }
+        muzzle = glm::vec3(gun * glm::vec4(0.0f, lift, -r * 0.82f, 1.0f));
+        hasMuzzle = true;
       }
     }
   }
@@ -200,8 +277,53 @@ struct HostileParts {
     const render::MeshHandle box = m.box, sph = m.sphere, cyl = m.cylinder, tpr = m.taper;
     const Look glow = glowOf(base);
 
-    glm::mat4 core = joint(root, {0, hgt * 0.62f, 0}, 0.06f + std::min(0.3f, speedFrac * 0.24f), 0.0f,
-                           std::sin(h.bob * 0.7f) * 0.10f);
+    // The Scarab's lunge (CyberMoves): it coils (drops and rears back, jaws
+    // wide), darts (nose down, stretched, arms out), snaps its jaws shut on
+    // the bite and springs back in a hop. Climbing a face, it rears up the
+    // wall with its arms clawing at it.
+    const auto& mv = erebus::kCyber;
+    const bool lunger = h.type->attack == erebus::AttackStyle::Lunge;
+    const f32 biteAt = mv.coilSeconds + mv.dartSeconds;
+    f32 drop = 0.0f, pitch = 0.0f, hop = 0.0f, stretch = 1.0f, jaw = 0.0f, reach = 0.0f, spin = 1.0f, burn = 1.0f;
+    if (lunger) jaw = 0.18f + 0.06f * std::sin(h.bob * 5.0f);  // a twitch while it waits
+    if (lunger && h.lungeT >= 0.0f) {
+      const f32 t = h.lungeT;
+      if (t < mv.coilSeconds) {
+        const f32 c = t / mv.coilSeconds;
+        const f32 e = c * c * (3.0f - 2.0f * c);
+        drop = e * 0.20f;
+        pitch = e * 0.35f;  // + is nose up
+        jaw = 0.18f + e * 0.80f;
+        reach = -e * 0.6f;
+        spin = 1.0f + e * 3.0f;
+        burn = 1.0f + e * 1.5f;
+      } else if (t < biteAt) {
+        const f32 d = (t - mv.coilSeconds) / mv.dartSeconds;
+        drop = (1.0f - d) * 0.20f;
+        pitch = 0.35f - d * 0.95f;
+        stretch = 1.0f + std::sin(d * glm::pi<f32>()) * 0.22f;
+        jaw = d < 0.6f ? 0.98f : 0.98f * (1.0f - (d - 0.6f) / 0.4f);
+        reach = d * 1.1f;
+        spin = 4.0f;
+        burn = 3.5f;
+      } else {
+        const f32 u = std::min(1.0f, (t - biteAt) / mv.springSeconds);
+        hop = std::sin(u * glm::pi<f32>()) * 0.35f;
+        pitch = -0.60f * (1.0f - u) + 0.45f * std::sin(u * glm::pi<f32>());
+        jaw = u < 0.25f ? 0.0f : (u - 0.25f) / 0.75f * 0.18f;
+        reach = 1.1f * (1.0f - u);
+        spin = 4.0f - u * 3.0f;
+        burn = 2.5f - u * 1.5f;
+      }
+    }
+    if (h.climbing) {
+      pitch = 1.05f;
+      spin = 3.0f;
+      burn = 2.5f;
+    }
+    glm::mat4 core = joint(root, {0, hgt * (0.62f - drop) + hop, 0},
+                           0.06f + std::min(0.3f, speedFrac * 0.24f) + pitch, 0.0f, std::sin(h.bob * 0.7f) * 0.10f);
+    core = glm::scale(core, glm::vec3(1.0f, 1.0f / std::sqrt(stretch), stretch));
 
     part(out, base, sph, core, {0, 0, 0}, {0, 0, 0}, {r * 1.24f, r * 1.07f, r * 1.39f});
     part(out, base, tpr, core, {0, r * 0.34f, 0}, {0, 0, 0}, {r * 1.32f, r * 0.30f, r * 1.32f});
@@ -217,20 +339,40 @@ struct HostileParts {
            {0, glm::degrees(a), 12.6f}, {r * 0.09f, r * 0.44f, r * 0.62f});  // fins
     }
 
-    // The ring: alternating segments are lit.
-    const f32 spin = h.bob * 2.2f;
+    // The jaws: a pair of mandibles either side of the optic, wide on the
+    // coil and snapped shut on the bite.
+    if (lunger) {
+      for (int side = -1; side <= 1; side += 2) {
+        const auto s = static_cast<f32>(side);
+        glm::mat4 hinge = joint(core, {s * r * 0.42f, -r * 0.30f, -r * 0.62f}, 0.10f, -s * (jaw * 0.9f - 0.12f));
+        part(out, base, box, hinge, {0, 0, -r * 0.16f}, {0, 0, 0}, {r * 0.16f, r * 0.14f, r * 0.34f});
+        glm::mat4 tip = joint(hinge, {0, 0, -r * 0.32f}, 0.0f, s * 0.55f);
+        part(out, base, tpr, tip, {0, 0, -r * 0.20f}, {-90, 0, 0}, {r * 0.13f, r * 0.42f, r * 0.11f});
+        Look edge = glow;
+        edge.emissiveIntensity = glow.emissiveIntensity * (0.6f + jaw * 1.6f);
+        part(out, edge, box, tip, {-s * r * 0.05f, 0, -r * 0.18f}, {0, 0, 0}, {r * 0.03f, r * 0.05f, r * 0.30f});
+      }
+    }
+
+    // The ring: alternating segments are lit (spinning up as it lunges).
+    const f32 turn = h.bob * 2.2f * spin;
     for (int i = 0; i < 8; i++) {
-      const f32 a = static_cast<f32>(i) / 8.0f * kTwoPi + spin;
+      const f32 a = static_cast<f32>(i) / 8.0f * kTwoPi + turn;
       part(out, (i % 2) != 0 ? glow : base, box, core, {std::sin(a) * r * 1.02f, 0, std::cos(a) * r * 1.02f},
            {0, glm::degrees(a), 0}, {r * 0.30f, r * 0.11f, r * 0.16f});
     }
 
     part(out, base, tpr, core, {0, -r * 0.62f, 0}, {0, 0, 0}, {r * 0.56f, r * 0.26f, r * 0.56f});
-    part(out, glow, tpr, core, {0, -r * 0.82f, 0}, {0, 0, 180}, {r * 0.34f, r * 0.14f, r * 0.34f});
+    Look thrust = glow;
+    thrust.emissiveIntensity = glow.emissiveIntensity * burn;
+    part(out, thrust, tpr, core, {0, -r * 0.82f, 0}, {0, 0, 180}, {r * 0.34f, r * 0.14f * burn, r * 0.34f});
 
     for (int side = -1; side <= 1; side += 2) {
       const auto s = static_cast<f32>(side);
-      glm::mat4 shoulder = joint(core, {s * r * 0.34f, -r * 0.5f, -r * 0.1f}, 0.5f + std::sin(h.bob * 0.9f + s) * 0.10f);
+      // Out ahead on the dart; clawing in turn at the face when it climbs.
+      const f32 claw = h.climbing ? std::sin(h.bob * 1.4f + s * 1.6f) * 0.7f + 0.9f : 0.0f;
+      glm::mat4 shoulder = joint(core, {s * r * 0.34f, -r * 0.5f, -r * 0.1f},
+                                 0.5f + std::sin(h.bob * 0.9f + s) * 0.10f + reach + claw);
       part(out, base, tpr, shoulder, {0, -r * 0.21f, 0}, {0, 0, 0}, {r * 0.12f, r * 0.42f, r * 0.12f});
       glm::mat4 elbow = joint(shoulder, {0, -r * 0.42f, 0}, -0.9f + std::sin(h.bob * 1.3f + s) * 0.12f);
       part(out, base, box, elbow, {0, -r * 0.10f, 0}, {0, 0, 0}, {r * 0.08f, r * 0.20f, r * 0.08f});
@@ -315,6 +457,52 @@ void appendHostile(std::vector<render::MeshInstance>& out, const ViewModelMeshes
     parts.flyer(base, root, hgt, r, stride);
   } else {
     parts.walker(base, root, hgt, r, swing, stride);
+  }
+
+  // The Marauder's shot: a flash at the muzzle and a bolt you can see come
+  // at you (the round itself lands the moment it fires, as before).
+  if (parts.hasMuzzle && parts.aims() && h.sinceAttack < 0.2f && h.state != erebus::HostileState::Dying) {
+    Look hot{.type = MaterialType::Emissive, .emissive = glm::mix(type.glow, glm::vec3(1.0f), 0.55f),
+             .emissiveIntensity = 9.0f, .castShadow = false};
+    const f32 t = h.sinceAttack;
+    if (t < 0.08f) {
+      const f32 k = 1.0f - t / 0.08f;
+      const glm::mat4 at = glm::translate(glm::mat4(1.0f), parts.muzzle);
+      part(out, hot, meshes.sphere, at, {0, 0, 0}, {0, 0, 0}, glm::vec3(r * (0.25f + 0.35f * k)));
+      Look star = hot;
+      star.emissiveIntensity = 6.0f * k;
+      part(out, star, meshes.box, root, glm::vec3(glm::inverse(root) * glm::vec4(parts.muzzle, 1.0f)), {0, 0, 45},
+           {r * 1.4f * k, r * 0.06f, r * 0.06f});
+      part(out, star, meshes.box, root, glm::vec3(glm::inverse(root) * glm::vec4(parts.muzzle, 1.0f)), {0, 0, -45},
+           {r * 1.4f * k, r * 0.06f, r * 0.06f});
+    }
+    const glm::vec3 path = h.aimPoint - parts.muzzle;
+    const f32 length = glm::length(path);
+    constexpr f32 kFlight = 0.12f;  // seconds from the muzzle to the target
+    if (length > 0.5f && t < kFlight) {
+      const glm::vec3 dir = path / length;
+      const f32 headAt = std::min(1.0f, t / kFlight) * length + 1.2f;
+      const f32 tailAt = std::max(0.0f, headAt - 4.0f);
+      const f32 span = std::min(headAt, length) - tailAt;
+      if (span > 0.05f) {
+        const glm::vec3 mid = parts.muzzle + dir * (tailAt + span * 0.5f);
+        // The unit cylinder stands along +y: turn y onto the bolt's line.
+        const glm::vec3 side = glm::normalize(glm::cross(dir, std::abs(dir.y) > 0.95f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0)));
+        const glm::vec3 third = glm::cross(side, dir);
+        glm::mat4 m(1.0f);
+        m[0] = glm::vec4(side, 0.0f);
+        m[1] = glm::vec4(dir, 0.0f);
+        m[2] = glm::vec4(third, 0.0f);
+        m[3] = glm::vec4(mid, 1.0f);
+        out.push_back({.mesh = meshes.cylinder, .material = materialOf(hot),
+                       .transform = glm::scale(m, glm::vec3(0.07f, span, 0.07f)), .castsShadow = false});
+        Look halo = hot;
+        halo.emissive = type.glow;
+        halo.emissiveIntensity = 2.2f;
+        out.push_back({.mesh = meshes.cylinder, .material = materialOf(halo),
+                       .transform = glm::scale(m, glm::vec3(0.18f, span * 0.92f, 0.18f)), .castsShadow = false});
+      }
+    }
   }
 }
 

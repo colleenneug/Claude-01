@@ -374,6 +374,22 @@ std::vector<std::byte> encode(const Snapshot& message) {
     out.writeF32(f.singT);
     out.writeBool(f.asleep);
     out.writeBool(f.boss);
+    // The attack's pose, only while there is one (a sleeping or walking
+    // Cyber is most of them): one bit otherwise.
+    const bool posed = f.aimRaise > 0.0f || f.crouch > 0.0f || f.lean != 0.0f || f.lungeT >= 0.0f || f.climbing ||
+                       f.sinceAttack < 1.0f;
+    out.writeBool(posed);
+    if (posed) {
+      out.writeF32(f.cooldown);
+      out.writeF32(f.aimRaise);
+      out.writeF32(std::min(f.sinceAttack, 99.0f));
+      out.writeF32(f.crouch);
+      out.writeF32(f.lean);
+      out.writeF32(f.lungeT);
+      writeVec3(out, f.aimPoint);
+      writeVec3(out, f.lungeDir);
+      out.writeBool(f.climbing);
+    }
   }
   writeCount(out, w.supplies.size());
   for (usize i = 0; i < std::min<usize>(w.supplies.size(), kMaxListed); ++i) {
@@ -535,6 +551,17 @@ std::optional<Snapshot> decodeSnapshot(std::span<const std::byte> packet) {
       f.singT = in->readF32();
       f.asleep = in->readBool();
       f.boss = in->readBool();
+      if (in->readBool()) {
+        f.cooldown = in->readF32();
+        f.aimRaise = in->readF32();
+        f.sinceAttack = in->readF32();
+        f.crouch = in->readF32();
+        f.lean = in->readF32();
+        f.lungeT = in->readF32();
+        f.aimPoint = readVec3(*in);
+        f.lungeDir = readVec3(*in);
+        f.climbing = in->readBool();
+      }
     }
     w.hostiles.push_back(std::move(f));
   }

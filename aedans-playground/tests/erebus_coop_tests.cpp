@@ -161,6 +161,35 @@ TEST_CASE("co-op messages come back off the wire as they went on") {
   CHECK(s->world.supplies.size() == 1);
   CHECK(s->world.operatives[0].phaseStage == PhaseStage::None);
 
+  // A Marauder up out of cover with its cannon levelled, a Scarab mid-lunge
+  // and one climbing: the poses travel (and a Cyber with none costs a bit).
+  WorldSnapshot attacking = snap;
+  REQUIRE(attacking.hostiles.size() >= 4);
+  WorldSnapshot::Foe& aiming = attacking.hostiles[1];
+  aiming.aimRaise = 1.0f;
+  aiming.cooldown = 0.3f;
+  aiming.sinceAttack = 0.05f;
+  aiming.crouch = 0.25f;
+  aiming.lean = -0.5f;
+  aiming.aimPoint = {1.0f, 1.2f, -3.0f};
+  WorldSnapshot::Foe& biting = attacking.hostiles[2];
+  biting.lungeT = 0.31f;
+  biting.lungeDir = {0.0f, 0.0f, -1.0f};
+  attacking.hostiles[3].climbing = true;
+  const auto posed = coop::decodeSnapshot(coop::encode(coop::Snapshot{.placeSerial = 4, .world = attacking}));
+  REQUIRE(posed);
+  const WorldSnapshot::Foe& gotAim = posed->world.hostiles[1];
+  CHECK(gotAim.aimRaise == 1.0f);
+  CHECK(gotAim.cooldown == 0.3f);
+  CHECK(gotAim.sinceAttack == 0.05f);
+  CHECK(gotAim.crouch == 0.25f);
+  CHECK(gotAim.lean == -0.5f);
+  CHECK(gotAim.aimPoint == aiming.aimPoint);
+  CHECK(posed->world.hostiles[2].lungeT == 0.31f);
+  CHECK(posed->world.hostiles[2].lungeDir == biting.lungeDir);
+  CHECK(posed->world.hostiles[3].climbing);
+  CHECK(posed->world.hostiles[4].lungeT == -1.0f);
+
   // A Wraith mid PHASE STEP: the run travels with it.
   WorldSnapshot phasing = snap;
   WorldSnapshot::Op& wraith = phasing.operatives[1];

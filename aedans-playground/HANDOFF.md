@@ -667,6 +667,22 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   springs, beats, cases and arms `app/MissionSceneGun.cpp`. Purely what you
   see: nothing in the world's rules changed (a gun can still fire the
   moment it is selected; the draw snaps up when it does).
+- [x] **The Marauder's and Scarab's attacks** (`attack = aim | lunge`,
+  `takes_cover`, `climbs` in `content/enemies/*.cfg`; timings in
+  `kCyber`, `Combat.h`). The Marauder plants its feet, raises its forearm
+  cannon level with the other hand bracing it, holds while the muzzle
+  charges (`aimHold`, never a snap shot) and fires a bolt you can see come
+  at you, rocking back from the kick. In range near a crate it walks
+  behind it: low cover, it crouches (its hit spheres drop with it,
+  `duck`) and comes up to fire; tall cover, it stands hidden near an edge
+  and steps out past it to fire; flanked, it goes back to where it last
+  saw you rather than straight at you into the crate. The Scarab (still the
+  flyer body, now with mandibles) coils, darts in, bites when its jaws
+  close (a target that stepped away is missed) and springs back; it goes
+  up and over anything 0.45 to 2.8 m tall in its way (arena walls are 6 m)
+  and drops off the far side; one giving chase brings the idle ones within
+  14 m, and the swarm keeps 1 m apart. Poses travel in co-op (protocol
+  1009, one bit for a Cyber with none). Drawing in `app/Figures.cpp`.
 - [x] **Loot**: `maybeDropWeapon`'s odds and pool (field weapons up to the
   player's rank tier, none owned); picked up, or swept up at the end, and
   banked into the record like a pickup.
