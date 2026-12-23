@@ -45,15 +45,21 @@ Or from a terminal:
   with `--scene erebus --connect THE-SERVER'S-IP`. More than one server:
   add `--peer OTHER-IP:27015` to a server and it sends players on when full.
 - **Slow computer?** Press **F9** in a mission to change the graphics
-  quality (LOW / MEDIUM / HIGH), or start with `--quality low`.
+  quality (LOW / MEDIUM / HIGH), or change it on the **SETTINGS** tab, or
+  start with `--quality low`. The game remembers what you pick.
+- **The first screen has three tabs** (press **Tab**): **RECORDS** (your save
+  slots), **CHARACTER** (your armour, paint and visor colour, with your
+  Strider turning beside them) and **SETTINGS** (graphics, model detail,
+  mouse speed, invert look, volume, and every key: pick a key, press
+  **Enter**, then press the new key).
 
 ## 4. Keys
 
 | Where | Keys |
 |---|---|
 | Menus | arrows and **Enter**, **Escape** back, **Tab** switches tabs |
-| On foot | **W A S D** move, mouse looks, **click** shoots, **right mouse** aims (snipers zoom), **R** reload, **1 / 2** guns, **Space** jump, **Shift** sprint, **Ctrl** crouch / slide, **Q** ability, **E** use / talk |
-| In a mission | **Escape** asks to leave (Y leaves, N stays); radar top right |
+| On foot | **W A S D** move, mouse looks, **click** shoots, **right mouse** aims (snipers zoom), **R** reload, **1 / 2** guns, **Space** jump, **Shift** sprint, **Ctrl** crouch / slide, **Q** ability, **E** use / talk (all can be changed on the SETTINGS tab) |
+| Anywhere in play | **Escape** opens the menu: resume, settings, leave the mission, switch character, quit. Alone, the game waits while it is open; radar top right in a mission |
 | In space | **W / S** thrust and brake, **A / D** strafe, **Space / Ctrl** up and down, **Shift** boost, mouse steers, **E** dock or land |
 | Online | **F2** social screen: **F** friend, **I** invite to squad, **A** accept, **J** join them, **L** leave squad |
 
@@ -62,5 +68,6 @@ Or from a terminal:
 - *"cannot find Vulkan"*: install the Vulkan SDK and restart the terminal.
 - *The game says a mission would not load*: send the log (the black window
   text) to the next session.
-- Saves are in `build\windows-vs\app\Release\saves` (three slots, and
-  `account.dat` with your gamer tag and friends).
+- Saves are in `build\windows-vs\app\Release\saves` (three slots,
+  `account.dat` with your gamer tag and friends, and `settings.cfg` with your
+  settings and keys: delete it to go back to the defaults).

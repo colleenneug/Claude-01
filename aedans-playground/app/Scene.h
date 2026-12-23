@@ -37,6 +37,8 @@ class Scene {
   // True while Escape means something else (holding it skips a cutscene),
   // so it does not quit the game.
   [[nodiscard]] virtual bool consumesEscape() const { return false; }
+  // True once the player chose QUIT GAME (the settings): the app closes.
+  [[nodiscard]] virtual bool wantsQuit() const { return false; }
   // Non-zero if the scene failed (the network client was rejected or dropped).
   [[nodiscard]] virtual int exitCode() const { return 0; }
 };

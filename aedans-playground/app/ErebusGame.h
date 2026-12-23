@@ -5,7 +5,12 @@
 //
 //    SLOT SELECT   three records (save1.dat .. save3.dat). 1 2 3 or Up/Down
 //                  and Enter; D deletes (Y to confirm). An empty slot makes
-//                  a new record.
+//                  a new record. Tab moves to the first screen's other tabs:
+//                  CHARACTER (the record's armour, paint and visor colour,
+//                  the Strider turning beside them) and SETTINGS (graphics,
+//                  the mouse, the sound, every key). ErebusMenus.cpp.
+//    PAUSE         Escape in play: resume, the settings, leave the mission,
+//                  switch character, quit. Alone the world waits for you.
 //    NEW RECORD    pick a doctrine (1 2 3 or Left/Right, Enter; Escape back).
 //    MISSION       a MissionScene. When it ends, what it earned is banked
 //                  into the record and saved, and the DEBRIEF says what.
@@ -41,6 +46,7 @@
 
 #include "MissionScene.h"
 #include "SpaceScene.h"
+#include "ViewModel.h"
 #include "Scene.h"
 #include "Server.h"
 
@@ -75,6 +81,8 @@ struct ErebusGameDesc {
   std::optional<u32> slot;            // 1..3: skip the slot screen and play that record
   std::optional<ClientOptions> coop;  // play on this co-op server (--connect HOST --scene erebus)
   bool online = false;                // --online: find a game on the LAN, or host one (O on the slot screen)
+  bool qualityGiven = false;          // --quality: it wins over the saved setting
+  bool integratedGpu = false;         // built-in graphics: LIGHT models until the player picks
 };
 
 class ErebusGame final : public Scene {
@@ -92,9 +100,13 @@ class ErebusGame final : public Scene {
   void drawHud(render::OverlayList& overlay, glm::vec2 screen) override;
   void logSummary() override;
   [[nodiscard]] bool consumesEscape() const override;
+  [[nodiscard]] bool wantsQuit() const override { return quit_; }
 
  private:
-  enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Connecting, Playing, Debrief, Hub, Notice, Talk, Social };
+  enum class Screen : u8 { SlotSelect, ConfirmDelete, NewRecord, Connecting, Playing, Debrief, Hub, Notice, Talk, Social, Paused };
+  // The first screen's tabs (Tab moves between them): the records, the
+  // highlighted record's look, and the settings.
+  enum class FrontTab : u8 { Records, Character, Settings };
   enum class HubTab : u8 { Route, Gear, Contracts, Upgrades, Appraisal, Shipyard };
   // One line of a post's list (ErebusPosts.cpp).
   // One row of a post's list, as Hud::drawPost lays it out: the name and a
@@ -142,6 +154,35 @@ class ErebusGame final : public Scene {
   void stepOnlineSpace(const FixedStep& step, const platform::InputState& input);
   void departOnline(const Departure& d);
   void toast(std::string text);
+  // The settings page, the CHARACTER tab and the pause menu (ErebusMenus.cpp).
+  struct SettingsRow {
+    enum class Kind : u8 { Header, Graphics, Models, Mouse, Invert, Volume, Key, ResetKeys, SwitchRecord, Quit };
+    Kind kind;
+    usize action = 0;     // Key: which of erebus::bindableActions()
+    const char* heading = "";  // Header: its words
+  };
+  [[nodiscard]] std::vector<SettingsRow> settingsRows() const;
+  bool updateSettingsPage(const platform::InputState& input);  // false once Escape closes it
+  void drawSettingsPage(render::OverlayList& overlay, glm::vec2 screen, f32 top) const;
+  void changeSetting(const SettingsRow& row, int step);
+  void saveSettings();
+  void applySettings();  // the scenes read the keys again, the volume is set
+  void updateCharacterTab(const platform::InputState& input);
+  void drawCharacterTab(render::OverlayList& overlay, glm::vec2 screen) const;
+  void extractCharacterPreview(render::FrameData& frame);
+  [[nodiscard]] bool showingPreview() const;
+  void changeLook(u32 row, int step);
+  void applyOwnLook();  // the HUD's colour and our own body, from the record
+  void drawFrontTabs(render::OverlayList& overlay, glm::vec2 screen) const;
+  [[nodiscard]] bool canPause() const;
+  void openPause();
+  void resume();
+  void updatePause(const platform::InputState& input);
+  void drawPause(render::OverlayList& overlay, glm::vec2 screen) const;
+  enum class PauseItem : u8 { Resume, Settings, Leave, SwitchRecord, Quit };
+  [[nodiscard]] std::vector<PauseItem> pauseItems() const;
+  void switchRecord();  // back to the first screen, the record saved
+  void quitGame();
 
   // Places.
   void pickSlot(u32 slot);
@@ -218,6 +259,23 @@ class ErebusGame final : public Scene {
   std::vector<Toast> toasts_;
 
   u32 missionsPlayed_ = 0, missionsCompleted_ = 0, saves_ = 0;
+
+  FrontTab frontTab_ = FrontTab::Records;
+  u32 settingsCursor_ = 0;   // a row of settingsRows()
+  u32 settingsColumn_ = 0;   // on a key row: KEY 1 or KEY 2
+  bool settingsCapture_ = false;  // waiting for the key to bind
+  i32 confirmRow_ = -1;      // SWITCH or QUIT pressed once mid-mission: again to be sure
+  u32 lookCursor_ = 0;       // the CHARACTER tab's row
+  f32 previewSpin_ = 0.0f;   // the figure turning on the CHARACTER tab
+  ViewModelMeshes previewMeshes_;
+  render::MeshHandle pedestal_;      // wound the usual way (the figure's meshes are Erebus Cradle's inside-out ones)
+  bool previewReady_ = false;        // its meshes made
+  bool previewEnvironment_ = false;  // the sky set for it (a place sets its own)
+  u32 pauseCursor_ = 0;
+  bool pauseSettings_ = false;  // the settings page open behind the pause menu
+  bool quit_ = false;
+  bool integratedGpu_ = false;
+  u8 lastQuality_ = 0;  // F9 changes the graphics anywhere: saved when it does
 };
 
 }  // namespace playground::app

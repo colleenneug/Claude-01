@@ -453,7 +453,9 @@ int main(int argc, char** argv) {
                                                .saveFolder = options->saveDir.value_or(exeDir / "saves"),
                                                .slot = options->slot,
                                                .coop = options->connect ? std::optional(client) : std::nullopt,
-                                               .online = options->online});
+                                               .online = options->online,
+                                               .qualityGiven = options->qualityGiven,
+                                               .integratedGpu = renderer.integratedGpu()});
     if (!erebusGame) {
       log::critical(Category::Game, "Erebus Cradle could not start ({}): {}", describe(erebusGame.error().code),
                     erebusGame.error().message);
@@ -521,6 +523,7 @@ int main(int argc, char** argv) {
     if (input.pressed(platform::Key::Escape) && !scene->consumesEscape()) application.requestQuit();
     fpsCounter.update(time);
     scene->update(time, input);
+    if (scene->wantsQuit()) application.requestQuit();
   });
 
   // Once per rendered frame: what the scene shows.

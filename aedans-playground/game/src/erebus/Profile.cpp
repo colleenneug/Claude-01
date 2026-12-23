@@ -239,6 +239,7 @@ Profile ProfileStore::parse(std::string_view text, std::string_view file) {
     else if (k == "equipped_armor") p.equippedArmor = std::string(v);
     else if (k == "equipped_cosmetic") p.equippedCosmetic = std::string(v);
     else if (k == "equipped_ship") p.equippedShip = std::string(v);
+    else if (k == "paint") p.paint = std::string(v);
     else if (k == "net_id" || k == "gamer_tag" || k == "tag_number") {
       // the original's online identity, now in its account file
     } else {
@@ -275,6 +276,9 @@ std::string ProfileStore::format(const Profile& p) {
   for (const Profile::ActiveBounty& b : p.bounties) out += std::format("bounty {} {}\n", b.id, b.progress);
   list("bounty_done", p.bountiesDone);
   list("upgrade", p.upgrades);
+  // This build's own: the paint chosen on the CHARACTER tab (written only
+  // once chosen, so a record that never chose reads as the original's).
+  if (!p.paint.empty()) line("paint", p.paint);
   return out;
 }
 

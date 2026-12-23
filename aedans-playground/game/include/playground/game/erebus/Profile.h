@@ -45,6 +45,7 @@ struct Profile {
   std::string equippedArmor;
   std::string equippedCosmetic;
   std::string equippedShip;
+  std::string paint;  // the armour's colour (the CHARACTER tab); empty: one from the name, as the original
   std::vector<std::string> completedMissions;
 
   struct ActiveBounty {

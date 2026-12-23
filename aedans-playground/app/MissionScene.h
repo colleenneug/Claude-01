@@ -109,6 +109,17 @@ class MissionScene final : public Scene {
   void setTalking(bool talking) noexcept { talking_ = talking; }
   [[nodiscard]] bool consumesEscape() const override;
 
+  // The player's settings changed (PlayerSettings.h): the keys are read again.
+  void applySettings();
+  // The record's look: the HUD's colour (its equipped cosmetic), and our own
+  // body when a third-person view shows it (its paint and armour).
+  void setOwnLook(glm::vec3 hudAccent, glm::vec3 paint, u8 armourStyle);
+  // The pause menu (ErebusGame): Escape opens it unless a cutscene is on
+  // (where Escape skips). LEAVE MISSION is offered while canLeave().
+  [[nodiscard]] bool cutsceneActive() const noexcept;
+  [[nodiscard]] bool canLeave() const noexcept;
+  void leave();
+
   // Over: complete and its closing scene done, or failed and the news read.
   [[nodiscard]] bool finished() const noexcept;
   // Left by choice (Escape, then Y): not cleared, but what was done is kept.
@@ -279,7 +290,8 @@ class MissionScene final : public Scene {
   [[nodiscard]] bool scoped() const noexcept;
   // Escape in a mission: "LEAVE THE MISSION?" (main.cpp's leave confirm).
   bool leaveConfirm_ = false, left_ = false;
-  [[nodiscard]] bool canLeave() const noexcept;
+  glm::vec3 ownPaint_{0.0f};  // 0: the colour from the name, as for everyone
+  u8 ownArmour_ = 0;          // Figures.h OperativeLook::armour
   f32 qualityNoteT_ = 0.0f;
   void drawRadar(render::OverlayList& overlay, glm::vec2 screen) const;
   void drawLeaveConfirm(render::OverlayList& overlay, glm::vec2 screen) const;

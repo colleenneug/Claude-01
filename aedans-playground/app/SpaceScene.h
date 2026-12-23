@@ -19,6 +19,7 @@
 
 #include "playground/audio/AudioEngine.h"
 #include "playground/core/Result.h"
+#include "playground/engine/Actions.h"
 #include "playground/game/erebus/Content.h"
 #include "playground/game/erebus/SpaceFlight.h"
 #include "playground/platform/Window.h"
@@ -67,6 +68,8 @@ class SpaceScene final : public Scene {
   void drawHud(render::OverlayList& overlay, glm::vec2 screen) override;
   void logSummary() override;
   [[nodiscard]] bool consumesEscape() const override;
+  // The player's settings changed (PlayerSettings.h): the keys are read again.
+  void applySettings();
 
   // E in range of somewhere the ship can go, since the last call.
   [[nodiscard]] std::optional<Departure> takeDeparture();
@@ -84,6 +87,7 @@ class SpaceScene final : public Scene {
   [[nodiscard]] f32 yawRadians() const noexcept;
 
  private:
+  engine::ActionMap controls_;  // the player's keys (PlayerSettings.h)
   SpaceScene(render::Renderer& renderer, platform::Window& window,
              std::shared_ptr<const game::erebus::ContentLibrary> content)
       : renderer_(renderer), window_(window), content_(std::move(content)), flight_(*content_) {}

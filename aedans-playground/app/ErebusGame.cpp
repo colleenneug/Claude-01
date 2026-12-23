@@ -4,10 +4,13 @@
 // =============================================================================
 
 #include "ErebusGame.h"
+#include "PlayerSettings.h"
+#include "Quality.h"
 
 #include "playground/core/Log.h"
 #include "playground/game/erebus/MissionWorld.h"
 #include "playground/render/Overlay.h"
+#include "playground/render/Primitives.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -70,6 +73,20 @@ Result<std::unique_ptr<ErebusGame>> ErebusGame::create(render::Renderer& rendere
   game->saveFolder_ = desc.saveFolder;
   game->onlineMode_ = desc.online;
   if (auto account = erebus::loadAccount(desc.saveFolder)) game->account_ = std::move(*account);
+  // The player's settings (the SETTINGS tab): the graphics they chose win
+  // over the GPU's guess, but not over --quality.
+  playerSettings() = erebus::Settings::load(desc.saveFolder / "settings.cfg");
+  game->integratedGpu_ = desc.integratedGpu;
+  if (!desc.qualityGiven && playerSettings().graphics) quality() = static_cast<Quality>(std::min<u8>(*playerSettings().graphics, 2));
+  game->lastQuality_ = static_cast<u8>(quality());
+  if (sound != nullptr) sound->setMasterVolume(playerSettings().volume);
+  if (Status s = game->previewMeshes_.create(renderer); s) game->previewReady_ = true;
+  else log::warn(Category::Game, "no character preview: {}", s.error().message);
+  if (auto pedestal = renderer.createMesh(render::cylinder(0.5f, 0.5f, 1.0f, 48), "character preview pedestal")) {
+    game->pedestal_ = *pedestal;
+  } else {
+    game->previewReady_ = false;
+  }
   if (desc.slot) {
     if (*desc.slot < 1 || *desc.slot > erebus::ProfileStore::kSlots) {
       return fail(Errc::InvalidArgument, "--slot expects 1..{}, got {}", erebus::ProfileStore::kSlots, *desc.slot);
@@ -85,6 +102,8 @@ ErebusGame::~ErebusGame() {
   if (coop_) coop_->disconnect(300);
   coop_.reset();
   if (hosted_) hosted_->shutdown(300);
+  previewMeshes_.destroy(renderer_);
+  if (pedestal_.valid()) renderer_.destroyMesh(pedestal_);
 }
 
 // ------------------------------------------------------------------ places
@@ -445,6 +464,15 @@ void ErebusGame::fixedUpdate(const FixedStep& step, const platform::InputState& 
 }
 
 void ErebusGame::update(const FrameTime& time, const platform::InputState& input) {
+  // F9 changes the graphics in any scene: remembered for next time.
+  if (static_cast<u8>(quality()) != lastQuality_) {
+    lastQuality_ = static_cast<u8>(quality());
+    playerSettings().graphics = lastQuality_;
+    saveSettings();
+  }
+  if (place_ || space_) previewEnvironment_ = false;  // a place sets its own sky
+  if (place_) applyOwnLook();
+  previewSpin_ += static_cast<f32>(time.deltaSeconds) * 0.6f;
   for (Toast& t : toasts_) t.life -= static_cast<f32>(time.deltaSeconds);
   std::erase_if(toasts_, [](const Toast& t) { return t.life <= 0.0f; });
   if (screen_ == Screen::Playing) promotionT_ = std::max(0.0f, promotionT_ - static_cast<f32>(time.deltaSeconds));
@@ -467,6 +495,11 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
     case Screen::ConfirmDelete: updateSlotSelect(input); break;
     case Screen::NewRecord: updateNewRecord(input); break;
     case Screen::Playing:
+      // Escape: the pause menu (a cutscene's Escape is its skip).
+      if (input.pressed(platform::Key::Escape) && canPause()) {
+        openPause();
+        break;
+      }
       if (space_) {
         space_->update(time, input);
         break;
@@ -526,6 +559,7 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
     case Screen::Hub: updateHub(input); break;
     case Screen::Talk: updateTalk(input); break;
     case Screen::Social: updateSocial(input); break;
+    case Screen::Paused: updatePause(input); break;
     case Screen::Notice:
       if (pressedAny(input, {platform::Key::Enter, platform::Key::Space, platform::Key::Escape})) {
         screen_ = place_ || space_ ? Screen::Playing : Screen::SlotSelect;
@@ -537,6 +571,25 @@ void ErebusGame::update(const FrameTime& time, const platform::InputState& input
 
 void ErebusGame::updateSlotSelect(const platform::InputState& input) {
   using platform::Key;
+  // Tab (Shift+Tab back) moves between RECORDS, CHARACTER and SETTINGS;
+  // Escape off the first tab goes back to it. Not while a key is being bound.
+  if (screen_ == Screen::SlotSelect && !settingsCapture_) {
+    if (input.pressed(Key::Tab)) {
+      const bool back = input.down(Key::LeftShift) || input.down(Key::RightShift);
+      frontTab_ = static_cast<FrontTab>((static_cast<u8>(frontTab_) + (back ? 2u : 1u)) % 3u);
+      confirmRow_ = -1;
+      ui(erebus::Sfx::UiMove);
+      return;
+    }
+  }
+  if (frontTab_ == FrontTab::Character && screen_ == Screen::SlotSelect) {
+    updateCharacterTab(input);
+    return;
+  }
+  if (frontTab_ == FrontTab::Settings && screen_ == Screen::SlotSelect) {
+    if (!updateSettingsPage(input)) frontTab_ = FrontTab::Records;
+    return;
+  }
   if (screen_ == Screen::ConfirmDelete) {
     if (input.pressed(Key::Y)) {
       if (Status s = store_->erase(cursor_); !s) log::error(Category::Game, "slot {} not deleted: {}", cursor_ + 1, s.error().message);
@@ -589,12 +642,13 @@ void ErebusGame::updateNewRecord(const platform::InputState& input) {
 void ErebusGame::extract(render::FrameData& frame, f64 alpha) {
   if (space_) space_->extract(frame, alpha);
   else if (place_) place_->extract(frame, alpha);
+  else if (showingPreview()) extractCharacterPreview(frame);
 }
 
 bool ErebusGame::consumesEscape() const {
   switch (screen_) {
-    case Screen::SlotSelect: return false;  // Escape on the first screen quits
-    case Screen::Playing: return space_ ? space_->consumesEscape() : place_ && place_->consumesEscape();
+    case Screen::SlotSelect: return frontTab_ != FrontTab::Records;  // Escape on the first tab quits
+    case Screen::Playing: return true;  // the pause menu (or a cutscene's skip)
     default: return true;
   }
 }
@@ -602,18 +656,32 @@ bool ErebusGame::consumesEscape() const {
 // ------------------------------------------------------------------ drawing
 
 void ErebusGame::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
-  if (space_) space_->drawHud(overlay, screen);
-  else if (place_ && screen_ != Screen::Hub) {  // a post has the screen to itself
+  // Paused, the menu has the screen: the scene's own prompts would only confuse it.
+  const bool sceneHud = screen_ != Screen::Paused;
+  if (sceneHud && space_) {
+    space_->drawHud(overlay, screen);
+  } else if (sceneHud && place_ && screen_ != Screen::Hub) {  // a post has the screen to itself
     place_->setTalking(screen_ == Screen::Talk);  // the conversation replaces the prompt and the keys
     place_->drawHud(overlay, screen);
   }
   if (screen_ != Screen::Playing && screen_ != Screen::Hub && screen_ != Screen::Talk) {  // a post dims the screen itself
     // Over a place, a veil; with nothing behind, the night sky's colour.
-    hud::rect(overlay, {0.0f, 0.0f}, screen, place_ || space_ ? glm::vec4(0.0f, 0.0f, 0.0f, 0.55f) : glm::vec4(0.03f, 0.035f, 0.05f, 1.0f));
+    // (The CHARACTER tab's figure shows through on the right.)
+    if (showingPreview()) {
+      hud::rect(overlay, {0.0f, 0.0f}, {screen.x * 0.52f, screen.y}, glm::vec4(0.03f, 0.035f, 0.05f, 0.88f));
+    } else {
+      hud::rect(overlay, {0.0f, 0.0f}, screen, place_ || space_ ? glm::vec4(0.0f, 0.0f, 0.0f, 0.55f) : glm::vec4(0.03f, 0.035f, 0.05f, 1.0f));
+    }
   }
   switch (screen_) {
     case Screen::SlotSelect:
-    case Screen::ConfirmDelete: drawSlotSelect(overlay, screen); break;
+    case Screen::ConfirmDelete:
+      drawFrontTabs(overlay, screen);
+      if (frontTab_ == FrontTab::Character && screen_ == Screen::SlotSelect) drawCharacterTab(overlay, screen);
+      else if (frontTab_ == FrontTab::Settings && screen_ == Screen::SlotSelect) drawSettingsPage(overlay, screen, 200.0f);
+      else drawSlotSelect(overlay, screen);
+      break;
+    case Screen::Paused: drawPause(overlay, screen); break;
     case Screen::NewRecord: drawNewRecord(overlay, screen); break;
     case Screen::Debrief: drawDebrief(overlay, screen); break;
     case Screen::Hub: drawHub(overlay, screen); break;
@@ -641,8 +709,8 @@ void ErebusGame::drawSlotSelect(render::OverlayList& overlay, glm::vec2 screen) 
   const glm::vec4 live{0.45f, 0.95f, 0.6f, 0.98f};
   const glm::vec4 warn{0.98f, 0.45f, 0.4f, 0.98f};
   const f32 cx = screen.x * 0.5f;
-  hud::textCentred(overlay, "EREBUS CRADLE", cx, 92.0f, 6.0f, bright);
-  hud::textCentred(overlay, "SELECT AN OPERATIVE RECORD", cx, 150.0f, 2.0f, dim);
+  // The title and the tabs: drawFrontTabs.
+  hud::textCentred(overlay, "SELECT AN OPERATIVE RECORD", cx, 180.0f, 2.0f, dim);
   const f32 x = std::max(60.0f, cx - 320.0f), w = std::min(640.0f, screen.x - 120.0f);
   f32 y = 212.0f;
   constexpr f32 kRowH = 96.0f;
@@ -668,7 +736,8 @@ void ErebusGame::drawSlotSelect(render::OverlayList& overlay, glm::vec2 screen) 
     hud::textCentred(overlay, std::format("DELETE SLOT {}? Y TO CONFIRM, N TO CANCEL", cursor_ + 1), cx, screen.y - 108.0f,
                      2.4f, warn);
   } else {
-    hud::textCentred(overlay, "1 2 3 SELECT   ENTER CONTINUE   D DELETE", cx, screen.y - 108.0f, 2.0f, dim);
+    hud::textCentred(overlay, "1 2 3 SELECT   ENTER CONTINUE   D DELETE   TAB CHARACTER / SETTINGS", cx, screen.y - 108.0f,
+                     2.0f, dim);
     // This build's own: playing online, and who you are there.
     const std::string online = coopAddress_ ? std::format("ONLINE: {}:{}", coopAddress_->host, coopAddress_->port)
                                : onlineMode_ ? std::string("O  ONLINE - ON  (FINDS A GAME ON YOUR NETWORK, OR HOSTS ONE)")

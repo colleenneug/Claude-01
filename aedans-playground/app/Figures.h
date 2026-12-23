@@ -94,7 +94,24 @@ struct OperativeLook {
   f32 aegisGlow = 1.0f;
   f32 aegisTime = 0.0f;
   glm::vec3 aegisTint{0.5f, 0.9f, 1.0f};
+  // What they wear over the plates (armourStyle(), the CHARACTER tab): 0 the
+  // patrol vest (the figure as the original draws it), 1 the scout rig's
+  // pouches, 2 the ranger weave's hood and scarf, 3 heavy plate, 4 the
+  // sealed field plate with its air pack.
+  u8 armour = 0;
 };
+
+// The paints a record can choose for its armour (the CHARACTER tab).
+struct Paint {
+  std::string_view id, name;
+  glm::vec3 colour;
+};
+[[nodiscard]] std::span<const Paint> paints();
+// The colour for a paint id; zero for none (the colour from the name).
+[[nodiscard]] glm::vec3 paintColour(std::string_view id) noexcept;
+
+// The look for an armour id ("heavy_plate" -> 3); 0 for anything else.
+[[nodiscard]] u8 armourStyle(std::string_view armourId) noexcept;
 
 // A colour of their own for a player, from any number that tells them apart.
 [[nodiscard]] glm::vec3 operativeColour(u64 id) noexcept;

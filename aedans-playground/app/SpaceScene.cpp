@@ -3,6 +3,9 @@
 // =============================================================================
 
 #include "SpaceScene.h"
+#include "PlayerSettings.h"
+
+#include "playground/game/erebus/MissionWorld.h"
 #include "ErebusAudio.h"
 #include "Quality.h"
 
@@ -110,6 +113,7 @@ Status SpaceScene::build(const SpaceSceneDesc& desc) {
 
   autopilot_ = desc.autopilot;
   autoEngage_ = desc.autoEngage;
+  controls_ = playerSettings().controls();
   if (desc.captureMouse) window_.setCursorCaptured(true);
   log::info(Category::Game, "space: {} destination(s), ship {}", flight_.bodies().size(),
             flight_.ship() ? flight_.ship()->name : std::string("(defaults)"));
@@ -133,13 +137,13 @@ void SpaceScene::fixedUpdate(const FixedStep& step, const platform::InputState& 
   time_ += step.deltaSeconds;
   previousPosition_ = flight_.position();
   erebus::FlightInput in{.forward = lookDirection(),
-                         .thrust = input.down(platform::Key::W),
-                         .brake = input.down(platform::Key::S),
-                         .left = input.down(platform::Key::A),
-                         .right = input.down(platform::Key::D),
-                         .rise = input.down(platform::Key::Space),
-                         .sink = input.down(platform::Key::LeftControl),
-                         .boost = input.down(platform::Key::LeftShift)};
+                         .thrust = controls_.down(input, erebus::controls::kForward),
+                         .brake = controls_.down(input, erebus::controls::kBack),
+                         .left = controls_.down(input, erebus::controls::kLeft),
+                         .right = controls_.down(input, erebus::controls::kRight),
+                         .rise = controls_.down(input, erebus::controls::kJump),
+                         .sink = controls_.down(input, erebus::controls::kCrouch),
+                         .boost = controls_.down(input, erebus::controls::kSprint)};
   // Headless: steer at the named body, full ahead (EREBUS_SPACE_AUTOPILOT).
   if (!autopilot_.empty()) {
     for (const erebus::SpaceFlight::Body& b : flight_.bodies()) {
@@ -164,7 +168,7 @@ void SpaceScene::fixedUpdate(const FixedStep& step, const platform::InputState& 
   for (BeamShown& b : beams_) b.life -= dt;
   std::erase_if(beams_, [](const BeamShown& b) { return b.life <= 0.0f; });
 
-  const bool engage = engagePressed_ || input.pressed(platform::Key::E) ||
+  const bool engage = engagePressed_ || controls_.pressed(input, erebus::controls::kUse) ||
                       (autoEngage_ && flight_.engageTarget() != nullptr);
   engagePressed_ = false;
   if (!engage || departure_) return;
@@ -192,15 +196,22 @@ void SpaceScene::update(const FrameTime& /*time*/, const platform::InputState& i
   } else if (window_.cursorCaptured() && input.pressed(platform::Key::Escape)) {
     window_.setCursorCaptured(false);
   }
-  if (input.pressed(platform::Key::E)) engagePressed_ = true;
+  if (controls_.pressed(input, erebus::controls::kUse)) engagePressed_ = true;
   const glm::vec2 mouse{static_cast<f32>(input.mouseX()), static_cast<f32>(input.mouseY())};
   if (window_.cursorCaptured() && haveLastMouse_) {
     const glm::vec2 moved = mouse - lastMouse_;
-    yawDegrees_ += moved.x * kLookDegreesPerPixel;
-    pitchDegrees_ = std::clamp(pitchDegrees_ - moved.y * kLookDegreesPerPixel, -kPitchLimit, kPitchLimit);
+    const f32 look = kLookDegreesPerPixel * playerSettings().mouseSpeed;
+    const f32 up = playerSettings().invertLook ? -1.0f : 1.0f;
+    yawDegrees_ += moved.x * look;
+    pitchDegrees_ = std::clamp(pitchDegrees_ - moved.y * look * up, -kPitchLimit, kPitchLimit);
   }
   lastMouse_ = mouse;
   haveLastMouse_ = window_.cursorCaptured();
+}
+
+void SpaceScene::applySettings() {
+  controls_ = playerSettings().controls();
+  haveLastMouse_ = false;  // back from a menu: the mouse moved while it was free
 }
 
 bool SpaceScene::consumesEscape() const { return window_.cursorCaptured(); }

@@ -812,6 +812,53 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
   Look visor = lit;
   visor.emissiveIntensity = 1.4f;
   part(out, visor, box, neck, {0, 0.13f, -0.12f}, {0, 0, 0}, {0.20f, 0.07f, 0.05f});
+  // What they wear over the plates (OperativeLook::armour). An after-image
+  // is a plain glow, so it keeps whatever it was made of.
+  if (op.ghost <= 0.0f && op.armour > 0) {
+    const Look cloth{.type = MaterialType::Textured, .tint = {0.24f, 0.25f, 0.22f}, .metallic = 0.0f, .roughness = 0.92f};
+    const Look strap{.type = MaterialType::Textured, .tint = {0.33f, 0.21f, 0.12f}, .metallic = 0.0f, .roughness = 0.7f};
+    switch (op.armour) {
+      case 1:  // SCOUT RIG: straps across the chest, pouches on the belt and thighs
+        part(out, strap, box, root, {0, 1.30f, -0.15f}, {0, 0, 38.0f}, {0.05f, 0.52f, 0.015f});
+        part(out, strap, box, root, {0, 0.93f, 0}, {0, 0, 0}, {0.44f, 0.06f, 0.27f});  // the belt
+        for (int s = -1; s <= 1; s += 2) {
+          const f32 side = static_cast<f32>(s);
+          part(out, strap, box, root, {0.13f * side, 0.93f, -0.15f}, {0, 0, 0}, {0.09f, 0.10f, 0.06f});
+          part(out, strap, box, root, {0.23f * side, 0.74f, -0.03f}, {0, 0, 0}, {0.06f, 0.13f, 0.13f});
+        }
+        break;
+      case 2:  // RANGER WEAVE: a hood over the helmet, a scarf, a cloth over the chest
+        part(out, cloth, sph, neck, {0, 0.15f, 0.045f}, {0, 0, 0}, {0.30f, 0.31f, 0.27f});
+        part(out, cloth, box, root, {0, 1.56f, 0.01f}, {0, 0, 0}, {0.36f, 0.08f, 0.31f});
+        part(out, cloth, box, root, {0.09f, 1.36f, 0.18f}, {6.0f, 0, 0}, {0.11f, 0.36f, 0.03f});  // its tail, down the back
+        part(out, cloth, box, root, {0, 1.20f, -0.135f}, {0, 0, 0}, {0.42f, 0.30f, 0.02f});
+        break;
+      case 3:  // HEAVY PLATE: great shoulders, a thicker chest, a collar, knee plates
+        for (int s = -1; s <= 1; s += 2) {
+          const f32 side = static_cast<f32>(s);
+          part(out, plate, sph, root, {0.33f * side, 1.50f, 0}, {0, 0, 0}, {0.27f, 0.22f, 0.29f});
+          part(out, plate, box, root, {0.13f * side, 0.50f, -0.12f}, {0, 0, 0}, {0.16f, 0.14f, 0.05f});
+        }
+        part(out, plate, box, root, {0, 1.31f, -0.03f}, {0, 0, 0}, {0.52f, 0.42f, 0.30f});
+        part(out, plate, box, root, {0, 1.57f, 0}, {0, 0, 0}, {0.38f, 0.09f, 0.32f});
+        part(out, lit, box, root, {0, 1.36f, -0.185f}, {0, 0, 0}, {0.30f, 0.035f, 0.01f});  // the strip, on the new plate
+        break;
+      case 4: {  // FIELD PLATE: a sealed air pack on the back, its hoses to the helmet, a chest lamp
+        for (int s = -1; s <= 1; s += 2) {
+          const f32 side = static_cast<f32>(s);
+          part(out, plate, box, root, {0.09f * side, 1.30f, 0.30f}, {0, 0, 0}, {0.13f, 0.38f, 0.13f});
+          part(out, plate, sph, root, {0.09f * side, 1.50f, 0.30f}, {0, 0, 0}, {0.13f, 0.08f, 0.13f});
+          part(out, under, box, root, {0.13f * side, 1.62f, 0.17f}, {-40.0f, 0, 0}, {0.03f, 0.03f, 0.20f});  // a hose
+        }
+        Look lamp = lit;
+        lamp.emissive = glm::vec3(1.0f, 0.95f, 0.85f);
+        lamp.emissiveIntensity = 3.0f;
+        part(out, lamp, sph, root, {0.13f, 1.42f, -0.16f}, {0, 0, 0}, {0.06f, 0.06f, 0.04f});
+        break;
+      }
+      default: break;
+    }
+  }
   if (op.daggers) {
     // PHASE STEP: no gun, a dagger in each hand: a wrapped grip and pommel,
     // a steel guard, a steel blade narrowing to its point and a rune lit
@@ -899,6 +946,40 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
     flash.emissiveIntensity = 7.0f;
     part(out, flash, sph, aim, {0.08f, -0.02f, -0.32f - len}, {0, 0, 0}, {0.16f, 0.16f, 0.22f});
   }
+}
+
+namespace {
+// clang-format off
+constexpr Paint kPaints[] = {
+    {"bone",     "BONE",      {0.78f, 0.75f, 0.68f}},
+    {"gunmetal", "GUNMETAL",  {0.30f, 0.32f, 0.36f}},
+    {"cobalt",   "COBALT",    {0.16f, 0.30f, 0.62f}},
+    {"crimson",  "CRIMSON",   {0.58f, 0.10f, 0.12f}},
+    {"olive",    "OLIVE",     {0.34f, 0.38f, 0.20f}},
+    {"sand",     "SAND",      {0.70f, 0.58f, 0.38f}},
+    {"violet",   "VIOLET",    {0.38f, 0.20f, 0.55f}},
+    {"ember",    "EMBER",     {0.80f, 0.40f, 0.12f}},
+    {"teal",     "TEAL",      {0.12f, 0.48f, 0.48f}},
+    {"onyx",     "ONYX",      {0.09f, 0.09f, 0.10f}},
+};
+// clang-format on
+}  // namespace
+
+std::span<const Paint> paints() { return kPaints; }
+
+glm::vec3 paintColour(std::string_view id) noexcept {
+  for (const Paint& p : kPaints) {
+    if (p.id == id) return p.colour;
+  }
+  return glm::vec3(0.0f);
+}
+
+u8 armourStyle(std::string_view armourId) noexcept {
+  if (armourId == "scout_rig") return 1;
+  if (armourId == "ranger_weave") return 2;
+  if (armourId == "heavy_plate") return 3;
+  if (armourId == "field_plate") return 4;
+  return 0;
 }
 
 }  // namespace playground::app

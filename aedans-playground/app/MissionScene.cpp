@@ -4,6 +4,7 @@
 
 #include "MissionScene.h"
 #include "ErebusAudio.h"
+#include "PlayerSettings.h"
 
 #include "playground/audio/Synth.h"
 #include "playground/core/Log.h"
@@ -48,7 +49,9 @@ constexpr f32 kPhaseTrailSeconds = 0.6f;  // the zigzag glows on the ground this
 constexpr glm::vec3 kPhaseGlow{0.72f, 0.42f, 1.0f};  // the Wraith's violet
 constexpr f32 kEnvironmentIntensity = 0.35f;
 constexpr usize kMaxLamps = 64;  // the brightest lit panels get a lamp each (the renderer takes 256)
-const glm::vec3 kHudAccent{0.85f, 0.95f, 1.0f};
+// The HUD's colour: the record's equipped cosmetic (setOwnLook), the
+// original's cyan-white until one is set.
+glm::vec3 gHudAccent{0.85f, 0.95f, 1.0f};
 const glm::vec3 kSunDirection = glm::normalize(glm::vec3(-0.62f, -0.34f, -0.32f));
 
 // A pickup lying in the site (Game::drawPickups, a weapon that is not loot):
@@ -121,8 +124,7 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
     world_ = ownWorld_.get();
   }
   const erebus::MissionDef* mission = &world_->mission();
-  controls_ = erebus::erebusControls();
-  controls_.bindButton("Use", platform::Key::E);
+  controls_ = playerSettings().controls();
 
   // The sky: the mission's two colours, its sun low in the west (or where
   // the site says: a station has its own).
@@ -510,7 +512,7 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
     // Down the sights while the right button is held (main.cpp: eased at 10/s);
     // the gun lags a turn and settles (Game::update's sway), bobs a stride.
     const erebus::Operative& me = world_->operative(local_);
-    const bool aiming = window_.cursorCaptured() && input.down(platform::MouseButton::Right) && !cutscene_.active() &&
+    const bool aiming = window_.cursorCaptured() && controls_.down(input, erebus::controls::kAim) && !cutscene_.active() &&
                         me.up() && me.weapon() != nullptr;
     aim_ += ((aiming ? 1.0f : 0.0f) - aim_) * std::min(1.0f, dt * 10.0f);
     recoil_ = std::max(0.0f, recoil_ - dt * 4.5f);
@@ -663,7 +665,7 @@ void MissionScene::update(const FrameTime& time, const platform::InputState& inp
       sfx(erebus::Sfx::UiMove);
     }
   }
-  if (world_->site().station && controls_.pressed(input, "Use")) {
+  if (world_->site().station && controls_.pressed(input, erebus::controls::kUse)) {
     if (const erebus::SiteTerminal* t = world_->terminalInReach(local_)) interaction_ = t->id;
   }
   const glm::vec2 mouse{static_cast<f32>(input.mouseX()), static_cast<f32>(input.mouseY())};
@@ -673,11 +675,40 @@ void MissionScene::update(const FrameTime& time, const platform::InputState& inp
                        world_->operative(local_).aegis.stage == erebus::AegisStage::Cover || aegisView_ > 0.0f;
   if (window_.cursorCaptured() && haveLastMouse_ && !cutscene_.active() && !phasing) {
     const glm::vec2 moved = mouse - lastMouse_;
-    yawDegrees_ += moved.x * kLookDegreesPerPixel;
-    pitchDegrees_ = std::clamp(pitchDegrees_ - moved.y * kLookDegreesPerPixel, -kPitchLimit, kPitchLimit);
+    const f32 look = kLookDegreesPerPixel * playerSettings().mouseSpeed;
+    const f32 up = playerSettings().invertLook ? -1.0f : 1.0f;
+    yawDegrees_ += moved.x * look;
+    pitchDegrees_ = std::clamp(pitchDegrees_ - moved.y * look * up, -kPitchLimit, kPitchLimit);
   }
   lastMouse_ = mouse;
   haveLastMouse_ = window_.cursorCaptured();
+}
+
+void MissionScene::applySettings() {
+  controls_ = playerSettings().controls();
+  haveLastMouse_ = false;  // back from a menu: the mouse moved while it was free
+}
+
+void MissionScene::setOwnLook(glm::vec3 hudAccent, glm::vec3 paint, u8 armourStyle) {
+  gHudAccent = hudAccent;
+  ownPaint_ = paint;
+  ownArmour_ = armourStyle;
+}
+
+bool MissionScene::cutsceneActive() const noexcept { return cutscene_.active(); }
+
+void MissionScene::leave() {
+  if (!canLeave()) return;
+  leaveConfirm_ = false;
+  sfx(erebus::Sfx::UiBack);
+  if (coop_ != nullptr) {
+    // Online: the server takes us back where we came from (the deck, or the
+    // ship); the game banks what we did when the place changes.
+    coop_->requestGo({.where = erebus::coop::Go::Where::Station, .id = std::string(erebus::coop::kBack)});
+    return;
+  }
+  left_ = true;
+  log::info(Category::Game, "left the mission \"{}\"", world_->mission().id);
 }
 
 bool MissionScene::consumesEscape() const { return cutscene_.active() || window_.cursorCaptured() || leaveConfirm_; }
@@ -1101,9 +1132,13 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
                      .yaw = daggers ? op.phase.facing() : op.yaw,
                      .pitch = daggers ? 0.0f : op.pitch,
                      // PHASE STEP: the Wraith's own gunmetal, lit violet.
-                     .tint = daggers ? glm::vec3(0.16f, 0.16f, 0.19f)
-                                     : operativeColour(std::hash<std::string>{}(op.name) + i * 97u),
+                     // Our own body wears the record's paint and lights its
+                     // visor in the HUD's colour (the CHARACTER tab).
+                     .tint = daggers                                   ? glm::vec3(0.16f, 0.16f, 0.19f)
+                             : self && glm::length(ownPaint_) > 0.0f ? ownPaint_
+                                                                       : operativeColour(std::hash<std::string>{}(op.name) + i * 97u),
                      .light = daggers    ? kPhaseGlow
+                              : self     ? gHudAccent
                               : friendly ? glm::vec3(0.35f, 0.95f, 1.0f)
                                          : glm::vec3(1.0f, 0.70f, 0.30f),
                      .weapon = gun != nullptr ? gun->def : nullptr,
@@ -1117,7 +1152,8 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
                      .aegis = aegisShell(i).x,
                      .aegisGlow = aegisShell(i).y,
                      .aegisTime = static_cast<f32>(world_->missionSeconds()),
-                     .aegisTint = kAegisGlow});
+                     .aegisTint = kAegisGlow,
+                     .armour = self ? ownArmour_ : u8{0}});
   }
   crew_.append(frame.meshes, viewModel_);
   // Game::collect's items, as it draws them: each a lit box that bobs and
@@ -1259,8 +1295,8 @@ void MissionScene::drawComms(render::OverlayList& overlay, glm::vec2 screen) con
     widest = std::max(widest, hud::textWidth(lines[i], kScale) + (i == 0 ? speakerWidth : 0.0f));
   }
   hud::rect(overlay, {kLeft, top - 8.0f}, {std::max(widest, 120.0f) + kPad * 2.0f, boxHeight}, {0, 0, 0, 0.42f * a});
-  hud::rect(overlay, {kLeft, top - 8.0f}, {3.0f, boxHeight}, glm::vec4(kHudAccent, 0.9f * a));
-  if (!speaker.empty()) hud::text(overlay, speaker, {kLeft + 12.0f, top}, kScale, glm::vec4(kHudAccent, a));
+  hud::rect(overlay, {kLeft, top - 8.0f}, {3.0f, boxHeight}, glm::vec4(gHudAccent, 0.9f * a));
+  if (!speaker.empty()) hud::text(overlay, speaker, {kLeft + 12.0f, top}, kScale, glm::vec4(gHudAccent, a));
   for (usize i = 0; i < lines.size(); ++i) {
     hud::text(overlay, lines[i], {kLeft + 12.0f + (i == 0 ? speakerWidth : 0.0f), top + kLineHeight * static_cast<f32>(i)},
               kScale, {0.92f, 0.95f, 1.0f, a});
@@ -1301,7 +1337,7 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
   if (coop_ != nullptr && world_->cutscenePlaying()) {
     // Ours is over; the server holds everyone still until the squad is done too.
     hud::textCentred(overlay, "WAITING FOR THE SQUAD TO FINISH THE SCENE", screen.x * 0.5f, screen.y * 0.5f, 2.0f,
-                     glm::vec4(kHudAccent, 0.9f));
+                     glm::vec4(gHudAccent, 0.9f));
   }
   const glm::vec2 centre = screen * 0.5f;
   if (scoped()) {
@@ -1331,7 +1367,7 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
   drawRadar(overlay, screen);
   if (qualityNoteT_ > 0.0f) {
     hud::textCentred(overlay, std::format("GRAPHICS QUALITY  {}  (F9)", qualityName(quality())), centre.x,
-                     screen.y * 0.3f, 2.0f, glm::vec4(kHudAccent, std::min(1.0f, qualityNoteT_)));
+                     screen.y * 0.3f, 2.0f, glm::vec4(gHudAccent, std::min(1.0f, qualityNoteT_)));
   }
   if (leaveConfirm_) drawLeaveConfirm(overlay, screen);
   if (!scoped() && !world_->site().station && phaseView_ <= 0.0f && !world_->operative(local_).phase.active() &&
@@ -1376,14 +1412,14 @@ void MissionScene::drawHud(render::OverlayList& overlay, glm::vec2 screen) {
     const f32 cleared = world_->hostiles().empty() ? 1.0f
                                                    : static_cast<f32>(gone) / static_cast<f32>(world_->hostiles().size());
     const glm::vec4 dim{0.62f, 0.68f, 0.74f, 0.85f};
-    hud::textCentred(overlay, world_->mission().name, centre.x, wy - 20.0f, 2.0f, glm::vec4(kHudAccent, 0.9f));
+    hud::textCentred(overlay, world_->mission().name, centre.x, wy - 20.0f, 2.0f, glm::vec4(gHudAccent, 0.9f));
     hud::rect(overlay, {wx - 2.0f, wy - 2.0f}, {ww + 4.0f, wh + 4.0f}, {0.0f, 0.0f, 0.0f, 0.4f});
     hud::rect(overlay, {wx, wy}, {ww, wh}, {0.1f, 0.12f, 0.14f, 0.85f});
     hud::rect(overlay, {wx, wy}, {ww * cleared, wh}, {0.35f, 0.7f, 0.9f, 0.9f});
     hud::text(overlay, std::format("{}%", static_cast<i32>(std::lround(cleared * 100.0f))), {wx + ww + 10.0f, wy}, 1.8f, dim);
     hud::text(overlay, "CLEARED", {wx - 10.0f - hud::textWidth("CLEARED", 1.8f), wy}, 1.8f, dim);
   } else {
-    hud::textCentred(overlay, world_->mission().name, centre.x, 14.0f, 2.0f, glm::vec4(kHudAccent, 0.9f));
+    hud::textCentred(overlay, world_->mission().name, centre.x, 14.0f, 2.0f, glm::vec4(gHudAccent, 0.9f));
   }
 
   if (world_->site().station) {
@@ -1516,7 +1552,7 @@ void MissionScene::drawObjective(render::OverlayList& overlay, glm::vec2 screen)
   const std::string text = world_->objectiveText();
   if (text.empty()) return;
   hud::text(overlay, "OBJECTIVE", {28.0f, 108.0f}, 1.5f, {0.58f, 0.64f, 0.72f, 0.8f});
-  hud::text(overlay, text, {28.0f, 128.0f}, 2.4f, glm::vec4(kHudAccent, 0.96f));
+  hud::text(overlay, text, {28.0f, 128.0f}, 2.4f, glm::vec4(gHudAccent, 0.96f));
   f32 y = 160.0f;
   for (const std::string& line : hud::wrap(world_->objectiveHint(), 1.6f, screen.x * 0.42f)) {
     hud::text(overlay, line, {28.0f, y}, 1.6f, {0.72f, 0.78f, 0.86f, 0.85f});
@@ -1531,7 +1567,7 @@ void MissionScene::drawCrosshair(render::OverlayList& overlay, glm::vec2 c) cons
   namespace hud = render::overlay;
   const f32 hitT = world_->operative(local_).hitMarker;
   const bool hit = hitT > 0.0f;
-  const glm::vec4 colour = hit ? glm::vec4(1.0f, 0.85f, 0.3f, std::min(1.0f, hitT * 3.0f)) : glm::vec4(kHudAccent, 0.9f);
+  const glm::vec4 colour = hit ? glm::vec4(1.0f, 0.85f, 0.3f, std::min(1.0f, hitT * 3.0f)) : glm::vec4(gHudAccent, 0.9f);
   const glm::vec4 outline{0.0f, 0.0f, 0.0f, 0.55f};
   const f32 gap = 9.0f, len = hit ? 8.0f : 6.0f, thick = 2.0f;
   auto tick = [&](f32 x, f32 y, f32 w, f32 h) {
@@ -1661,7 +1697,7 @@ void MissionScene::drawCombatHud(render::OverlayList& overlay, glm::vec2 screen)
   const glm::vec2 c = screen * 0.5f;
   const f32 W = screen.x, H = screen.y;
   const glm::vec4 dim{0.62f, 0.68f, 0.74f, 0.85f};
-  const glm::vec3 accent = kHudAccent;
+  const glm::vec3 accent = gHudAccent;
 
   // Down: the screen goes quiet and red, with the harness's count.
   if (me.downed()) {
@@ -1788,9 +1824,9 @@ void MissionScene::drawRadar(render::OverlayList& overlay, glm::vec2 screen) con
   const glm::vec2 corner{screen.x - size - 18.0f, 40.0f};
   const glm::vec2 mid = corner + glm::vec2(size * 0.5f);
   hud::rect(overlay, corner, glm::vec2(size), {0.02f, 0.04f, 0.06f, 0.55f});
-  hud::rect(overlay, corner, {size, 2.0f}, glm::vec4(kHudAccent, 0.6f));
-  hud::rect(overlay, {mid.x - 0.5f, corner.y}, {1.0f, size}, glm::vec4(kHudAccent, 0.12f));
-  hud::rect(overlay, {corner.x, mid.y - 0.5f}, {size, 1.0f}, glm::vec4(kHudAccent, 0.12f));
+  hud::rect(overlay, corner, {size, 2.0f}, glm::vec4(gHudAccent, 0.6f));
+  hud::rect(overlay, {mid.x - 0.5f, corner.y}, {1.0f, size}, glm::vec4(gHudAccent, 0.12f));
+  hud::rect(overlay, {corner.x, mid.y - 0.5f}, {size, 1.0f}, glm::vec4(gHudAccent, 0.12f));
   const erebus::Operative& me = world_->operative(local_);
   const f32 yaw = glm::radians(yawDegrees_);
   const glm::vec2 fwd{std::cos(yaw), std::sin(yaw)}, right{-std::sin(yaw), std::cos(yaw)};
@@ -1821,8 +1857,8 @@ void MissionScene::drawRadar(render::OverlayList& overlay, glm::vec2 screen) con
   if (const std::optional<erebus::Waypoint> w = world_->waypoint(local_); w && w->place) {
     if (place(w->at, true, p)) hud::rect(overlay, p - glm::vec2(3.0f), glm::vec2(6.0f), {1.0f, 0.82f, 0.30f, 0.95f});
   }
-  hud::rect(overlay, mid - glm::vec2(2.0f), glm::vec2(4.0f), glm::vec4(kHudAccent, 1.0f));
-  hud::rect(overlay, {mid.x - 1.0f, mid.y - 9.0f}, {2.0f, 6.0f}, glm::vec4(kHudAccent, 1.0f));
+  hud::rect(overlay, mid - glm::vec2(2.0f), glm::vec2(4.0f), glm::vec4(gHudAccent, 1.0f));
+  hud::rect(overlay, {mid.x - 1.0f, mid.y - 9.0f}, {2.0f, 6.0f}, glm::vec4(gHudAccent, 1.0f));
 }
 
 void MissionScene::drawLeaveConfirm(render::OverlayList& overlay, glm::vec2 screen) const {
@@ -1857,7 +1893,7 @@ void MissionScene::drawSquad(render::OverlayList& overlay, glm::vec2 screen) con
                               : op.downed() ? std::string("DOWN")
                                             : std::format("{}", static_cast<i32>(std::ceil(op.hp)));
     const std::string line = std::format("{}  {}", op.name, state);
-    const glm::vec4 colour = op.up() ? glm::vec4(kHudAccent, 0.9f) : glm::vec4(1.0f, 0.5f, 0.4f, 0.9f);
+    const glm::vec4 colour = op.up() ? glm::vec4(gHudAccent, 0.9f) : glm::vec4(1.0f, 0.5f, 0.4f, 0.9f);
     hud::text(overlay, line, {screen.x - 24.0f - hud::textWidth(line, 2.0f), y}, 2.0f, colour);
     y += 22.0f;
   }
