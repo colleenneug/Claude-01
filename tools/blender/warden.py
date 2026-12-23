@@ -3567,6 +3567,10 @@ def cyber_materials(fine=(), **colours):
             r = N.lerp(bright, r, .24)
             col = N.mix(N.mul(accent, N.step(.26, .50, mid)), col, N.mix(fine_, *G["bronze"]))
             r = N.lerp(accent, r, .34)
+            coat = N.mul(N.mul(decal, N.step(.30, .47, N.add(N.mul(mid, .75), N.mul(fine_, .25)))), N.inv(N.mx(N.mul(edge, .9), N.mul(gouge, .8)))) if "paint" in G else None
+            if coat:                                                                        # old enamel over the metal, worn off the edges
+                col = N.mix(coat, col, N.mix(N.noise(18, 6, .7), *G["paint"]))
+                r = N.lerp(coat, r, .58)
             col = N.mix(N.math("MULTIPLY", heat, .95, clamp=True), col, G["burnt"])
             r = N.lerp(heat, r, .62)
             col = N.mix(N.mul(cut, .90), col, (.004, .0045, .006))
@@ -3575,6 +3579,7 @@ def cyber_materials(fine=(), **colours):
             col = N.mix(N.mul(d, .70), col, N.mix(mid, tuple(q * .45 for q in G["dust"]), G["dust"]))
             r = N.lerp(d, r, .86)
             m = N.mul(.94, N.inv(N.mul(N.mx(N.mx(d, cut), N.mul(heat, .6)), .85)))
+            m = N.mul(m, N.inv(coat)) if coat else m
             h = N.add(N.mul(H, .001), N.add(N.mul(ring, .00005 * bands), N.add(N.mul(N.noise(80, 5, .7), .00016), N.add(N.mul(N.mx(gouge, gouge2), -.00022), N.mul(N.mx(chip, chip2), -.00018)))))
             em = N.mix(glow, (0, 0, 0), G["glow"])
             em = N.mix(N.mul(N.step(.55, 1.0, heat), .10), em, G["glow"])
@@ -3736,7 +3741,7 @@ def art_steel(line=.0115, trim=.0052, rivet=.023, bolts=.0046, hazard=(), extra=
         if extra:
             extra(d)
         faded(d, "accent")
-        faded(d, "decal", .95)
+        faded(d, "decal", 1.40)
         if bolts:
             d.bolts((line or trim) + .0062, bolts)
         for w in welds:
@@ -3771,7 +3776,7 @@ def ram(M, a, b, r, ba, bb, split=.56, mirror=True, side=None, lit=False):
         lathe(M, [(r * .55, -r * 1.55), (r * 1.10, -r * 1.35), (r * 1.10, r * 1.35), (r * .55, r * 1.55)], p, sd, GUN, bn, 12, mirror)
 
 
-def drum(M, p, n, r, h, bone, mat=GUN, mirror=True, lit=False, seg=24):
+def drum(M, p, n, r, h, bone, mat=GUN, mirror=True, lit=False, seg=22):
     """Joint housing: stepped cover, bolt circle, grease cap."""
     x = unit(np.cross(n, vec(0, 0, 1) if abs(n[2]) < .9 else vec(0, 1, 0)))
     y = np.cross(n, x)
@@ -3889,7 +3894,7 @@ def torso_armour(M, S):
           art=lambda d: art_steel(.0130, .0060, .022, .0050, cuts=[[(-1, -.42), (-.20, -.42), (.06, -.20), (1, -.20)]] if d.side > 0 else [[(-1, -.52), (1, -.52)]],
                                   welds=[[(.52, 1), (.44, .30), (.60, -.20)]] if d.side > 0 else (), soot=[(.30, -.55, .080)] if d.side > 0 else [(-.45, .45, .070)],
                                   cracks=[((-.92, .10), -14, .150, .0024, 8)] if d.side > 0 else [((.94, .66), 196, .070, .0016, 4)],
-                                  extra=fade_text(("07", .10, .30, .046, 0), ("SECTOR C", -.40, -.66, .0100, 0)) if d.side > 0 else fade_text(("WARDEN", .36, -.28, .0170, 0), ("STATION SECURITY", .34, -.72, .0064, 0)))(d))
+                                  extra=fade_text(("07", .10, .30, .046, 0), ("SECTOR C", -.40, -.66, .0100, 0)) if d.side > 0 else fade_text(("WARDEN", .36, -.28, .0170, 0), ("SECURITY", .36, -.70, .0090, 0)))(d))
     # lock: a deep bolted column. The seam down it is open, and something looks out
     plate(M, C, (1.196, 1.486), (-8.6, 8.6), .0130, .038, DARK, CH, bev=.0062, step=.026, lip=.012, ea=(.30, .34, .72, .76), T0=[(0, 1.214), (.3, 1.196), (.7, 1.196), (1, 1.214)], T1=[(0, 1.470), (.3, 1.488), (.7, 1.488), (1, 1.470)],
           h=lambda a, b: .010 * float(smooth(.30, .335, a) * smooth(.76, .725, a)), art=art_steel(.0070, .0040, 0, .0048, cuts=[[(-1, -.36), (1, -.36)], [(-1, .48), (1, .48)]],
@@ -4144,14 +4149,14 @@ def pelvis(M, S):
     # belt beam, buckle block, codpiece, tail plate
     plate(M, H, (.978, 1.046), (-92, 92), .002, .016, GUN, PE, bev=.0050, step=.038, lip=.012, art=art_steel(.0092, .0046, .024, .0042, cuts=[[(-.34, 1), (-.34, -1)], [(.34, 1), (.34, -1)]]))
     plate(M, H, (.978, 1.046), (88, 272), .002, .015, DARK, PE, bev=.0048, step=.040, lip=.012, art=art_steel(.0092, .0046, .024, .0042))
-    plate(M, H, (.966, 1.056), (-15, 15), .0150, .019, HULL, PE, bev=.0058, step=.030, lip=.010, U0=[(0, -10), (.3, -15), (1, -13)], U1=[(0, 10), (.3, 15), (1, 13)], art=art_steel(.0084, .0044, 0, .0046, extra=fade_text(("SEC", 0, .18, .0150, 0), ("0077", 0, -.40, .0090, 0))))
+    plate(M, H, (.966, 1.056), (-15, 15), .0150, .019, HULL, PE, bev=.0058, step=.030, lip=.010, U0=[(0, -10), (.3, -15), (1, -13)], U1=[(0, 10), (.3, 15), (1, 13)], art=art_steel(.0084, .0044, 0, .0046, extra=fade_text(("SEC", 0, 0, .0150, 0))))
     plate(M, H, (.850, .982), (-40, 40), .002, .016, HULL, PE, bev=.0052, step=.032, lip=.012, U0=[(0, -20), (.45, -34), (1, -40)], U1=[(0, 20), (.45, 34), (1, 40)], h=ridge(.012, .8), art=art_steel(.0105, .0050, .024, .0044, cuts=[[(-.4, 1), (-.25, -1)], [(.4, 1), (.25, -1)]], cracks=[((.3, .7), -110, .060, .0016, 4)]))
     plate(M, H, (.862, .982), (140, 220), .002, .015, GUN, PE, bev=.0050, step=.036, lip=.012, U0=[(0, 160), (.5, 146), (1, 140)], U1=[(0, 200), (.5, 214), (1, 220)], h=ridge(.012, .8), art=art_steel(.0100, .0050, .024, .0044, slots=[(0, .3, .050, .040, 5, 0)]))
     # hip housings: the widest joints on the machine
     p, x, y, n = on(Q, .905, 90, .004)
     drum(M, p + vec(.004, 0, 0), unit(vec(1, 0, .10)), .062, .030, TH, GUN, True, True, 28)
     # hanging skirt plates
-    plate(M, Q, (.800, .962), (-52, 40), .0180, .014, HULL, PE, bev=.0050, step=.034, lip=.012, mirror=True, sided=True, back=True, T0=[(0, .836), (.3, .804), (.75, .804), (1, .840)], T1=[(0, .952), (1, .952)], art=lambda d: art_steel(.0105, .0050, .023, .0046, hazard=[(0, -.62, 1.0, .20, .0230)], extra=fade_text(("KEEP CLEAR", 0, .30, .0082, 0)) if d.side > 0 else None, soot=[(.3, .1, .060)] if d.side < 0 else ())(d))
+    plate(M, Q, (.800, .962), (-52, 40), .0180, .014, HULL, PE, bev=.0050, step=.034, lip=.012, mirror=True, sided=True, back=True, T0=[(0, .836), (.3, .804), (.75, .804), (1, .840)], T1=[(0, .952), (1, .952)], art=lambda d: art_steel(.0105, .0050, .023, .0046, hazard=[(0, -.62, 1.0, .20, .0230)], extra=fade_text(("KEEP CLEAR", .10, .24, .0090, 0)) if d.side > 0 else None, soot=[(.3, .1, .060)] if d.side < 0 else ())(d))
     plate(M, Q, (.815, .955), (134, 226), .0160, .013, DARK, PE, bev=.0048, step=.038, lip=.012, mirror=True, back=True, art=art_steel(.0100, .0048, .024, .0044))
 
 
@@ -4179,8 +4184,8 @@ def legs(M, S):
     plate(M, G, (.112, .470), (-94, 94), .000, .014, GUN, SHN, bev=.0052, step=.046, lip=.014, mirror=True, T0=[(0, .118), (.30, .126), (.40, .150), (.60, .150), (.70, .126), (1, .118)], T1=[(0, .430), (.28, .446), (.40, .462), (.60, .462), (.72, .446), (1, .430)], art=art_steel(.0125, .0058, .024, 0))
     plate(M, G, (.160, .446), (-54, 54), .0125, .021, HULL, SHN, bev=.0066, step=.036, lip=.014, mirror=True, sided=True, T0=[(0, .196), (.20, .164), (.80, .164), (1, .196)], T1=[(0, .418), (.22, .448), (.78, .448), (1, .418)], ea=(.22, .27, .74, .79), eb=(.18, .24, .76, .82),
           h=lambda a, b: .008 * float(smooth(.215, .275, a) * smooth(.795, .735, a) * smooth(.17, .25, b) * smooth(.83, .75, b)),
-          art=lambda d: art_steel(.0130, .0062, .024, .0054, hazard=[(0, -.76, 1.0, .15, .0280)], cuts=[[(-1, -.56), (1, -.56)], [(-1, .60), (-.4, .60), (-.25, .48), (.25, .48), (.4, .60), (1, .60)]], extra=fade_text(("WF-07", .46, .06, .0150, 0), ("MAG LOCK", .46, -.26, .0076, 0)), soot=[(.4, .3, .085)] if d.side > 0 else [(-.3, -.2, .070)],
-                                  welds=[[(-1, .15), (-.58, .22), (-.42, .06)]] if d.side < 0 else (), cracks=[((.85, .2), 215, .100, .0019, 6)] if d.side > 0 else [((-.8, .5), -60, .060, .0015, 4)])(d))
+          art=lambda d: art_steel(.0130, .0062, .024, .0054, hazard=[(0, -.76, 1.0, .15, .0280)], cuts=[[(-1, -.56), (1, -.56)], [(-1, .60), (-.4, .60), (-.25, .48), (.25, .48), (.4, .60), (1, .60)]], extra=fade_text(("WF-07", .25, .06, .0125, 0), ("MAG LOCK", .25, -.24, .0064, 0)), soot=[(.4, .3, .085)] if d.side > 0 else [(-.3, -.2, .070)],
+                                  welds=[[(-1, .15), (-.58, .22), (-.42, .06)]] if d.side < 0 else (), cracks=[((.95, .74), 205, .070, .0019, 5)] if d.side > 0 else [((-.8, .5), -60, .060, .0015, 4)])(d))
     plate(M, G, (.130, .330), (98, 262), .001, .015, DARK, SHN, bev=.0050, step=.044, lip=.012, mirror=True, T0=[(0, .150), (.35, .140), (.5, .130), (.65, .140), (1, .150)], T1=[(0, .400), (.22, .390), (.34, .318), (.66, .318), (.78, .390), (1, .400)],
           art=art_steel(.0115, .0054, .024, .0046, slots=[(0, -.30, .070, .056, 6, 0)], cuts=[[(-.24, 1), (-.24, -1)], [(.24, 1), (.24, -1)]]))
 

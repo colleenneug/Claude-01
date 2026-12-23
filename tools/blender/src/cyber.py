@@ -393,6 +393,10 @@ def cyber_materials(fine=(), **colours):
             r = N.lerp(bright, r, .24)
             col = N.mix(N.mul(accent, N.step(.26, .50, mid)), col, N.mix(fine_, *G["bronze"]))
             r = N.lerp(accent, r, .34)
+            coat = N.mul(N.mul(decal, N.step(.30, .47, N.add(N.mul(mid, .75), N.mul(fine_, .25)))), N.inv(N.mx(N.mul(edge, .9), N.mul(gouge, .8)))) if "paint" in G else None
+            if coat:                                                                        # old enamel over the metal, worn off the edges
+                col = N.mix(coat, col, N.mix(N.noise(18, 6, .7), *G["paint"]))
+                r = N.lerp(coat, r, .58)
             col = N.mix(N.math("MULTIPLY", heat, .95, clamp=True), col, G["burnt"])
             r = N.lerp(heat, r, .62)
             col = N.mix(N.mul(cut, .90), col, (.004, .0045, .006))
@@ -401,6 +405,7 @@ def cyber_materials(fine=(), **colours):
             col = N.mix(N.mul(d, .70), col, N.mix(mid, tuple(q * .45 for q in G["dust"]), G["dust"]))
             r = N.lerp(d, r, .86)
             m = N.mul(.94, N.inv(N.mul(N.mx(N.mx(d, cut), N.mul(heat, .6)), .85)))
+            m = N.mul(m, N.inv(coat)) if coat else m
             h = N.add(N.mul(H, .001), N.add(N.mul(ring, .00005 * bands), N.add(N.mul(N.noise(80, 5, .7), .00016), N.add(N.mul(N.mx(gouge, gouge2), -.00022), N.mul(N.mx(chip, chip2), -.00018)))))
             em = N.mix(glow, (0, 0, 0), G["glow"])
             em = N.mix(N.mul(N.step(.55, 1.0, heat), .10), em, G["glow"])

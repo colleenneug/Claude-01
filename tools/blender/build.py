@@ -4,9 +4,10 @@ here = pathlib.Path(__file__).parent
 read = lambda n: (here / "src" / n).read_text()
 kit = read("kit.py") + "\n\n" + read("canvas.py") + "\n\n" + read("soldier.py")
 CYBERS = ("marauder", "thrall", "warden", "drone", "scarab", "colossus", "executor_1", "conductor")      # these share cyber.py too
+FLYERS = ("drone", "scarab", "target_drone")                   # no legs, no Rigify: they share machine.py
 for f in sorted((here / "src").glob("*.py")):
-    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py"):
-        shared = kit + ("\n\n" + read("cyber.py") if f.stem in CYBERS else "")
+    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py", "machine.py"):
+        shared = kit + ("\n\n" + read("cyber.py") if f.stem in CYBERS else "") + ("\n\n" + read("machine.py") if f.stem in FLYERS else "")
         (here / f.name).write_text(
             "# %s - run in Blender 4.2 or newer: Scripting tab > Open > Run Script.\n"
             "# Builds in a new scene; results are saved in <home>/strider_models/<id>/.\n"
