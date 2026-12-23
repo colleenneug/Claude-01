@@ -1172,8 +1172,13 @@ def _pose_set():
     return out
 
 
+EXTRA_BONES = {}                              # deform bone -> parent, for parts that move on their own (turret, drill)
+
+
 def _bone_parent(n, names):
     """Plain body hierarchy for the deform bones (Rigify's own chain runs through control bones)."""
+    if n in EXTRA_BONES:
+        return EXTRA_BONES[n]
     b, s = (n[4:-2], n[-2:]) if n.endswith((".L", ".R")) else (n[4:], "")
     if b.startswith("cape"):
         return "DEF-spine.003" if b.endswith(".01") else "DEF-%s.0%d" % (b[:-3], int(b[-1]) - 1)

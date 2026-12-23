@@ -10,10 +10,10 @@ Models are built one at a time, each from its own Blender script in this folder.
 2. Thrall - done
 3. Warden (done)
 4. Drone (done)
-5. Scarab (in progress)
+5. Scarab (done)
 
 ## After that
-- Target Drone (done), Relay Mast and Resonance Tap (in progress)
+- Target Drone (done), Relay Mast (done), Resonance Tap (done)
 - Bosses with 4K textures: Colossus, Executor-1, Conductor
 - 12 crew members
 - 5 armour sets: Patrol Vest, Scout Rig, Ranger Weave, Field Plate, Heavy Plate

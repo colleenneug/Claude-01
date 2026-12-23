@@ -475,7 +475,7 @@ def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=F
             F.append([i * n + j, i * n + k, (i + 1) * n + k, (i + 1) * n + j])
             V.append([(per * j / n, acc), (per * (j + 1) / n, acc), (per * (j + 1) / n, acc + d), (per * j / n, acc + d)])
         acc += d
-    wr = [0.0] * len(verts) if wear is None else [w for w in wear for _ in range(n)]
+    wr = [0.0] * len(verts) if wear is None else [x for w in wear for x in (w if isinstance(w, list) else [w] * n)]
     ws = [bone] * 0 if weights is None else [w for w in weights for _ in range(n)]
     for end, flag in ((0, closed_ends[0]), (len(rings) - 1, closed_ends[1])):
         if not flag:
@@ -1251,7 +1251,7 @@ def make_rig(name, joints, extra=()):
     for k, (h, t) in joints.items():
         for s in (1, -1):
             kk = k if s == 1 else _flip(k)
-            if s == -1 and kk == k:
+            if s == -1 and (kk == k or kk in joints):                   # a side with its own bones keeps them
                 continue
             if kk in eb:
                 eb[kk].head = Vector((h[0] * s, h[1], h[2]))
@@ -3036,8 +3036,13 @@ def _pose_set():
     return out
 
 
+EXTRA_BONES = {}                              # deform bone -> parent, for parts that move on their own (turret, drill)
+
+
 def _bone_parent(n, names):
     """Plain body hierarchy for the deform bones (Rigify's own chain runs through control bones)."""
+    if n in EXTRA_BONES:
+        return EXTRA_BONES[n]
     b, s = (n[4:-2], n[-2:]) if n.endswith((".L", ".R")) else (n[4:], "")
     if b.startswith("cape"):
         return "DEF-spine.003" if b.endswith(".01") else "DEF-%s.0%d" % (b[:-3], int(b[-1]) - 1)
