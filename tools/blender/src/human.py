@@ -252,7 +252,7 @@ def paint_face(F, lips, spec):
         col = mixc(col, jaw * dots * .80 * min(1.2, s["stubble"]), np.array(s["hair"]) * 1.4)
         f.h += (jaw * dots * .05 * s["stubble"]).astype(np.float32)
     # ---- skin of the scalp under the hair, and the hair's own soft edge
-    scalp = np.clip((hair_edge(f.x, f.y, f.z, s) + (n2 - .5) * .9 + (n1 - .5) * .5) / .85, 0, 1) * (1 - ear)
+    scalp = np.clip((hair_edge(f.x, f.y, f.z, s) + s.get("fill", 0) + (n2 - .5) * .9 + (n1 - .5) * .5) / .85, 0, 1) * (1 - ear)
     if s["scalp"]:
         st = np.clip((.40 - pore) * 5, 0, 1)
         hc = np.array(s["hair"])
@@ -1314,7 +1314,7 @@ def fabric(C, weave=1.0, shine=0.0, quilt=0.0):
         sx = N.xyz(N.n("ShaderNodeUVMap", uv_map="Detail").outputs[0])
         tw = N.math("SINE", N.add(N.mul(sx[0], 4096 * .9), N.mul(sx[1], 2600)))
         r = N.add(N.lerp(N.mul(wet, N.step(.35, .60, n2)), .90 - shine, .50), N.mul(N.sub(n2, .5), .12))
-        h = N.add(N.mul(H, .001), N.add(N.mul(tw, .00008 * weave), N.mul(N.noise(130, 4), .00040 * weave)))
+        h = N.add(N.mul(H, .001), N.add(N.mul(tw, .00004 * weave), N.mul(N.noise(130, 4), .00040 * weave)))
         out = dict(color=col, rough=r, height=h, alpha=N.inv(gone), round=0)
         if C.get("glow"):
             out.update(emit=N.mix(glow, (0, 0, 0), C["glow"]), power=5.0)
@@ -1356,7 +1356,7 @@ def zip_(d, x, z, m=None):
     d.paint("cut", t, .55)
 
 
-def garment(person, S, mats, mat, name, arts, ease, keep, folds, tight=None, planes=(), voxel=.0150, grow=.12, follow=.80, bend=1.0, crisp=110, frames=22, limits=(-.008, .010), calm=18, inner=.010, C=CUT, tube=None):
+def garment(person, S, mats, mat, name, arts, ease, keep, folds, tight=None, planes=(), voxel=.0150, grow=.12, follow=.80, bend=1.0, crisp=110, frames=22, limits=(-.008, .010), calm=18, inner=.010, C=CUT, tube=None, fine=None):
     """Cut, fold and lay the drawn pattern on a piece of clothing. arts: {"T": trunk, "L"/"R": legs, "AL"/"AR": sleeves}.
     folds(part, run, angle, points) -> designed folds in metres. -> (game mesh, detailed mesh)"""
     low = shell(person, S, mats, mat, ease, keep, voxel, calm, planes=planes, tube=tube)
@@ -1394,7 +1394,8 @@ def garment(person, S, mats, mat, name, arts, ease, keep, folds, tight=None, pla
         uv, cid = [], []
         for f in me.polygons:
             v = [spot[i] for i in f.vertices]
-            z = int(round(float(np.median([lid[i] for i in f.vertices]))))
+            q_ = sorted(lid[i] for i in f.vertices)
+            z = int(round(float(q_[len(q_) // 2])))
             left = sum(q[6] for q in v) > 0
             a = [(q[4], q[0], q[2])[z] for q in v]
             a = [(q + 180) % 360 - 180 for q in a]
@@ -1415,7 +1416,8 @@ def garment(person, S, mats, mat, name, arts, ease, keep, folds, tight=None, pla
         me.attributes.new("cid", "INT", "FACE").data.foreach_set("value", cid)
 
     sculpt = lambda lc, P: folds(lc[:, 3], lc[:, 2], np.arctan2(lc[:, 1], lc[:, 0]), P)
-    return undersuit(S, mats, voxel, (), mat, name, grow=grow, folds=limits, slide=.008, follow=follow, frames=frames, bend=bend, inner=inner, crisp=crisp,
+    small = (lambda lc, P: fine(lc[:, 3], lc[:, 2], np.arctan2(lc[:, 1], lc[:, 0]), P)) if fine else None
+    return undersuit(S, mats, voxel, (), mat, name, fine=small, grow=grow, folds=limits, slide=.008, follow=follow, frames=frames, bend=bend, inner=inner, crisp=crisp,
                      tight_at=(lambda t, z, P: tight(z, t, P)) if tight else None, dress=dress if CANVASES.on else None, sculpt=sculpt, base=low)
 
 
@@ -1445,4 +1447,60 @@ def easy_folds(z, t, a, P, belt=1.045, knee=None, hem=.16, k=1.0, cuff=None, che
     body = body + .0040 * pipe(math.pi * (q * 12 + np.abs(a) * .9) + .6 * np.sin(a * 4 + 2)) * side ** 2 * smooth(belt + .08, belt + .13, q) * smooth(1.44, 1.36, q)
     body = body + .0036 * pipe(math.pi * (q * 15 - a * .8) + wob) * smooth(belt + .06, belt + .12, q) * smooth(1.34, 1.24, q) * np.clip(np.cos(a), 0, 1)
     body = body + chest * .0036 * pipe(math.pi * (q * 10 + a * 1.1) + 1.2 * np.sin(a * 3 + q * 14)) * smooth(1.24, 1.30, q) * smooth(1.47, 1.41, q)
+    return k * np.where(z == 1, arm, np.where(z == 2, leg, body))
+
+
+def lumps(X, seed=0):
+    """Smooth random field, about -1 to 1, on many points at once."""
+    g = np.random.default_rng(seed)
+    G = g.normal(size=(256, 3))
+    G /= np.linalg.norm(G, axis=1, keepdims=True)
+    T = np.tile(g.permutation(256), 3)
+    i = np.floor(X).astype(int)
+    f = X - i
+    w = f * f * f * (f * (f * 6 - 15) + 10)
+    i = i & 255
+    out = np.zeros(len(X))
+    for a in (0, 1):
+        for b in (0, 1):
+            for c in (0, 1):
+                h = T[T[T[i[:, 0] + a] + (i[:, 1] + b & 255)] + (i[:, 2] + c & 255)]
+                k = np.where(a, w[:, 0], 1 - w[:, 0]) * np.where(b, w[:, 1], 1 - w[:, 1]) * np.where(c, w[:, 2], 1 - w[:, 2])
+                out += k * np.sum(G[h] * (f - (a, b, c)), 1)
+    return out * 1.6
+
+
+def creases(u, v, w, seed=0, bend=.55, sharp=2.2):
+    """Long soft folds with a crisp crest that wander, fork and die out: across them u, along them v. About -.4 to .6."""
+    X = np.stack([u, v, w], 1)
+    X = X + bend * np.stack([lumps(X * .6 + 7, seed + 1), lumps(X * .6 + 31, seed + 2), 0 * u], 1)
+    n = np.abs(lumps(X, seed + 3))
+    r_ = np.clip(1 - n * 2.1, 0, 1) ** sharp
+    gate = smooth(-.25, .35, lumps(X * (.45, .8, .5) + 13, seed + 4))
+    return r_ * gate * 1.05 - .40 * gate
+
+
+def small_folds(z, t, a, P, belt=1.045, hem=.16, k=1.0, cuff=None, knee=.505):
+    """The fine, crisp layer over easy_folds: gathers at the belt, rays from armpit and crotch, crushed elbows and knees."""
+    q, s = P[:, 2], np.sign(P[:, 0])
+    ax = np.abs(P[:, 0])
+    env = lambda c, w: np.exp(-((t - c) / w) ** 2)
+    fr = np.where(P[:, 1] < 0, 0.0, 9.0)
+    arc = a * .15
+    b1 = creases(arc * 36, q * 8, fr, 3, .5) * smooth(belt + .20, belt + .04, q) * smooth(belt - .004, belt + .016, q) * .0062
+    px, pz = ax - .165, q - 1.385                                         # armpit
+    b2 = creases(np.arctan2(pz, -px) * 3.6, np.hypot(px, pz) * 9, s * 5 + fr, 11, .4) * np.exp(-(np.hypot(px, pz) / .135) ** 2) * smooth(.012, .05, np.hypot(px, pz)) * .0056
+    b3 = creases((q + .75 * ax) * 19, (ax - .5 * q) * 6, s * 3 + fr, 19, .7) * smooth(belt + .05, belt + .14, q) * smooth(1.47, 1.38, q) * .0034
+    body = (b1 + b2 + b3) * smooth(.022, .044, np.abs(q - belt))          # flat under the belt
+    A = a * .045
+    arm = creases(t * 40 + 1.1 * np.cos(a) * s, A * 14, s * 4 + 40, 23, .6) * env(L_UP, .055) * (.75 + .25 * np.cos(a)) * .0060
+    arm = arm + creases((t * .8 + A * s) * 24, (t - A * s) * 7, s * 6 + 60, 29, .7) * (1 - .5 * env(L_UP, .06)) * .0036
+    if cuff:
+        arm = arm + creases(t * 52, A * 16, s * 4 + 80, 31, .6) * env(cuff - .022, .030) * .0040
+    cx, cz = ax - .030, q - .905                                          # crotch
+    B = a * .075
+    leg = creases(np.arctan2(-cz, cx) * 4.2, np.hypot(cx, cz) * 8, s * 5 + fr + 100, 37, .4) * np.exp(-(np.hypot(cx, cz) / .17) ** 2) * smooth(.015, .06, np.hypot(cx, cz)) * .0066
+    leg = leg + creases(t * 34 + 1.0 * np.cos(a), B * 12, s * 4 + 120, 41, .6) * env(knee - .010, .065) * (.62 - .38 * np.cos(a)) * .0062
+    leg = leg + creases(t * 30 + .8 * np.sin(a + s), B * 10, s * 4 + 140, 43, .7) * smooth(hem + .20, hem + .04, t) * smooth(hem - .012, hem + .012, t) * .0066
+    leg = leg + creases((t * .5 + B * s) * 20, (t - B * s) * 5, s * 6 + 160, 47, .7) * .0032
     return k * np.where(z == 1, arm, np.where(z == 2, leg, body))

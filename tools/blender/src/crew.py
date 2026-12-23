@@ -106,7 +106,8 @@ def build_crew():
         return np.where(z == 1, t < CUFF - .012, np.where(z == 2, c[:, 2] > HEM, hole.outside(c)))
     planes = sleeve_ends(CUFF - .012) + [((sg * .13, .01, HEM), (0, 0, 1), .12) for sg in (1, -1)] + [hole]
     tight = lambda z, t, p: np.where(z == 1, .8 * smooth(CUFF - .05, CUFF - .02, t), np.where(z == 2, .9 * smooth(.250, .225, t), np.maximum(.9 * np.exp(-((p[:, 2] - 1.045) / .020) ** 2), smooth(1.46, 1.50, p[:, 2]))))
-    suit = garment(P, S, mats, "jump", "Jumpsuit", {"T": trunk_art, "L": leg_art, "R": leg_art, "AL": sleeve_art, "AR": sleeve_art}, ease, keep, lambda z, t, a, p: easy_folds(z, t, a, p, belt=1.045, hem=.258, k=1.2), tight, planes)
+    suit = garment(P, S, mats, "jump", "Jumpsuit", {"T": trunk_art, "L": leg_art, "R": leg_art, "AL": sleeve_art, "AR": sleeve_art}, ease, keep, lambda z, t, a, p: easy_folds(z, t, a, p, belt=1.045, hem=.258, k=1.2), tight, planes,
+                   fine=lambda z, t, a, p: small_folds(z, t, a, p, hem=.258, cuff=CUFF))
     log("jumpsuit folded")
     lo = suit[0]
     tr = tree_of(lo)

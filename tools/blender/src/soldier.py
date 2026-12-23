@@ -228,7 +228,7 @@ def limb_coords(S, P):
     return out
 
 
-def undersuit(S, mats, voxel=.0165, spans=None, mat="suit", name="Undersuit", grow=.13, folds=(-.006, .0065), slide=.010, follow=.45, frames=22, bend=.06, inner=.0035, tight_at=None, dress=None, crisp=0, sculpt=None, base=None):
+def undersuit(S, mats, voxel=.0165, spans=None, mat="suit", name="Undersuit", grow=.13, folds=(-.006, .0065), slide=.010, follow=.45, frames=22, bend=.06, inner=.0035, tight_at=None, dress=None, crisp=0, sculpt=None, base=None, fine=None):
     """Flexible suit. A cloth simulation wrinkles a detailed copy, which is baked down.
     spans: (surface, from, to, rings, segments, mirrored) of every tube that makes it up.
     sculpt(coordinates, points): designed folds in metres, laid over the solved ones.
@@ -313,7 +313,28 @@ def undersuit(S, mats, voxel=.0165, spans=None, mat="suit", name="Undersuit", gr
         d += nrm * np.asarray(sculpt(lc, base))[:, None]
     hi.data.vertices.foreach_set("co", (base + d).ravel())
     n = len(low.data.vertices)
-    low.data.vertices.foreach_set("co", (base[:n] + d[:n] * follow).ravel() if len(base) >= n else base.ravel())
+    base0 = base
+    if fine:                                                             # one step finer for the crisp little creases
+        still = hi.copy()
+        still.data = hi.data.copy()
+        bpy.context.scene.collection.objects.link(still)
+        still.data.vertices.foreach_set("co", base.ravel())
+        two = []
+        for ob in (hi, still):
+            select(ob)
+            ob.vertex_groups.clear()
+            m = ob.modifiers.new("s", "SUBSURF")
+            m.levels = m.render_levels = 1
+            bpy.ops.object.modifier_apply(modifier=m.name)
+            two.append((np.array([v.co for v in ob.data.vertices]), np.array([v.normal for v in ob.data.vertices])))
+        discard(still)
+        base = two[1][0]
+        lc = limb_coords(S, base)
+        rib = np.clip(tight_at(lc[:, 2], lc[:, 3], base), 0, 1) if tight_at else np.zeros(len(base))
+        f = np.asarray(fine(lc, base)) * (1 - .9 * rib)
+        hi.data.vertices.foreach_set("co", (two[0][0] + two[1][1] * f[:, None]).ravel())
+        d[:n] += nrm[:n] * f[:n, None] * .6
+    low.data.vertices.foreach_set("co", (base0[:n] + d[:n] * follow).ravel() if len(base0) >= n else base0.ravel())
     for ob in (low, hi):
         ob.vertex_groups.clear()
         m = len(ob.data.vertices)
@@ -673,14 +694,15 @@ def soldier_materials(**colours):
         """Oiled boot leather, scuffed pale at toe and heel."""
         n1, n2 = N.noise(20, 6, .62), N.noise(85, 4)
         hair, gouge, chip = N.tile(WEAR, .30)
-        d = grime(N, 0.0, 1.0)
-        scuff = N.mul(N.mx(hair, N.mx(gouge, chip)), N.step(.35, .55, n1))
+        shine = G.get("polish", 0.0)
+        d = grime(N, 0.0, 1.0 - .8 * shine)
+        scuff = N.mul(N.mul(N.mx(hair, N.mx(gouge, chip)), N.step(.35, .55, n1)), 1.0 - .75 * shine)
         col = N.mix(n1, *G["hidebot"][:2])
         col = N.mix(N.mul(scuff, .8), col, G["hidebot"][2])
         col = N.mix(N.mul(d, .75), col, G["hidebot"][3])
         grain = N.voronoi(420, "DISTANCE_TO_EDGE")
         crease = N.step(.57, .67, N.noise(1, 4, .6, N.coords((26, 90, 60)), .6))
-        return dict(color=col, rough=N.lerp(scuff, N.add(.44, N.mul(n2, .26)), .8), height=N.add(N.mul(N.step(0, .14, grain), .00022), N.add(N.mul(crease, -.0009), N.mul(scuff, -.0002))), round=0)
+        return dict(color=col, rough=N.lerp(scuff, N.add(.44 - .24 * shine, N.mul(n2, .26 - .14 * shine)), .8), height=N.add(N.mul(N.step(0, .14, grain), .00022 * (1 - .75 * shine)), N.add(N.mul(crease, -.0009 * (1 - .7 * shine)), N.mul(scuff, -.0002))), round=0)
 
     def leather(N):
         """Veg-tan straps and pouches: burnished edges, cracks, waxed stitching."""

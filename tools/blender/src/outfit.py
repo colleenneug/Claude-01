@@ -35,7 +35,7 @@ def wear_weights(ob, person, calm=6, skirt=None):
         for j, k in zip(c, d):
             for s in range(4):
                 W[i, person.who[s, j]] += k * person.much[s, j]
-    E = np.array([e.vertices[:] for e in ob.data.edges])
+    E = np.array([e.vertices[:] for e in ob.data.edges], int).reshape(-1, 2)
     cnt = np.bincount(E.ravel(), minlength=len(P))[:, None] + 1e-9
     for _ in range(calm):
         A = np.zeros_like(W)
@@ -66,6 +66,39 @@ def wear_weights(ob, person, calm=6, skirt=None):
             g = ob.vertex_groups.new(name=n)
             for i in l:
                 g.add([int(i)], float(W[i, j]), "REPLACE")
+
+
+def ride_along(ob, person):
+    """Buttons, stars and the like: every loose piece marked "x" moves stiffly with the skin under its middle."""
+    if "x" not in ob.vertex_groups:
+        return
+    gi = ob.vertex_groups["x"].index
+    mine = {v.index for v in ob.data.vertices if any(g.group == gi and g.weight > 0 for g in v.groups)}
+    up = {i: i for i in mine}
+
+    def root(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    for e in ob.data.edges:
+        a, b = e.vertices
+        if a in up and b in up:
+            up[root(a)] = root(b)
+    bits = {}
+    for i in mine:
+        bits.setdefault(root(i), []).append(i)
+    probe = bpy.data.meshes.new("probe")
+    probe.from_pydata([tuple(np.mean([ob.data.vertices[i].co for i in l], 0)) for l in bits.values()], [], [])
+    p = bpy.data.objects.new("probe", probe)
+    bpy.context.scene.collection.objects.link(p)
+    wear_weights(p, person, 0)
+    names = [g.name for g in p.vertex_groups]
+    ob.vertex_groups.remove(ob.vertex_groups["x"])
+    for v, l in zip(probe.vertices, bits.values()):
+        for g in v.groups:
+            (ob.vertex_groups.get(names[g.group]) or ob.vertex_groups.new(name=names[g.group])).add(l, g.weight, "REPLACE")
+    discard(p)
 
 
 def skin_parts(person, spec, masks, keep, neck=1.46):
@@ -228,7 +261,8 @@ class NeckLine:
 
     def outside(self, P, more=0.0):
         """Which points lie outside the hole (are cloth)."""
-        return (self.level(P, more) > 0) & (self.polar(P)[0] < .045)
+        s, r, _ = self.polar(P)
+        return (self.level(P, more) > 0) & ((s < .045) | ((r > max(.095, self.k[0] + .004)) & (s < .085)))      # neck gone, shoulders kept
 
     def __call__(self, V):
         """Pull a ragged edge onto the line."""
@@ -345,12 +379,12 @@ def fold_collar(M, hole, ob, mat, stand=.034, fall=.046, gap=14, spread=.45, poi
     return net
 
 
-def band_collar(M, hole, ob, mat, height=.042, gap=1.0, clear=.007, lean=0.0, dip=0.0, art=None, th=.0036, step=.013, ease=.5):
+def band_collar(M, hole, ob, mat, height=.042, gap=1.0, clear=.007, lean=0.0, dip=0.0, art=None, th=.0036, step=.013, ease=.5, back=0.0):
     """Standing collar sewn to a garment's neck edge. dip: how much lower it is in front."""
     s0, r0 = hole.rim(ob, ROUND)
     rows = []
     for j, u in enumerate(ROUND):
-        h = height * (1 - dip * float(smooth(70, 8, abs(u))))
+        h = height * (1 - dip * float(smooth(70, 8, abs(u)))) + back * float(smooth(95, 170, abs(u)))
         q = [hole.at(s0[j] - .007, r0[j] + .0015, u)]
         for k in (.33, .66, 1.0):
             rb = max(hole.bare(s0[j] + h * k, u) + clear + lean * k, r0[j] + (hole.bare(s0[j] + h * k, u) + clear + lean - r0[j]) * k ** ease)
@@ -567,9 +601,12 @@ def ready_person(who, scale, person, spec, skins, builds, garments, mats, fit, e
                 wear_weights(o, person, skirt=b.get("skirt"))
                 parts["clothes"].append((o, None))
             else:
+                ride_along(o, person)
                 parts["gear"].append((o, None))
     for lo, hi in garments:
-        wear_weights(lo, person, skirt=lo.get("skirt"))
+        if lo.get("own"):                                                # gloves are cut from the hand itself and keep its finger weights
+            continue
+        wear_weights(lo, person, lo.get("calm", 6), skirt=lo.get("skirt"))
     sets = {who + "_" + k: v for k, v in parts.items() if v}
     if split:
         sets = split(sets)
@@ -703,9 +740,9 @@ def glass_material():
     m = bpy.data.materials.get("ClearGlass") or bpy.data.materials.new("ClearGlass")
     m.use_nodes = True
     b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = (.55, .62, .66, 1)
+    b.inputs["Base Color"].default_value = (.03, .035, .04, 1)
     b.inputs["Roughness"].default_value = .04
-    b.inputs["Alpha"].default_value = .14
+    b.inputs["Alpha"].default_value = .07
     if hasattr(m, "blend_method"):
         m.blend_method = "BLEND"
     return m
@@ -745,7 +782,7 @@ class Dresser:
         self.garments, self.extra, self.lenses, self.skirt = [], [], None, None
 
     def wear(self, mat, name, arts, hole=None, arm=None, hem=None, top=None, ease=(.013, .011, .014), k=1.2, belt=1.045, blouse=.008, tuck=False, slits=(), coat=None, tight=(), calm=18, voxel=.015, C=None, crisp=110, grow=.12, snugto=None,
-             cuff=None, taper=0.0, fold=None, bell=0.0):
+             cuff=None, taper=0.0, fold=None, bell=0.0, crush=1.0, waist=.94):
         """Cut one garment and fold it. arm: where sleeves end (None: sleeveless, cut at the shoulder); hem: where trousers or the coat end (None: ends at `top` upwards);
         top: upper edge for trousers; coat: dict(flare, wide) for clothes that hang round both legs down to hem; slits: openings from slit(); snugto: arm hole radius for vests."""
         P, S = self.P, self.S
@@ -754,15 +791,22 @@ class Dresser:
         if coat is not None:
             z1 = coat.get("from", 1.06)
             zs = np.linspace(z1, hem - .030, 14)
-            rows = []
+            rows, most = [], 0
             for z in zs:
                 m = (np.abs(P.P[:, 2] - z) < .030) & (P.part != 1) & (np.abs(P.P[:, 0]) < .28) & (P.part != 3)
                 q = P.P[m] if m.sum() > 6 else P.P[(np.abs(P.P[:, 2] - z) < .09) & (P.part == 2)]
                 d = (z1 - z) / max(z1 - hem, .01)
                 a, y0, y1 = np.abs(q[:, 0]).max(), q[:, 1].min(), q[:, 1].max()
-                w = max(a, coat.get("least", .165)) + ease[0] + coat.get("flare", .05) * d ** .8
+                most = max(a, coat.get("least", .165), most)                    # never narrower than what is above it
+                w = most + ease[0] + coat.get("flare", .05) * d
                 rows.append((z, (0, (y0 + y1) / 2 + coat.get("back", .0) * d, z), w, (y1 - y0) / 2 + ease[0] + coat.get("deep", .8) * coat.get("flare", .05) * d ** .8, (y1 - y0) / 2 + ease[0] + coat.get("deep", .8) * coat.get("flare", .05) * d ** .8, coat.get("square", 2.35)))
-            for _ in range(3):
+            ys = np.array([r[1][1] for r in rows])                       # a calm middle line, or the surface tilts
+            ys[0] = float(S["torso"].C(z1 + .03, 0)[1])
+            for _ in range(24):
+                ys[1:-1] = (ys[:-2] + 2 * ys[1:-1] + ys[2:]) / 4
+                ys[-1] = (ys[-2] + ys[-1]) / 2
+            rows = [(r[0], (0, float(y), r[0]), r[2], r[3] + abs(r[1][1] - y), r[4] + abs(r[1][1] - y), r[5]) for r, y in zip(rows, ys)]
+            for _ in range(9):
                 rows = [(r[0], r[1], *(sum(rows[min(max(i + o, 0), len(rows) - 1)][c] for o in (-1, 0, 1)) / 3 for c in (2, 3, 4)), r[5]) for i, r in enumerate(rows)]
             sk = Limb(rows[::-1])
             tube = [[sk.P(z, u) for u in np.arange(0, 360, 9)] for z in zs]
@@ -787,7 +831,7 @@ class Dresser:
             if top is not None:
                 body = q < top
             if coat is not None or (hem is None and top is None):
-                body = body & (q > (hem if hem is not None else .94))
+                body = body & (q > (hem if hem is not None else waist))
             if snugto:                                                   # arm holes
                 s_ = np.abs(c[:, 0]) - (snugto + .030 * smooth(1.42, 1.30, q))
                 body = body & ((s_ < 0) | (q < 1.29))
@@ -799,13 +843,13 @@ class Dresser:
         if coat is not None:
             planes.append(((0, 0, hem), (0, 0, 1), .45))
         elif hem is None and top is None:
-            planes.append(((0, 0, .94), (0, 0, 1), .35))
+            planes.append(((0, 0, waist), (0, 0, 1), .35))
         if top is not None:
             planes.append(((0, 0, top), (0, 0, 1), .30))
         if snugto:
             def armhole(V):
                 V = np.array(V)
-                m = (V[:, 2] > 1.28) & (np.abs(np.abs(V[:, 0]) - (snugto + .030 * smooth(1.42, 1.30, V[:, 2]))) < .022)
+                m = (V[:, 2] > 1.28) & (np.abs(np.abs(V[:, 0]) - (snugto + .030 * smooth(1.42, 1.30, V[:, 2]))) < .013)
                 V[m, 0] = np.where(V[m, 0] < 0, -1, 1) * (snugto + .030 * smooth(1.42, 1.30, V[m, 2]))
                 return V
             planes.append(armhole)
@@ -816,28 +860,66 @@ class Dresser:
             r_ = (z == 1) * (.8 * smooth(a_end - .05, a_end - .02, t) if arm is not None else 0)
             if hem is not None and coat is None:
                 r_ = np.maximum(r_, (z == 2) * .9 * (smooth(.250, .225, t) if tuck else .6 * smooth(hem + .05, hem + .01, t)))
-            r_ = np.maximum(r_, (z == 0) * (.9 if belt and not coat else .55) * np.exp(-((q - belt) / .020) ** 2))
+            r_ = np.maximum(r_, (z == 0) * (.9 if not coat else .55 if fall == belt else 0) * np.exp(-((q - belt) / .020) ** 2))
             r_ = np.maximum(r_, (z == 0) * smooth(1.46, 1.50, q))
             for zz, w in tight:
                 r_ = np.maximum(r_, (z == 0) * .85 * np.exp(-((q - zz) / w) ** 2))
             return r_
 
+        fall = .78 if coat is not None and coat.get("loose") else belt    # an open coat has no gathers at the waist
+
         def folds_(z, t, a, p):
-            f = easy_folds(z, t, a, p, belt=belt, hem=.258 if tuck else (hem or .1) + .015 if coat is None else .1, k=k, cuff=cuff)
+            f = easy_folds(z, t, a, p, belt=fall, hem=.258 if tuck else (hem or .1) + .015 if coat is None else .1, k=k, cuff=cuff)
             if coat is not None:
                 q, sg = p[:, 2], np.sign(p[:, 0])
                 n = coat.get("flutes", 7)
                 w = .6 * np.sin(a * 2.3 + 1.1) + .35 * np.sin(q * 11 + a * 3)
-                fl = coat.get("deepfold", .012) * smooth(belt - .02, belt - .30, q) * (np.cos(a * n + w) * .75 + .25 * np.cos(a * n * 2.1 + 2 * w + 1)) * np.clip(.45 + .55 * np.sin(a / 2) ** 2, 0, 1)
+                fl = coat.get("deepfold", .012) * smooth(belt - .02, belt - .30, q) * (np.cos(a * n + w) * .75 + .25 * np.cos(a * n * 2.1 + 2 * w + 1)) * np.clip(coat.get("front", .45) + (1 - coat.get("front", .45)) * np.sin(a / 2) ** 2, 0, 1)
                 f = np.where((z == 0) & (q < belt - .02), fl, f)
+            f = np.where((z == 0) & (fall == belt), f * smooth(.020, .042, np.abs(p[:, 2] - belt)), f)       # flat where the belt lies
             return f + fold(z, t, a, p) if fold else f
-        g = garment(P, S, self.mats, mat, name, arts, ease_, keep, folds_, tight_, planes, voxel=voxel, crisp=crisp, grow=grow, calm=calm, C=C, tube=tube)
+        def fine_(z, t, a, p):
+            f = small_folds(z, t, a, p, belt=fall, hem=.258 if tuck else (hem or .1) + .015 if coat is None else .1, k=crush, cuff=cuff)
+            if coat is not None:                                         # hanging cloth: long soft falls, no crushing
+                f = np.where((z == 0) & (p[:, 2] < belt - .02), crush * .0030 * creases(a * 3.2, p[:, 2] * 3, 0 * a, 53, .5) * smooth(belt - .02, belt - .12, p[:, 2]), f)
+            return f
+        g = garment(P, S, self.mats, mat, name, arts, ease_, keep, folds_, tight_, planes, fine=fine_, voxel=voxel, crisp=crisp, grow=grow, calm=calm, C=C, tube=tube)
         if coat is not None:
             g[0]["skirt"] = .96
         self.garments.append(g)
         self.C, self.Sx = C, S
         log("%s: %d polygons" % (name, len(g[0].data.polygons)))
         return g[0]
+
+    def spot(self, x, z, off=.002, frm=(0, -1, 0), wide=.012):
+        """Place on the front of the clothes, straight ahead of (x, z): an upright frame that clears what lies under it."""
+        if getattr(self, "_n", 0) != len(self.garments):
+            self._t, self._n = tree_of([g[0] for g in self.garments]), len(self.garments)
+        f = unit(vec(*frm))
+        s = unit(np.cross(f, vec(0, 0, 1)))
+        hit = []
+        for a, b in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+            o = vec(x, 0, z) if abs(f[1]) > .5 else vec(0, x, z)
+            h = self._t.ray_cast(Vector(o + s * a * wide + vec(0, 0, b * wide) + f * .5), Vector(-f), .6)
+            if h[0] is not None:
+                n = np.array(h[1])
+                hit.append((np.array(h[0]), n if n @ f > 0 else -n))
+        n = unit(sum(q[1] for q in hit))
+        lift = max(float((q[0] - hit[0][0]) @ n) for q in hit)
+        return up_frame(hit[0][0] + n * (off + max(0.0, lift)), n)
+
+    def grip(self, side=1, along=.19, across=.022, depth=.0500):
+        """Frame of something flat pinched between the fingers and the thumb: centre, right, up (toward the wrist), face (outward)."""
+        F = {n: np.array(j, float) for n, j in fingers()}
+        k = np.mean([F[n][0] for n in F if n != "thumb"], 0)
+        al = unit(k - WR)
+        ac = F["f_index"][0] - F["f_pinky"][0]
+        ac = unit(ac - al * (ac @ al))
+        n = np.cross(al, ac)
+        n = n if (F["f_middle"][3] - F["f_middle"][0]) @ n > 0 else -n
+        m = vec(side, 1, 1)
+        o, y, f = (WR + al * along + ac * across + n * depth) * m, -al * m, -n * m
+        return o, unit(np.cross(y, f)), y, f
 
     def shape(self, obs, arm=.40, body=(.95, 1.46), leg=None):
         """Snug surfaces over what is worn so far: (arm, torso[, leg])."""
@@ -914,6 +996,8 @@ def gloves_on(D, mat, t0=None, thick=.0021, half=False, name="Gloves", swell=0.0
     ob.data.materials.append(D.mats[mat])
     metric_uvs(ob)
     ob.data.update()
+    ob["own"] = 1
+    D.garments.append((ob, None))
     return ob
 
 
@@ -929,7 +1013,7 @@ def tablet(M, fr, bone, w=.150, h=.215, th=.0095, lit=True):
         g = np.random.default_rng(4)
         for i in range(11):
             y0 = d.t * (.42 - .078 * i)
-            for j in range(2):
+            for j in range(1 if i > 6 else 2):
                 L = d.w * g.uniform(.10, .38)
                 x0 = d.w * (-.44 + .47 * j)
                 d.paint("glow", np.maximum(np.abs(d.x - x0 - L / 2) - L / 2, np.abs(d.y - y0) - .0011), g.uniform(.35, .9))
@@ -1175,11 +1259,10 @@ def wings(M, fr, bone, s=1.0, mat="brass"):
             plate(M, q, (-.0014 * s, .0014 * s), (a0, L), .0002 + .0002 * k, .0016, mat, bone, bev=.0005, step=.02, lip=.001, T0=[(0, -.0016 * s), (1, .0022 * s)], T1=[(0, .0014 * s), (1, .0034 * s)])
 
 
-def medal_row(M, T, z, u0, n, bone, ribbons=("band", "trim"), drop=True, step=4.6, gap=.004):
+def medal_row(M, D, z, x0, n, bone, ribbons=("band", "trim"), drop=True, step=.0165, gap=.0012):
     """A row of small medals on coloured ribbons."""
     for k in range(n):
-        o, x, y, nn = on(T, z, u0 + step * k, gap)
-        fr = up_frame(o, nn)
+        fr = D.spot(x0 + step * k, z, gap, wide=.008)
         c = ribbons[k % len(ribbons)]
         plate(M, Flat(fr), (-.012, .010), (-.0070, .0070), 0, .0018, c, "x", bev=.0006, step=.03, lip=.002, art=lambda d, k=k: [d.paint("accent" if k % 3 else "decal", np.abs(d.x) - .0016), d.paint("decal" if k % 2 else "accent", np.abs(np.abs(d.x) - .0050) - .0007)])
         if drop:
@@ -1191,3 +1274,136 @@ def medal_row(M, T, z, u0, n, bone, ribbons=("band", "trim"), drop=True, step=4.
                     d = fr[1] * math.cos(rad(45 + 90 * a)) + fr[2] * math.sin(rad(45 + 90 * a))
                     box(M, (e + d * .0040 + fr[3] * .001, np.cross(d, fr[3]), d, fr[3]), (.0055, .0078, .0018), "brass", bone, .0005, 1, taper=(1.35, 1))
                 lathe(M, [(.0026, .0016), (.0022, .0026), (.0004, .0030)], e, fr[3], "steel", bone, 8, wear=False)
+
+
+def lay_on(tree, pts, off=.002, frm=(0, 0, 1)):
+    """Drop points onto the clothes along a direction. -> (points, normals)"""
+    P, N = [], []
+    f = unit(vec(*frm))
+    for p in pts:
+        h = tree.ray_cast(Vector(vec(*p) + f * .25), Vector(-f), .6)
+        if h[0] is None:
+            h = tree.find_nearest(Vector(p))
+        n = np.array(h[1])
+        n = n if n @ f > 0 else -n
+        P.append(np.array(h[0]) + n * off)
+        N.append(n)
+    for _ in range(3):
+        N = [N[0]] + [unit(N[i - 1] + N[i] + N[i + 1]) for i in range(1, len(N) - 1)] + [N[-1]]
+        P = [P[0]] + [(P[i - 1] + 2 * P[i] + P[i + 1]) / 4 for i in range(1, len(P) - 1)] + [P[-1]]
+    return P, N
+
+
+def epaulettes(M, ob, mat="trim", x0=.078, x1=.176, y=.012, w=.046, stars=2, border="accent", button="brass", off=.0035, metal="brass", board=True):
+    """Shoulder boards lying along the seam of each shoulder, with a button at the neck end and metal stars."""
+    T = tree_of(ob)
+    for sg in (1, -1):
+        P, N = lay_on(T, [(sg * (x0 + (x1 - x0) * k / 7), y + .006 * k / 7, 1.4) for k in range(8)], off)
+
+        def art(d):
+            d.paint(border, np.abs(d.rim - .0040) - .0014, 1.0)
+            d.raise_(np.abs(d.rim - .0040) - .0014, .0006, .0008)
+            if board:
+                d.stitch(np.abs(d.rim - .0075), d.x + d.y, pitch=.0045, r=.0004)
+        strap(M, P, N, w, .0042, mat, "x", 11, art=art)
+        S = lambda k: (P[k], N[k], unit(P[min(k + 1, 7)] - P[max(k - 1, 0)]))
+        p, n, _ = S(1)
+        lathe(M, [(.0070, 0), (.0074, .0020), (.0060, .0034), (.0040, .0030), (.001, .0036)], p + n * .0040, n, button, "x", 14)
+        for j in range(stars):
+            p, n, t_ = S(5 - 2 * j if stars < 3 else 6 - 2 * j)
+            q = unit(np.cross(n, t_))
+            pts = []
+            for i in range(4):
+                a = math.pi / 4 + i * math.pi / 2
+                e = t_ * math.cos(a) + q * math.sin(a)
+                box(M, (p + n * .0050 + e * .0032, unit(np.cross(e, n)), e, n), (.0052, .0100, .0026), metal, "x", .0007, 1, taper=(.30, 1))
+            lathe(M, [(.0030, .0052), (.0026, .0066), (.0004, .0070)], p, n, metal, "x", 10, wear=False)
+
+
+def braid(M, pts, r, mat, bone, n=40):
+    """Plaited cord: two strands twisting round each other."""
+    pts = [np.asarray(p, float) for p in path_points(pts, n)]
+    L = np.concatenate([[0], np.cumsum([np.linalg.norm(b - a) for a, b in zip(pts, pts[1:])])])
+    for ph in (0, math.pi):
+        out = []
+        for i, p in enumerate(pts):
+            t = unit(pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)])
+            a = unit(np.cross(t, vec(.2, -1, .1)))
+            b = np.cross(t, a)
+            w = ph + L[i] / (r * 5.2) * math.pi
+            out.append(p + (a * math.cos(w) + b * math.sin(w)) * r * .62)
+        tube(M, out, r * .66, mat, bone, 6, n)
+
+
+def shoulder_cord(M, T, mat="brass", bone="DEF-spine.003", side=-1, r=.0036):
+    """Two loops of plaited cord from the shoulder to the breast."""
+    p = lambda z, x, o: T.P(z, side * u_at(T, z, x)) + T.N(z, side * u_at(T, z, x)) * o
+    for a in ([(1.452, .150), (1.395, .148), (1.330, .128), (1.300, .092), (1.322, .058), (1.362, .040)], [(1.450, .144), (1.400, .136), (1.352, .114), (1.335, .086), (1.348, .060), (1.372, .044)]):
+        braid(M, [p(z, x, .0062) for z, x in a], r, mat, bone, 44)
+    e = p(1.366, .042, .004)
+    n = T.N(1.366, side * u_at(T, 1.366, .042))
+    lathe(M, [(.0085, 0), (.0090, .0045), (.0070, .0080), (.0045, .0078), (.001, .0090)], e, n, mat, bone, 14)
+    for k in (-1, 1):                                                    # metal tips
+        q = p(1.350, .036 + k * .006, .0075)
+        d = unit(vec(side * k * .10, 0, -1))
+        tube(M, [e + n * .003, q + n * .002, q + d * .022], r * .7, mat, bone, 6, 8)
+        lathe(M, [(r * .8, 0), (r * 1.15, .004), (r * 1.05, .020), (r * .55, .032), (.0004, .036)], q + d * .020, d, mat, bone, 10)
+
+
+def collar_pins(M, net, u=24, mat="brass", s=1.0, bone="DEF-spine.004"):
+    """A small bar and star on each side of a standing collar."""
+    for sg in (1, -1):
+        n = net.N(.52, sg * u)
+        c = net.P(.52, sg * u) - net.C(.52, sg * u)
+        n = n if n @ c > 0 else -n
+        o, x, y, n = up_frame(net.P(.52, sg * u) + n * .0036, n)
+        box(M, (o - y * .0060 * s, x, y, n), (.019 * s, .0034 * s, .0024), mat, bone, .0006, 1)
+        for i in range(4):
+            a = math.pi / 4 + i * math.pi / 2
+            e = x * math.cos(a) + y * math.sin(a)
+            box(M, (o + y * .0040 * s + e * .0028 * s, unit(np.cross(e, n)), e, n), (.0048 * s, .0086 * s, .0024), mat, bone, .0006, 1, taper=(.30, 1))
+
+
+def patch_pocket(M, s, z, u, w, h, mat, bone="x", deep=.016, off=.0008, flap=True, button="brass", art=None):
+    """Bellows pocket sewn onto cloth: a real, slightly bulging bag with its flap. s: surface under it."""
+    r = np.linalg.norm(s.P(z, u) - s.C(z, u))
+    du = math.degrees(w / 2 / r)
+    plate(M, s, (z - h, z), (u - du, u + du), off, deep, mat, bone, bev=.0062, step=.014, lip=.004, h=lambda a, b: .0045 * math.sin(math.pi * a) * math.sin(math.pi * b),
+          art=art or art_cloth(seams=(.0040, .0085)))
+    if flap:                                                             # sewn on above the pocket, then lying over it
+        f = Sculpt(s, lambda t, v: off + .0035 + (deep + .0030) * float(smooth(z + .016, z - .016, t)) + .0035 * float(smooth(z - .01, z - h * .3, t)))
+        plate(M, f, (z - h * .34, z + .022), (u - du * 1.05, u + du * 1.05), 0, .0038, mat, bone, bev=.0017, step=.012, lip=.004, back=True, T0=[(0, z - h * .30), (.5, z - h * .40), (1, z - h * .30)], art=art_cloth(seams=(.0035,)))
+        if button:
+            n = f.N(z - h * .29, u)
+            lathe(M, [(.0062, 0), (.0066, .0016), (.0050, .0030), (.0030, .0024), (.0006, .0024)], f.P(z - h * .29, u) + n * .0036, n, button, bone if bone != "x" else "DEF-spine.002", 12, wear=False)
+
+
+def big_wrench(M, o, d, face, L=.34, bone="DEF-spine", mat="gun"):
+    """Heavy adjustable wrench. o: middle of the jaw, d: down the handle, face: normal of its flat side."""
+    d = unit(d)
+    n = unit(vec(*face) - d * (vec(*face) @ d))
+    x = np.cross(d, n)
+    s = Flat((o, x, d, n))
+    plate(M, s, (.030, L), (-.016, .016), -.0065, .0130, mat, bone, bev=.0035, step=.03, lip=.003, back=True, U0=[(0, -.0165), (.25, -.0115), (.8, -.0140), (1, -.0175)], U1=[(0, .0165), (.25, .0115), (.8, .0140), (1, .0175)], art=lambda q: [q.sink(np.maximum(np.abs(q.x) - .0055, np.abs(q.y) - q.t * .32), .0024, .0016)])
+    plate(M, s, (-.012, .036), (-.033, .030), -.0085, .0170, mat, bone, bev=.0045, step=.02, lip=.003, back=True, U0=[(0, -.030), (.5, -.034), (1, -.018)], U1=[(0, .020), (.5, .031), (1, .018)])
+    plate(M, s, (-.048, -.008), (-.034, -.013), -.0080, .0160, mat, bone, bev=.0035, step=.02, lip=.003, back=True, U0=[(0, -.026), (1, -.034)])                              # fixed jaw
+    plate(M, s, (-.036, .004), (.009, .029), -.0070, .0140, "steel" if mat != "steel" else "gun", bone, bev=.0030, step=.02, lip=.003, back=True)                                # sliding jaw
+    lathe(M, [(.0078, -.0075)] + [(.0078 + .0010 * (k % 2), -.0065 + .0013 * k) for k in range(11)] + [(.0078, .0075)], o + x * .013 + d * .018, x, "brass", bone, 14)
+    lathe(M, [(.0085, -.0085), (.0095, -.0070), (.0095, .0070), (.0085, .0085)], o + d * (L - .014), n, "dark", bone, 14)
+
+
+def scanner(M, fr, bone, lit=True):
+    """Pistol-grip stock scanner in a belt clip. fr: upright frame on the hip."""
+    o, x, y, n = fr
+    c = o + n * .022
+    box(M, (c + y * .012, x, y, n), (.066, .088, .030), "enamel", bone, .0065, 2)
+    box(M, (c - y * .070, x, y, n), (.034, .092, .026), "rubber", bone, .0070, 2, taper=(.92, 1))
+    plate(M, Flat((c + y * .018 + n * .0152, x, y, n)), (-.027, .027), (-.026, .026), 0, .0016, "dark", bone, bev=.0006, step=.03, lip=.002,
+          art=lambda d: [d.paint("glow", d.rim * 0 - 1, .10)] + [d.paint("glow", d.box(-.006 + .004 * (k % 2), .015 - .0085 * k, .034 - .010 * (k % 3), .0022, 0, .0005), .9) for k in range(4)] + [d.paint("glow", np.maximum(np.abs(((d.x / .0036) % 1) - .5) * .0036 - .0010, d.box(0, -.0175, .042, .009)), .8)])
+    for k in range(3):
+        box(M, (c - y * .020 + x * (k - 1) * .017 + n * .0150, x, y, n), (.012, .008, .0040), "accentp" if k == 1 else "rubber", bone, .0014, 1)
+    box(M, (c + y * .066, x, y, n), (.052, .026, .024), "dark", bone, .0050, 2)
+    lathe(M, [(.0085, 0), (.0100, .003), (.0100, .008), (.0080, .010), (.0074, .006), (.001, .006)], c + y * .077, y, "light" if lit else "dark", bone, 14, wear=False)
+    box(M, (c - y * .036 - x * .020, x, y, n), (.010, .022, .014), "accentp", bone, .0030, 1)
+    tube(M, [c - y * .114, c - y * .145 + x * .015, c - y * .120 + x * .045, c - y * .050 + x * .052, c - y * .004 + x * .040], .0021, "rubber", bone, 6, ribs=12)
+    box(M, (o + n * .004 + y * .020, x, y, n), (.040, .050, .010), "dark", bone, .0030, 1)
