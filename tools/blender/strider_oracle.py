@@ -422,20 +422,18 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             D.append([pix(ruv[q]), pix(ruv[z]), pix(ruv[z]), pix(ruv[q])])
         prev, puv = cur, cuv
     if back:
-        base = len(verts)
+        base, own, bf, bv = 0, [], [], []                               # plain inner skin: no artwork, no worn rim
         ia = [i for i in range(na) if lip / La < A[i] < 1 - lip / La][::2]
         ib = [j for j in range(nb) if lip / Lb < B[j] < 1 - lip / Lb][::2]
         for i in ia:
             for j in ib:
-                verts.append(low[idx(i, j)] + (top[idx(i, j)] - low[idx(i, j)]) * 0.2)
-                wear.append(0.0)
+                own.append(low[idx(i, j)] + (top[idx(i, j)] - low[idx(i, j)]) * 0.2)
         W = len(ib)
         for i in range(len(ia) - 1):
             for j in range(W - 1):
                 f = [base + i * W + j, base + i * W + j + 1, base + (i + 1) * W + j + 1, base + (i + 1) * W + j]
-                F.append(f)
-                V.append([(-1 - B[ib[(k - base) % W]] * Lb, A[ia[(k - base) // W]] * La) for k in f])
-                D.append([(0, 0)] * 4)
+                bf.append(f)
+                bv.append([(-1 - B[ib[(k - base) % W]] * Lb, A[ia[(k - base) // W]] * La) for k in f])
     tt, uu = tu(A[na // 2], B[nb // 2])
     nout = s.N(tt, uu)
     fm = (na // 2) * (nb - 1) + max(0, nb // 2 - 1)
@@ -444,7 +442,11 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
         F = [list(reversed(f)) for f in F]
         V = [list(reversed(q)) for q in V]
         D = [list(reversed(q)) for q in D]
+        if back:
+            bf, bv = [f[::-1] for f in bf], [q[::-1] for q in bv]
     M.add(verts, F, V, mat, bone, wear, mirror, (can, D) if can else None)
+    if back and bf:
+        M.add(own, bf, bv, mat, bone, None, mirror)
     return tu
 
 
@@ -1059,8 +1061,11 @@ def heal(img, ok):
     return np.where(ok[..., None], img, low.repeat(2, 0).repeat(2, 1))
 
 
-def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024), sharpen=0.7):
-    """Bake to one PBR set. parts: [(game mesh, detailed mesh or None), ...]."""
+def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.008, 0.024), sharpen=0.7, folds=()):
+    """Bake to one PBR set. parts: [(game mesh, detailed mesh or None), ...].
+    folds: names of deeply pleated cloth. Rays from inside a pleat land on the next fold or the lining, so
+    everything but the shape of the folds is baked from the cloth itself."""
+    pleated = lambda o: any(k in o.name for k in folds)
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.use_denoising = False
@@ -1085,6 +1090,8 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
         for i, (lo, hi) in enumerate(parts):
             if alpha and ch in ("color", "packed") and any(k in lo.name.lower() for k in ("cape", "tabard")):
                 hi = None                               # cut-outs come from the mesh itself: no rays, no misses
+            if pleated(lo) and ch != "normal":
+                hi = None
             bk.use_clear = i == 0
             for h in highs:
                 h.hide_render = h is not hi
@@ -1097,6 +1104,29 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=32, alpha=False, reach=(0.
             lo.hide_render = False
         px = np.empty(px_ * px_ * 4, dtype=np.float32)
         im.pixels.foreach_get(px)
+        if ch == "normal" and any(pleated(lo) and hi for lo, hi in parts):
+            own = bpy.data.images.new("%s_own" % name, px_, px_, float_buffer=True, alpha=False)
+            own.colorspace_settings.name = "Non-Color"
+            for m in mats:
+                _bake_node(m, own)
+            for h in highs:
+                h.hide_render = True
+            bk.use_selected_to_active = False
+            bk.use_clear = True
+            for lo in [lo for lo, _ in parts if pleated(lo)]:
+                select(lo)
+                bpy.ops.object.bake(type="NORMAL")
+                bk.use_clear = False
+            po = np.empty_like(px)
+            own.pixels.foreach_get(po)
+            bpy.data.images.remove(own)
+            po, pn = po.reshape(px_, px_, 4), px.reshape(px_, px_, 4)
+            astray = pn[..., 2] * 2 - 1 < .40                             # facing back into the cloth: the ray hit another layer
+            for _ in range(2):
+                astray = astray | np.roll(astray, 1, 0) | np.roll(astray, -1, 0) | np.roll(astray, 1, 1) | np.roll(astray, -1, 1)
+            astray &= np.abs(np.linalg.norm(po[..., :3] * 2 - 1, axis=2) - 1) < .25
+            pn[astray] = po[astray]
+            log("%s: %.1f%% of the fold rays had gone astray" % (name, 100 * astray.mean()))
         if px_ != size:
             px = px.reshape(px_, px_, 4)
             g = np.clip((np.arange(size) + 0.5) / 2 - 0.5, 0, px_ - 1)
@@ -2683,12 +2713,57 @@ def cloth_sheet(Ms, P, lengths, W, H, art, holes, weights, mat="cloth"):
               ((can, can), [[px[k] for k in f] for f in F]) if can is not None else None)
 
 
-def cloth_panel(Ms, P, flat, art, weights, mat="cloth", lining=None, thick=.0032, centre=(0, 0, 1.2), sewn=False, inside=.62, holes=None, settle=4):
+def uncrumple(P, top, low, bend=.90):
+    """Where cloth has crushed over itself between rows top and low, usually under a pouch, lay those
+    columns again as one clean curve from the belt down to the good folds below."""
+    P = P.copy()
+    nu = P.shape[1]
+    d = P[2:] - P[:-2]
+    d /= np.linalg.norm(d, axis=2, keepdims=True) + 1e-12
+    turn = np.sum(d[2:] * d[:-2], axis=2)[top - 2:low - 2]               # hanging pleats run straight: a sharp bend is a crush
+    m = (turn.min(0) < bend) * 1.0
+    if not m.any():
+        return P
+    m = np.array([m[max(0, i - 3):i + 4].max() for i in range(nu)])
+    for _ in range(4):
+        q = np.pad(m, 1, mode="edge")
+        m = (q[:-2] + 2 * q[1:-1] + q[2:]) / 4
+    n = low - top
+    a, b = (P[top] - P[top - 2]) / 2 * n, (P[low + 4] - P[low]) / 4 * n
+    t = (np.arange(n + 1) / n)[:, None, None]
+    H = (2 * t ** 3 - 3 * t ** 2 + 1) * P[top] + (t ** 3 - 2 * t ** 2 + t) * a + (3 * t ** 2 - 2 * t ** 3) * P[low] + (t ** 3 - t ** 2) * b
+    P[top:low + 1] += (H - P[top:low + 1]) * m[None, :, None]
+    log("cloth laid again in %d of %d columns" % (int((m > .5).sum()), nu))
+    return P
+
+
+def inside_only(back, P, L, cells):
+    """Leave out lining faces that would come through their own cloth: in a closed fold there is no room for any."""
+    from mathutils.bvhtree import BVHTree
+    P, L = np.array(P), np.array(L)
+    tree = BVHTree.FromPolygons(P.tolist(), cells)
+    keep = []
+    for f in back:
+        q = L[[i - len(P) for i in f]]
+        c = q.mean(0)
+        for p in [c, *(c + (q - c) * .7), *(c + ((q + np.roll(q, -1, 0)) / 2 - c) * .8)]:
+            loc, n, _i, _d = tree.find_nearest(Vector(p))
+            if (Vector(p) - loc).dot(n) > 1e-5 and tree.ray_cast(loc + n * .0012, n, .015)[0] is None:
+                break                                                    # through the cloth, and out where it can be seen
+        else:
+            keep.append(f)
+    log("lining: %d of %d faces left out" % (len(back) - len(keep), len(back)))
+    return keep
+
+
+def cloth_panel(Ms, P, flat, art, weights, mat="cloth", lining=None, thick=.0032, centre=(0, 0, 1.2), sewn=False, inside=.62, holes=None, settle=4, rows=None, trim=False):
     """A tailored panel with its own lining and turned edge, for two collectors: Ms[0] half density, Ms[1] full.
     P: draped (rows, columns, 3). flat: the same grid laid out as a paper pattern, (rows, columns, 2) in metres.
     art(canvas) gets canvas.edge[name] = (distance, run) for top, hem, first, last.
     holes(run along the hem, distance from the hem) > 0 = torn away, cloth and lining alike.
     settle: how far the lining smooths out the folds; low for deep pleats.
+    rows: for tight upright pleats the light mesh keeps every column and only these rows.
+    trim: leave the lining out of folds too tight to hold any.
     sewn: the last row is folded in half and stitched to itself, like the back of a hood."""
     nv, nu = P.shape[:2]
     P = P.copy()
@@ -2738,6 +2813,8 @@ def cloth_panel(Ms, P, flat, art, weights, mat="cloth", lining=None, thick=.0032
     flip = np.dot(np.cross(P[1, 0] - P[0, 0], P[0, 1] - P[0, 0]), N[0, 0]) > 0
     for step, M in ((2, Ms[0]), (1, Ms[1])):
         I, J = list(range(0, nu, step)), list(range(0, nv, step))
+        if rows and step == 2:
+            I, J = list(range(nu)), list(rows)
         w, h = len(I), len(J)
         pt = [P[j, i] for j in J for i in I]
         ln_ = [L[j, i] for j in J for i in I]
@@ -2789,7 +2866,9 @@ def cloth_panel(Ms, P, flat, art, weights, mat="cloth", lining=None, thick=.0032
                     out_f[n], out_uv[n] = f[::-1], out_uv[n][::-1]
         put(out_f, out_uv, mat)
         if lining:
-            back = [[i + k for i in reversed(f)] for f in cells]
+            back = [[i + k for i in (f[0], f[3], f[2], f[1])] for f in cells]      # same diagonal as the cloth
+            if trim:
+                back = inside_only(back, pt, ln_, cells)
             put(back, [[(-uv[i - k][0] * inside + 3, uv[i - k][1] * inside) for i in f] for f in back], lining)
 
 
@@ -3065,7 +3144,7 @@ def finish(R, out_dir, tex):
     for name, parts in R["sets"].items():
         pack_uvs([o for o, _ in parts], .0018)
         cutout = name.endswith(("cape", "tabard", "cloth"))
-        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024)), 5.0, cutout)
+        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=(.006, .018) if cutout else (.008, .024), folds=R.get("folds", ())), 5.0, cutout)
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()
@@ -3653,32 +3732,39 @@ def signal_gloves(M, mats):
 
 # -------------------------------------------------------------------- belt ---
 def sash_art(d):
-    """Wound cloth sash: long soft pleats that wander along the waist."""
-    for k in range(6):
-        y0 = (-.42 + .168 * k) * d.t
-        y = d.y - y0 - .0022 * np.sin(d.x * (9 + 3 * k) + k * 1.7) - .0010 * np.sin(d.x * 41 + k)
-        d.h += (.0019 * np.exp(-np.maximum(y, 0) / .0060) * (y > 0) - .0009 * np.exp(-(y / .0018) ** 2)).astype(np.float32)
+    """Wound cloth sash: pulled pleats that wander along the waist, gathered and creased."""
+    for k in range(9):
+        y0 = (-.44 + .108 * k) * d.t
+        y = d.y - y0 - .0052 * np.sin(d.x * (7 + 2 * k) + k * 1.7) - .0014 * np.sin(d.x * 37 + k)
+        s = np.clip(.55 + .70 * np.sin(d.x * (6 + 3 * k) + 2.3 * k), .10, 1)
+        d.h += (s * (.0025 * np.exp(-np.maximum(y, 0) / .0046) * (y > 0) - .0017 * np.exp(-(y / .0021) ** 2))).astype(np.float32)
+    for _ in range(30):                                                 # short pulls across the weave
+        x, y, a, h = d.rng.uniform(-.5, .5) * d.w, d.rng.uniform(-.36, .36) * d.t, d.rng.uniform(.25, .7) * d.rng.choice([-1, 1]), d.rng.uniform(.010, .024)
+        u, v = (d.x - x) * math.cos(a) + (d.y - y) * math.sin(a), (d.y - y) * math.cos(a) - (d.x - x) * math.sin(a)
+        d.h -= (.0016 * np.exp(-(v / .0021) ** 2) * np.exp(-(u / h) ** 4)).astype(np.float32)
     for s in (-1, 1):
         d.stitch(np.abs(d.y - s * (d.t / 2 - .0035)), d.x, pitch=.0055, r=.0005)
 
 
-def around(S, z, off, n, squash=1.0):
+def around(S, z, off, n, start=0):
     T = S["coat"]
-    a = [360 * i / (n - 1) for i in range(n)]
+    a = [start + 360 * i / (n - 1) for i in range(n)]
     return [T.P(z, u) + T.N(z, u) * off for u in a], [unit(T.N(z, u) * vec(1, 1, 0)) for u in a]
 
 
 def sash_band(M, S):
-    """The sash is a real band of cloth, laid out so its pleats run round the waist."""
-    n, h_ = 49, .096
-    P, N = around(S, 1.082, .004, n)
+    """The sash is a real band of cloth, wound three times so each turn lies over the last."""
+    n, h_ = 57, .096
+    P, N = around(S, 1.082, .004, n, 180)
     L = sum(np.linalg.norm(P[i + 1] - P[i]) for i in range(n - 1))
     can = CANVASES.flat(L, h_, sash_art) if CANVASES.on else None
-    prof = [(-.048, -.004), (-.047, .004), (-.032, .0085), (-.012, .0095), (.012, .0095), (.032, .0085), (.047, .004), (.048, -.004)]
+    prof = [(-.048, -.004), (-.047, .0040), (-.034, .0080), (-.0175, .0105), (-.0160, .0062), (-.001, .0088), (.0150, .0108), (.0165, .0064), (.033, .0085), (.047, .0040), (.048, -.004)]
+    tilt = lambda i, z: .0085 * math.sin(2 * math.pi * i / (n - 1) + 1.1 + 40 * z) * max(0.0, 1 - abs(z) / .047)      # the turns cross at a slant
     lean = lambda z: .10 * z if z > 0 else -.32 * z                       # follows the hip below, the ribs above
     V, uv, px = [], [], []
     for i in range(n):
         for z, o in prof:
+            z += tilt(i, z)
             V.append(P[i] + N[i] * (o + lean(z)) + vec(0, 0, z))
             x = L * i / (n - 1)
             uv.append((x, z + o * .5))
@@ -3786,7 +3872,7 @@ def skirt(parts, S, mats, Ms):
                 G[j, i] = (p + n * (.010 + .345 * d * (1 + .25 * math.cos(rad(u)) ** 2) + rip + (.004 if sd < 0 and a > .9 else 0)) - vec(0, 0, .940 * d)) * vec(sd, 1, 1)
         pins = np.zeros((nv, nu))
         pins[0], pins[1:3] = 1, .7
-        out.append(hang_cloth(G, 52, .9, .5, pins, .015))
+        out.append(uncrumple(hang_cloth(G, 52, .9, .5, pins, .015), 3, 23))
     discard(proxy)
 
     def art(d):
@@ -3817,7 +3903,7 @@ def skirt(parts, S, mats, Ms):
             return {b: x for b, x in r.items() if x > .004}
         return w
     for sd, P in zip((1, -1), out):
-        cloth_panel(Ms, P, Q, art, weights(sd), "cloth", "lining", .0034, (0, 0, .8))
+        cloth_panel(Ms, P, Q, art, weights(sd), "cloth", "lining", .0034, (0, 0, .8), settle=0, trim=True)
     log("skirts draped")
     return out
 
@@ -4098,7 +4184,7 @@ def build_strider_oracle():
     rig = make_rig("Oracle", joints, extra)
     skin_suit(suit, rig)
     skin_suit(ct, rig)
-    return dict(rig=rig, sets=sets, mats=mats, cull=("Skirt",), whole=("Hood",), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
+    return dict(rig=rig, sets=sets, mats=mats, cull=("Skirt",), whole=("Hood",), folds=("Skirt",), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
 
 
 if __name__ == "__main__":
