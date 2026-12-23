@@ -857,12 +857,56 @@ def cloth_sheet(Ms, P, lengths, W, H, art, holes, weights, mat="cloth"):
               ((can, can), [[px[k] for k in f] for f in F]) if can is not None else None)
 
 
-def cloth_panel(Ms, P, flat, art, weights, mat="cloth", lining=None, thick=.0032, centre=(0, 0, 1.2), sewn=False, inside=.62, holes=None, settle=4):
+def uncrumple(P, top, low, bend=.90):
+    """Where cloth has crushed over itself between rows top and low, usually under a pouch, lay those
+    columns again as one clean curve from the belt down to the good folds below."""
+    P = P.copy()
+    nu = P.shape[1]
+    d = P[2:] - P[:-2]
+    d /= np.linalg.norm(d, axis=2, keepdims=True) + 1e-12
+    turn = np.sum(d[2:] * d[:-2], axis=2)[top - 2:low - 2]               # hanging pleats run straight: a sharp bend is a crush
+    m = (turn.min(0) < bend) * 1.0
+    if not m.any():
+        return P
+    m = np.array([m[max(0, i - 3):i + 4].max() for i in range(nu)])
+    for _ in range(4):
+        q = np.pad(m, 1, mode="edge")
+        m = (q[:-2] + 2 * q[1:-1] + q[2:]) / 4
+    n = low - top
+    a, b = (P[top] - P[top - 2]) / 2 * n, (P[low + 4] - P[low]) / 4 * n
+    t = (np.arange(n + 1) / n)[:, None, None]
+    H = (2 * t ** 3 - 3 * t ** 2 + 1) * P[top] + (t ** 3 - 2 * t ** 2 + t) * a + (3 * t ** 2 - 2 * t ** 3) * P[low] + (t ** 3 - t ** 2) * b
+    P[top:low + 1] += (H - P[top:low + 1]) * m[None, :, None]
+    log("cloth laid again in %d of %d columns" % (int((m > .5).sum()), nu))
+    return P
+
+
+def inside_only(back, P, L, cells):
+    """Leave out lining faces that would come through their own cloth: in a closed fold there is no room for any."""
+    from mathutils.bvhtree import BVHTree
+    P, L = np.array(P), np.array(L)
+    tree = BVHTree.FromPolygons(P.tolist(), cells)
+    keep = []
+    for f in back:
+        q = L[[i - len(P) for i in f]]
+        c = q.mean(0)
+        for p in [c, *(c + (q - c) * .7), *(c + ((q + np.roll(q, -1, 0)) / 2 - c) * .8)]:
+            loc, n, _i, _d = tree.find_nearest(Vector(p))
+            if (Vector(p) - loc).dot(n) > 1e-5:
+                break
+        else:
+            keep.append(f)
+    return keep
+
+
+def cloth_panel(Ms, P, flat, art, weights, mat="cloth", lining=None, thick=.0032, centre=(0, 0, 1.2), sewn=False, inside=.62, holes=None, settle=4, rows=None, trim=False):
     """A tailored panel with its own lining and turned edge, for two collectors: Ms[0] half density, Ms[1] full.
     P: draped (rows, columns, 3). flat: the same grid laid out as a paper pattern, (rows, columns, 2) in metres.
     art(canvas) gets canvas.edge[name] = (distance, run) for top, hem, first, last.
     holes(run along the hem, distance from the hem) > 0 = torn away, cloth and lining alike.
     settle: how far the lining smooths out the folds; low for deep pleats.
+    rows: for tight upright pleats the light mesh keeps every column and only these rows.
+    trim: leave the lining out of folds too tight to hold any.
     sewn: the last row is folded in half and stitched to itself, like the back of a hood."""
     nv, nu = P.shape[:2]
     P = P.copy()
@@ -912,6 +956,8 @@ def cloth_panel(Ms, P, flat, art, weights, mat="cloth", lining=None, thick=.0032
     flip = np.dot(np.cross(P[1, 0] - P[0, 0], P[0, 1] - P[0, 0]), N[0, 0]) > 0
     for step, M in ((2, Ms[0]), (1, Ms[1])):
         I, J = list(range(0, nu, step)), list(range(0, nv, step))
+        if rows and step == 2:
+            I, J = list(range(nu)), list(rows)
         w, h = len(I), len(J)
         pt = [P[j, i] for j in J for i in I]
         ln_ = [L[j, i] for j in J for i in I]
@@ -963,7 +1009,9 @@ def cloth_panel(Ms, P, flat, art, weights, mat="cloth", lining=None, thick=.0032
                     out_f[n], out_uv[n] = f[::-1], out_uv[n][::-1]
         put(out_f, out_uv, mat)
         if lining:
-            back = [[i + k for i in reversed(f)] for f in cells]
+            back = [[i + k for i in (f[0], f[3], f[2], f[1])] for f in cells]      # same diagonal as the cloth
+            if trim:
+                back = inside_only(back, pt, ln_, cells)
             put(back, [[(-uv[i - k][0] * inside + 3, uv[i - k][1] * inside) for i in f] for f in back], lining)
 
 

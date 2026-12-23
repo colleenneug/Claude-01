@@ -419,20 +419,18 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             D.append([pix(ruv[q]), pix(ruv[z]), pix(ruv[z]), pix(ruv[q])])
         prev, puv = cur, cuv
     if back:
-        base = len(verts)
+        base, own, bf, bv = 0, [], [], []                               # plain inner skin: no artwork, no worn rim
         ia = [i for i in range(na) if lip / La < A[i] < 1 - lip / La][::2]
         ib = [j for j in range(nb) if lip / Lb < B[j] < 1 - lip / Lb][::2]
         for i in ia:
             for j in ib:
-                verts.append(low[idx(i, j)] + (top[idx(i, j)] - low[idx(i, j)]) * 0.2)
-                wear.append(0.0)
+                own.append(low[idx(i, j)] + (top[idx(i, j)] - low[idx(i, j)]) * 0.2)
         W = len(ib)
         for i in range(len(ia) - 1):
             for j in range(W - 1):
                 f = [base + i * W + j, base + i * W + j + 1, base + (i + 1) * W + j + 1, base + (i + 1) * W + j]
-                F.append(f)
-                V.append([(-1 - B[ib[(k - base) % W]] * Lb, A[ia[(k - base) // W]] * La) for k in f])
-                D.append([(0, 0)] * 4)
+                bf.append(f)
+                bv.append([(-1 - B[ib[(k - base) % W]] * Lb, A[ia[(k - base) // W]] * La) for k in f])
     tt, uu = tu(A[na // 2], B[nb // 2])
     nout = s.N(tt, uu)
     fm = (na // 2) * (nb - 1) + max(0, nb // 2 - 1)
@@ -441,7 +439,11 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
         F = [list(reversed(f)) for f in F]
         V = [list(reversed(q)) for q in V]
         D = [list(reversed(q)) for q in D]
+        if back:
+            bf, bv = [f[::-1] for f in bf], [q[::-1] for q in bv]
     M.add(verts, F, V, mat, bone, wear, mirror, (can, D) if can else None)
+    if back and bf:
+        M.add(own, bf, bv, mat, bone, None, mirror)
     return tu
 
 

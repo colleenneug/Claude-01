@@ -129,15 +129,15 @@ def helmet(M, S):
                                  welds=[[(-.34, -.30), (-1, -.36)]] if d.side < 0 else (), extra=lambda d: d.text("E.C." if d.side < 0 else "02", .36 * d.w / 2, .30 * d.t / 2, .0075))(d))
     plate(M, H, (1.536, 1.633), (1.0, 2.3), -.006, .017, DARK, B, bev=.0018, step=.022, lip=.003, mirror=True, art=art_jog(0, .0016, 0))
     # brow: a single heavy beam that overhangs the slit
-    plate(M, H, (1.668, 1.722), (-102, 102), .003, .023, HULL, B, bev=.0054, step=.019, lip=.010,
+    plate(M, H, (1.668, 1.722), (-102, 102), .003, .023, HULL, B, bev=.0054, step=.0125, lip=.010,
           T0=lambda b: 1.6675 + dip(b) - .007 * float(smooth(.30, .42, abs(b - .5))), T1=[(0, 1.704), (.20, 1.710), (.29, 1.721), (.71, 1.721), (.80, 1.710), (1, 1.704)],
           h=lambda a, b: .010 * (1 - a) * bump(b, .5, .32),
           art=art_ship(.0078, .0038, 0, .0036, cuts=[[(-.46, 1), (-.46, -1)], [(.46, 1), (.46, -1)]], welds=[[(.13, 1), (.10, .1), (.16, -1)]],
                        extra=lambda d: (d.rivets(.0125, .018, .0022), d.scorch(.20 * d.w, .10 * d.t, .055))))
     # crown: a low steel spine between two roof plates
     ridge = lambda a, b: .011 * (1 - abs(2 * b - 1)) ** .8 * math.sin(math.pi * min(1, .12 + a * .95))
-    plate(M, D, (32, 150), (-17, 17), .005, .013, STEEL, B, bev=.0040, step=.022, lip=.008, h=ridge, U0=[(0, -15), (.5, -14), (1, -20)], U1=[(0, 15), (.5, 14), (1, 20)], art=art_ship(.0068, .0034, .019, 0, slots=[(0, -.52, .016, .022, 3, 0)]))
-    plate(M, D, (24, 150), (15, 70), .002, .013, HULL, B, bev=.0044, step=.024, lip=.010, mirror=True, sided=True, eb=(.44,), h=lambda a, b: .0085 * (1 - abs(b - .44) / .56) * math.sin(math.pi * min(1, .08 + .92 * a)) ** .6, U0=[(0, 16), (.5, 15), (1, 20)], U1=[(0, 60), (.18, 70), (.80, 70), (1, 52)],
+    plate(M, D, (32, 150), (-17, 17), .005, .013, STEEL, B, bev=.0040, step=.016, lip=.008, h=ridge, U0=[(0, -15), (.5, -14), (1, -20)], U1=[(0, 15), (.5, 14), (1, 20)], art=art_ship(.0068, .0034, .019, 0, slots=[(0, -.52, .016, .022, 3, 0)]))
+    plate(M, D, (24, 150), (15, 70), .002, .013, HULL, B, bev=.0044, step=.016, lip=.010, mirror=True, sided=True, eb=(.44,), h=lambda a, b: .0085 * (1 - abs(b - .44) / .56) * math.sin(math.pi * min(1, .08 + .92 * a)) ** .6, U0=[(0, 16), (.5, 15), (1, 20)], U1=[(0, 60), (.18, 70), (.80, 70), (1, 52)],
           art=lambda d: art_ship(.0088, .0042, .020, .0034, cuts=[[(-1, .15), (.2, .15), (.5, -.2), (1, -.2)]], soot=[(.1, -.35, .060)] if d.side > 0 else (), extra=lambda d: d.text("02", .02 * d.w, .10 * d.t, .022, -90) if d.side < 0 else None)(d))
     # ear drums: hatch hinges with a slotted cap
     p, x, y, n = on(H, 1.632, 94, .013)
@@ -147,7 +147,7 @@ def helmet(M, S):
         lathe(M, [(.0034, .0165), (.0034, .0205), (.0018, .0215)], p + (x * math.cos(a) + y * math.sin(a)) * .0289, n, DARK, B, 7, True, wear=False)
     box(M, (p + n * .022, x, y, n), (.027, .0065, .006), DARK, B, .0016, 1, mirror=True)
     # back of the skull and neck lames
-    plate(M, H, (1.588, 1.738), (100, 260), .002, .014, STEEL, B, bev=.0044, step=.028, lip=.010, T1=[(0, 1.716), (.18, 1.720), (.34, 1.7385), (.66, 1.7385), (.82, 1.720), (1, 1.716)], U0=[(0, 112), (.4, 101), (1, 103)], U1=[(0, 248), (.4, 259), (1, 257)],
+    plate(M, H, (1.588, 1.738), (100, 260), .002, .014, STEEL, B, bev=.0044, step=.020, lip=.010, T1=[(0, 1.716), (.18, 1.720), (.34, 1.7385), (.66, 1.7385), (.82, 1.720), (1, 1.716)], U0=[(0, 112), (.4, 101), (1, 103)], U1=[(0, 248), (.4, 259), (1, 257)],
           art=art_ship(.009, .0042, .021, .0036, slots=[(-.46, -.1, .036, .040, 5, 0), (.46, -.1, .036, .040, 5, 0)], cuts=[[(-.18, 1), (-.18, -1)], [(.18, 1), (.18, -1)]]))
     plate(M, H, (1.540, 1.600), (104, 256), .006, .009, DARK, B, bev=.0030, step=.030, lip=.006, art=art_jog(0, .0032, 0, cuts=[[(-1, 0), (1, 0)]]))
     # work lamp on the right temple
@@ -321,11 +321,11 @@ def pauldron(M, side):
             art_ship(.0160, .0068, .024, .0054, welds=[[(-1, .28), (-.40, .20), (.10, .24), (1, .10)]], soot=[(.42, .50, .11), (-.70, -.55, .070)])(d)
             d.text("RECOVERY", .06 * d.w, -.235 * d.t, .074, 0, w=.20)
             d.clear("decal", d.rim - .0175)
-        plate(M, P, (-2, 120), (-74, 74), .016, .023, HULL, UB, bev=.0072, step=.036, **kw, U0=U0, U1=U1, h=rim, art=board)
+        plate(M, P, (-2, 120), (-74, 74), .016, .023, HULL, UB, bev=.0072, step=.025, **kw, U0=U0, U1=U1, h=rim, art=board)
         # doubler patch riveted over a hole
         plate(M, P, (50, 86), (8, 44), .0380, .008, STEEL, UB, bev=.0030, step=.030, lip=.006, mirror=mir, U0=[(0, 12), (.2, 7), (1, 11)], U1=[(0, 40), (.3, 45), (1, 36)], art=art_ship(.0040, .0030, .017, 0))
         return
-    plate(M, P, (-2, 120), (-74, 74), .016, .021, HULL, UB, bev=.0068, step=.036, **kw, U0=U0, U1=U1, h=rim,
+    plate(M, P, (-2, 120), (-74, 74), .016, .021, HULL, UB, bev=.0068, step=.025, **kw, U0=U0, U1=U1, h=rim,
           art=art_ship(.0150, .0066, .024, .0052, soot=[(-.45, .05, .10)], cuts=[[(-1, -.50), (1, -.50)]], extra=lambda d: d.stripes(np.maximum(np.abs(d.y + .335 * d.t) - .0150, .0165 - d.rim), .0200, "accent")))
     for u in (-36, 0, 36):                                              # bulkhead ribs
         tt = ((20, 1), (38, 1), (56, .94), (74, .84), (92, .70))

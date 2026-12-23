@@ -558,32 +558,39 @@ def signal_gloves(M, mats):
 
 # -------------------------------------------------------------------- belt ---
 def sash_art(d):
-    """Wound cloth sash: long soft pleats that wander along the waist."""
-    for k in range(6):
-        y0 = (-.42 + .168 * k) * d.t
-        y = d.y - y0 - .0022 * np.sin(d.x * (9 + 3 * k) + k * 1.7) - .0010 * np.sin(d.x * 41 + k)
-        d.h += (.0019 * np.exp(-np.maximum(y, 0) / .0060) * (y > 0) - .0009 * np.exp(-(y / .0018) ** 2)).astype(np.float32)
+    """Wound cloth sash: pulled pleats that wander along the waist, gathered and creased."""
+    for k in range(9):
+        y0 = (-.44 + .108 * k) * d.t
+        y = d.y - y0 - .0052 * np.sin(d.x * (7 + 2 * k) + k * 1.7) - .0014 * np.sin(d.x * 37 + k)
+        s = np.clip(.55 + .70 * np.sin(d.x * (6 + 3 * k) + 2.3 * k), .10, 1)
+        d.h += (s * (.0025 * np.exp(-np.maximum(y, 0) / .0046) * (y > 0) - .0017 * np.exp(-(y / .0021) ** 2))).astype(np.float32)
+    for _ in range(30):                                                 # short pulls across the weave
+        x, y, a, h = d.rng.uniform(-.5, .5) * d.w, d.rng.uniform(-.36, .36) * d.t, d.rng.uniform(.25, .7) * d.rng.choice([-1, 1]), d.rng.uniform(.010, .024)
+        u, v = (d.x - x) * math.cos(a) + (d.y - y) * math.sin(a), (d.y - y) * math.cos(a) - (d.x - x) * math.sin(a)
+        d.h -= (.0016 * np.exp(-(v / .0021) ** 2) * np.exp(-(u / h) ** 4)).astype(np.float32)
     for s in (-1, 1):
         d.stitch(np.abs(d.y - s * (d.t / 2 - .0035)), d.x, pitch=.0055, r=.0005)
 
 
-def around(S, z, off, n, squash=1.0):
+def around(S, z, off, n, start=0):
     T = S["coat"]
-    a = [360 * i / (n - 1) for i in range(n)]
+    a = [start + 360 * i / (n - 1) for i in range(n)]
     return [T.P(z, u) + T.N(z, u) * off for u in a], [unit(T.N(z, u) * vec(1, 1, 0)) for u in a]
 
 
 def sash_band(M, S):
-    """The sash is a real band of cloth, laid out so its pleats run round the waist."""
-    n, h_ = 49, .096
-    P, N = around(S, 1.082, .004, n)
+    """The sash is a real band of cloth, wound three times so each turn lies over the last."""
+    n, h_ = 57, .096
+    P, N = around(S, 1.082, .004, n, 180)
     L = sum(np.linalg.norm(P[i + 1] - P[i]) for i in range(n - 1))
     can = CANVASES.flat(L, h_, sash_art) if CANVASES.on else None
-    prof = [(-.048, -.004), (-.047, .004), (-.032, .0085), (-.012, .0095), (.012, .0095), (.032, .0085), (.047, .004), (.048, -.004)]
+    prof = [(-.048, -.004), (-.047, .0040), (-.034, .0080), (-.0175, .0105), (-.0160, .0062), (-.001, .0088), (.0150, .0108), (.0165, .0064), (.033, .0085), (.047, .0040), (.048, -.004)]
+    tilt = lambda i, z: .0085 * math.sin(2 * math.pi * i / (n - 1) + 1.1 + 40 * z) * max(0.0, 1 - abs(z) / .047)      # the turns cross at a slant
     lean = lambda z: .10 * z if z > 0 else -.32 * z                       # follows the hip below, the ribs above
     V, uv, px = [], [], []
     for i in range(n):
         for z, o in prof:
+            z += tilt(i, z)
             V.append(P[i] + N[i] * (o + lean(z)) + vec(0, 0, z))
             x = L * i / (n - 1)
             uv.append((x, z + o * .5))
@@ -691,7 +698,7 @@ def skirt(parts, S, mats, Ms):
                 G[j, i] = (p + n * (.010 + .345 * d * (1 + .25 * math.cos(rad(u)) ** 2) + rip + (.004 if sd < 0 and a > .9 else 0)) - vec(0, 0, .940 * d)) * vec(sd, 1, 1)
         pins = np.zeros((nv, nu))
         pins[0], pins[1:3] = 1, .7
-        out.append(hang_cloth(G, 52, .9, .5, pins, .015))
+        out.append(uncrumple(hang_cloth(G, 52, .9, .5, pins, .015), 3, 23))
     discard(proxy)
 
     def art(d):
@@ -722,7 +729,7 @@ def skirt(parts, S, mats, Ms):
             return {b: x for b, x in r.items() if x > .004}
         return w
     for sd, P in zip((1, -1), out):
-        cloth_panel(Ms, P, Q, art, weights(sd), "cloth", "lining", .0034, (0, 0, .8))
+        cloth_panel(Ms, P, Q, art, weights(sd), "cloth", "lining", .0034, (0, 0, .8), settle=0, trim=True)
     log("skirts draped")
     return out
 
