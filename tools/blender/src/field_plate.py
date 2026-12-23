@@ -71,7 +71,7 @@ def field_helmet(M):
     plate(M, D, (31, 176), (15, 62), .0050, .0095, "enamel", B, bev=.0036, step=.018, lip=.008, mirror=True, sided=True, U0=[(0, 11), (.12, 15), (.86, 15), (1, 12)], U1=[(0, 46), (.14, 60), (.40, 64), (.50, 54), (.66, 54), (.76, 62), (1, 46)],
           art=lambda d: (art_jog(.0080, .0034, .0028, cuts=[[(-1, .02), (.05, .02), (.30, -.14), (1, -.14)], [(-1, .58), (1, .58)]], slots=[(.10, .34, .026, .020, 4, 0)])(d),
                          d.text("05", -.10 * d.w, -.28 * d.t, .019, -90) if d.side < 0 else None,
-                         d.stripes(np.maximum(d.box(-.08 * d.w, -.30 * d.t, .015, .044), .012 - d.rim), .0090, "accent") if d.side > 0 else None))
+                         d.stripes(np.maximum(d.box(-.06 * d.w, .12 * d.t, .015, .040), .012 - d.rim), .0090, "accent") if d.side > 0 else None))
     U_ = lambda b, u0, u1: u0 + (u1 - u0) * b
     plate(M, H, (1.580, 1.7120), (-88, 88), .0050, .0100, "enamel", B, bev=.0036, step=.017, lip=.008, T0=lambda b: low(U_(b, -88, 88)) + .018, T1=lambda b: 1.7125 + droop(b) - .0020 * side(b),
           h=lambda a, b: .0100 * bump(b, .5, .26) * (1 - .6 * a), art=art_jog(.0080, .0036, .0028, cuts=[[(-.40, 1), (-.40, .35), (-.52, .10), (-.52, -1)], [(.40, 1), (.40, .35), (.52, .10), (.52, -1)]], slots=[(-.74, .30, .020, .022, 4, 0), (.74, .30, .020, .022, 4, 0)]))
@@ -99,7 +99,7 @@ def field_helmet(M):
         t = unit(d - nn * (d @ nn))
         box(M, ((a + q) / 2 + nn * .003, np.cross(t, nn), t, nn), (.0150, float(np.linalg.norm(d)) + .012, .0050), "gun", B, .0016, 1)
     # lamps at the temples
-    q, n2 = H.P(1.838, 50) + H.N(1.838, 50) * .010, unit(vec(.10, -1, .04))
+    q, n2 = H.P(1.838, 50) + H.N(1.838, 50) * .004, unit(vec(.10, -1, .04))
     lathe(M, [(.0150, -.022), (.0165, -.004), (.0140, .004)], q, H.N(1.838, 50), "gun", B, 18, True)
     lamp_pod(M, q + H.N(1.838, 50) * .008 + n2 * .002, n2, .0125, B, .024, guard=False, mirror=True)
     # aerial on the left drum
@@ -304,7 +304,7 @@ def field_boots(D):
     for k in range(3):
         a = -.002 + k * .035
         w = 64 + 5 * k
-        plate(M, Ft, (a, a + .046), (-w, w), .0070 - .0014 * k, .0085, "gun" if k != 1 else "enamel", FT, bev=.0028, step=.021, lip=.007, mirror=True, T0=[(0, a - .010), (.5, a + .004), (1, a - .010)], T1=[(0, a + .030), (.42, a + .046), (.58, a + .046), (1, a + .030)], art=art_jog(.0062, .0030, .0024 if k == 1 else 0))
+        plate(M, Ft, (a, a + .046), (-w, w), .0135 - .0045 * k, .0085, "gun" if k != 1 else "enamel", FT, bev=.0028, step=.021, lip=.007, mirror=True, T0=[(0, a - .010), (.5, a + .004), (1, a - .010)], T1=[(0, a + .030), (.42, a + .046), (.58, a + .046), (1, a + .030)], art=art_jog(.0062, .0030, .0024 if k == 1 else 0))
     plate(M, Ft, (-.088, -.010), (-116, 116), .0010, .0110, "enamel", FT, bev=.0036, step=.021, lip=.007, mirror=True, U0=[(0, -100), (.4, -116), (1, -130)], U1=[(0, 100), (.4, 116), (1, 130)], T0=-.081, art=art_jog(.0078, .0036, .0028, slots=[(0, -.1, .030, .018, 4, 0)]))
     sole(M, FT, TO, kx=1.16, tread=.0255)
 
@@ -343,15 +343,15 @@ def build_field_plate():
     for i, u in enumerate((134, 147)):
         q = on(T, BELT - .010, u, .030)
         lathe(M, [(.010, -.052), (.0165, -.046), (.0165, .034), (.0120, .042), (.0075, .044), (.0075, .054), (.0100, .055), (.0100, .062), (.0030, .063)], q[0], (0, 0, 1), "enamel" if i else "blue", PE_, 16)
-    f0 = on(T, .985, 0, .0100)
-    for k, (w, top_) in enumerate(((.034, -.100), (.050, -.062), (.062, -.026))):       # three lames in front, the upper ones over the lower
+    f0 = on(T, 1.002, 0, .0120)
+    for k, (w, top_) in enumerate(((.038, -.118), (.056, -.074), (.070, -.030))):       # three lames in front, the upper ones over the lower
         g = up_frame(f0[0] + vec(0, .0100 - .0060 * k, 0), unit(vec(0, -1, -.10)))
-        plate(M, Flat(g, -7), (top_ - .046, top_ + .014), (-w, w), 0, .0090, "enamel" if k == 1 else "gun", PE_, bev=.0032, step=.018, lip=.007, T0=[(0, top_ - .020), (.30, top_ - .034), (.5, top_ - .046), (.70, top_ - .034), (1, top_ - .020)],
+        plate(M, Flat(g, -7), (top_ - .052, top_ + .016), (-w, w), 0, .0090, "enamel" if k == 1 else "gun", PE_, bev=.0032, step=.018, lip=.007, T0=[(0, top_ - .024), (.30, top_ - .040), (.5, top_ - .052), (.70, top_ - .040), (1, top_ - .024)],
               h=lambda a, b: .0070 * (1 - abs(2 * b - 1)), art=art_jog(.0070, .0034, .0026 if k else 0))
-    f0 = on(T, .985, 180, .0100)
-    for k, (w, top_) in enumerate(((.056, -.070), (.072, -.030))):
+    f0 = on(T, 1.000, 180, .0120)
+    for k, (w, top_) in enumerate(((.078, -.092), (.096, -.040))):
         g = up_frame(f0[0] + vec(0, -.0020 + .0060 * k, 0), unit(vec(0, 1, -.05)))
-        plate(M, Flat(g, -4), (top_ - .046, top_ + .014), (-w, w), 0, .0090, "enamel" if k else "gun", PE_, bev=.0032, step=.020, lip=.007, T0=[(0, top_ - .030), (.5, top_ - .046), (1, top_ - .030)], art=art_jog(.0070, .0034, .0026))
+        plate(M, Flat(g, -4), (top_ - .058, top_ + .018), (-w, w), 0, .0090, "enamel" if k else "gun", PE_, bev=.0032, step=.020, lip=.007, T0=[(0, top_ - .034), (.5, top_ - .058), (1, top_ - .034)], art=art_jog(.0070, .0034, .0026))
     life_pack(M, K, CH_)
     field_arms(D, M, A)
     field_legs(D, M, L, T)

@@ -240,7 +240,7 @@ def shoulder_cape(D, parts, lens=(.13, .18, .26, .34, .42, .47, .48, .46, .40), 
             tail = max(0.0, d - s_[-1])
             o_, z_ = float(np.interp(d, s_, ax_)) + tail * math.cos(ph), float(np.interp(d, s_, az_)) - tail * math.sin(ph)
             w = amp * (math.sin(e * 43 + seed) + .5 * math.sin(e * 83 + 1)) * min(1, d / .18)
-            verts[j, i] = L[i] + O[i] * (o_ + .010 + w) + flare * d * d * route.get("flare", 1.0) + vec(0, 0, .010 + z_)
+            verts[j, i] = L[i] + O[i] * (o_ + .010 + w) + flare * d * d * route.get("flare", 1.0) + vec(0, 0, .010 + z_ + route.get("arch", 0) * math.sin(math.pi * min(1.0, d / .24)))
     proxy = cloth_proxy(parts)
     pins = np.zeros((nv, nu))
     e, v = np.arange(nu) / (nu - 1), np.arange(nv)[:, None] / (nv - 1)
@@ -791,3 +791,25 @@ def hand_back(side=1):
     n = np.cross(al, ac)
     n = n if (F["f_middle"][3] - F["f_middle"][0]) @ n > 0 else -n
     return (WR + k) / 2 + al * .012, np.cross(-al, -n), -al, -n
+
+
+def gilded(M, s, T, U, off, th, mat, bone, inset=.0085, bead=.0046, metal="brass", **k):
+    """An armour plate with a thin metal beading set just inside its edge."""
+    plate(M, s, T, U, off, th, mat, bone, **k)
+    t0, t1 = curve(T[0] if k.get("T0") is None else k["T0"]), curve(T[1] if k.get("T1") is None else k["T1"])
+    u0, u1 = curve(U[0] if k.get("U0") is None else k["U0"]), curve(U[1] if k.get("U1") is None else k["U1"])
+    tu = lambda a, b: (t0(b) + (t1(b) - t0(b)) * a, u0(a) + (u1(a) - u0(a)) * b)
+    run = lambda f: float(sum(np.linalg.norm(s.P(*f((i + 1) / 12)) - s.P(*f(i / 12))) for i in range(12)))
+    La, Lb = run(lambda x: tu(x, .5)), run(lambda x: tu(.5, x))
+    ia, ib = inset / La, inset / Lb
+    h, bev = k.get("h"), k.get("bev", .0035)
+    na, nb = max(4, int(La / .009)), max(4, int(Lb / .009))
+    ring = [(ia, ib + (1 - 2 * ib) * i / nb) for i in range(nb)] + [(ia + (1 - 2 * ia) * i / na, 1 - ib) for i in range(na)] + [(1 - ia, 1 - ib - (1 - 2 * ib) * i / nb) for i in range(nb)] + [(1 - ia - (1 - 2 * ia) * i / na, ib) for i in range(na + 1)]
+    P, N = [], []
+    for a, b in ring:
+        t, u = tu(a, b)
+        n = s.N(t, u)
+        d = min(min(a, 1 - a) * La, min(b, 1 - b) * Lb)
+        P.append(s.P(t, u) + n * (off + th - .0003 + (h(a, b) * float(smooth(0, 3 * bev, d)) if h else 0.0)))
+        N.append(n)
+    strap(M, P, N, bead, .0016, metal, bone, n=len(P), mirror=k.get("mirror", False), lite=True, art=lambda d: d.dents(1))
