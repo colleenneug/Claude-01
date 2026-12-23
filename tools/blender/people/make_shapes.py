@@ -196,9 +196,13 @@ def finish_shape(S, X):
 
 
 def main():
-    from people import KIT, KIT_BASE, PEOPLE
+    from people import FACES, KIT, KIT_BASE, PEOPLE
     S = Shaper(sys.argv[1])
-    want = sys.argv[2:] or list(PEOPLE)
+    want = [n for n in sys.argv[2:] if n != "faces"] or ([] if sys.argv[2:] else list(PEOPLE))
+    faces = {}
+    if "faces" in sys.argv[2:] or not sys.argv[2:]:
+        PEOPLE.update(FACES)
+        want = ["kit"] + [n for n in want if n != "kit"] + list(FACES)
     body = [f for f in S.F if f[2] == "body"]
     F = np.array([f[0] for f in body], np.uint16)
     T = np.array([f[1] for f in body])
@@ -219,7 +223,7 @@ def main():
     shared = None
     for p in want:
         X = S.body(**PEOPLE[p])
-        if p in KIT:                                                     # the face is this person's; skull, ears and neck are everybody's
+        if p in KIT or p in FACES:                                                     # the face is this person's; skull, ears and neck are everybody's
             if shared is None:
                 shared = S.body(**KIT_BASE)
             c = (neutral - (0, 0, 1.725)) * 100                          # cm on the average head, eyes at height 0
@@ -232,10 +236,21 @@ def main():
         P, J, _, _ = finish_shape(S, X)
         jn = sorted(J)
         eyes = np.array([[*P[a:b + 1].mean(0), np.ptp(P[a:b + 1, 2]) / 2] for a, b in eye])
+        if p == "kit":
+            base_, K = q(P[:13380]).astype(np.int32), J
+        if p in FACES:                                                   # only the steps away from the shared head
+            faces[p] = (q(P[:13380]).astype(np.int32) - base_, np.array([J[n] for n in sorted(J)], np.float32), eyes.astype(np.float32))
+            print(p, "points moved", int((np.abs(faces[p][0]).max(1) > 1).sum()), "most mm", round(float(np.abs(faces[p][0]).max()) / 65535 * 2400, 1), "joints", round(float(np.abs(faces[p][1] - np.array([K[n] for n in sorted(K)])).max()) * 1000, 1), "eyes", eyes.round(4).tolist())
+            continue
         # drop the noise a scan of 1/30 mm cannot show; neighbours differ little, so store steps
         txt = pack(points=q(P[:13380]), joints=np.array([J[n] for n in jn], np.float32), eyes=eyes.astype(np.float32), hair=q(P[18722:19150]))
         open(HERE + "/%s.b85" % p, "w").write(json.dumps(jn) + "\n" + txt)
         print(p, len(txt), "eyes", eyes.round(4).tolist())
+    if faces:
+        idx_ = np.flatnonzero(np.max([np.abs(d).max(1) for d, _, _ in faces.values()], 0) > 1)
+        txt = pack(where=idx_.astype(np.uint16), **{n + "." + k: a for n, (d, j, e) in faces.items() for k, a in (("points", d[idx_].astype(np.int16)), ("joints", j), ("eyes", e))})
+        open(HERE + "/faces.b85", "w").write(json.dumps(list(faces)) + "\n" + txt)
+        print("faces", len(txt), "points", len(idx_))
 
 
 if __name__ == "__main__":

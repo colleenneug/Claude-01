@@ -67,3 +67,33 @@ for _n, _p in PEOPLE.items():                                              # mak
     if _n not in ("crew", "voss", "bright", "patrol_vest", "scout_rig"):
         _p["face"] = {k: v * 1.35 for k, v in _p["face"].items()}
 PEOPLE.update(KIT)
+PEOPLE["kit"] = KIT_BASE
+# Eight more faces for the same skull, kept as small differences in one file (faces.b85).
+FACES = {
+    "face_01": dict(male=.28, age=.54, muscle=.5, weight=.42, race=(0, .05, .95),
+                    face={"head-oval": .5, "cheek-volume-incr": .15, "nose-scale-vert-decr": .20, "nose-point-up": .20, "eye-scale-incr": .14, "cheek-bones-incr": .25},
+                    unit={"eye-#-closure": .08, "mouth-corner-puller": .10, "eyebrows-#-down": .08}),
+    "face_02": dict(male=.84, age=.90, muscle=.62, weight=.50, race=(.92, 0, .08),
+                    face={"head-rectangular": .35, "cheek-bones-incr": .45, "cheek-volume-decr": .30, "nose-width1-incr": .25, "eye-bag-incr": .45, "chin-prominent-incr": .20},
+                    unit={"eyebrows-#-down": .10, "eye-#-closure": -.16, "mouth-corner-puller": .08}),
+    "face_03": dict(male=.70, age=.62, muscle=.66, weight=.44, race=(0, .96, .04),
+                    face={"head-square": .25, "cheek-bones-incr": .55, "cheek-volume-decr": .25, "chin-width-incr": .15, "nose-hump-incr": .15},
+                    unit={"eyebrows-#-down": .30, "eye-#-closure": .10, "mouth-compression": .10}),
+    "face_04": dict(male=.95, age=.72, muscle=.92, weight=.70, race=(.04, .06, .90),
+                    face={"head-square": .40, "chin-width-incr": .45, "chin-prominent-incr": .30, "nose-hump-incr": .45, "nose-width1-incr": .35, "nose-width3-incr": .25, "eye-bag-incr": .30, "cheek-bones-incr": .20},
+                    unit={"eyebrows-#-down": .22, "eye-#-closure": -.10, "mouth-compression": .06}),
+    "face_05": dict(male=.18, age=.58, muscle=.5, weight=.42, race=(.18, .20, .62),
+                    face={"head-diamond": .35, "cheek-bones-incr": .55, "cheek-volume-decr": .15, "nose-hump-incr": .25, "eye-scale-incr": .20, "eye-corner2-up": .22, "chin-width-decr": .15},
+                    unit={"eye-#-closure": .12, "eyebrows-#-down": .10, "mouth-corner-puller": .06}),
+    "face_06": dict(male=.60, age=.66, muscle=.40, weight=.22, race=(0, 0, 1),
+                    face={"head-triangular": .30, "cheek-bones-incr": .60, "cheek-volume-decr": .75, "nose-scale-vert-incr": .25, "nose-point-width-decr": .30, "eye-bag-incr": .50, "chin-width-decr": .20},
+                    unit={"eye-#-closure": .10, "eyebrows-#-inner-up": .16, "mouth-compression": .05}),
+    "face_07": dict(male=.24, age=.53, muscle=.55, weight=.44, race=(.96, 0, .04),
+                    face={"head-oval": .40, "cheek-bones-incr": .60, "eye-scale-incr": .16, "eye-corner2-up": .28, "chin-width-decr": .12, "nose-width1-decr": .15},
+                    unit={"eye-#-closure": .08, "eyebrows-#-down": .12, "mouth-corner-puller": .05}),
+    "face_08": dict(male=.34, age=.88, muscle=.48, weight=.62, race=(.10, .40, .50),
+                    face={"head-round": .35, "cheek-volume-incr": .20, "eye-bag-incr": .45, "nose-width3-incr": .25, "chin-prominent-incr": .10},
+                    unit={"eye-#-closure": -.10, "mouth-corner-puller": .20}),
+}
+for _p in FACES.values():
+    _p["face"] = {k: v * 1.35 for k, v in _p["face"].items()}

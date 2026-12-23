@@ -8,15 +8,19 @@ MACHINES = ("drone", "scarab", "target_drone", "resonance_tap", "relay_mast")  #
 PEOPLE = ("crew", "marcheva", "ondo", "bright", "hale", "teal", "voss", "kaur", "mercer", "odil", "rook", "shaw")
 HEADS = ("patrol_vest", "scout_rig", "ranger_weave", "field_plate", "heavy_plate")                                                                                                   # armour sets worn by a person
 UNMASKED = {"strider_unmasked": "strider", "bulwark_unmasked": "strider_bulwark", "oracle_unmasked": "strider_oracle", "wraith_unmasked": "strider_wraith"}   # helmet off: the armour's own recipe with a head in it
+KITS = ("kit_faces", "kit_hair")                                              # loose faces and hairstyles on one skull
+OUTFITS = ("kit_drifter", "kit_scrapper", "kit_nomad")                        # clothes for the same body, without a head
 wrap = lambda t: t.split("\n", 1)[0] + "\n" + "\n".join(t.split("\n", 1)[1][i:i + 160] for i in range(0, len(t.split("\n", 1)[1]), 160))
 person = lambda n: "\n\n".join('%s = r"""%s"""' % (k, wrap((here / "people" / (f + ".b85")).read_text())) for k, f in (("HUMAN_BASE", "base"), ("HUMAN_MASKS", "masks"), ("HUMAN_SHAPE", n)))
 for f in sorted((here / "src").glob("*.py")):
-    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py", "machine.py", "human.py", "outfit.py", "sets.py", "unmasked.py"):
+    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py", "machine.py", "human.py", "outfit.py", "sets.py", "unmasked.py", "parts.py"):
         shared = kit + ("\n\n" + read("cyber.py") if f.stem in CYBERS else "") + ("\n\n" + read("machine.py") if f.stem in MACHINES else "")
         if f.stem in PEOPLE or f.stem in HEADS:
             shared += "\n\n" + read("human.py") + "\n\n" + read("outfit.py") + ("\n\n" + read("sets.py") if f.stem in HEADS else "") + "\n\n" + person(f.stem)
         if f.stem in UNMASKED:
             shared += "\n\n" + read("human.py") + "\n\n" + read("outfit.py") + "\n\n" + person(f.stem) + "\n\n" + read(UNMASKED[f.stem] + ".py").split('\n\nif __name__ == "__main__":')[0] + "\n\n\n" + read("unmasked.py")
+        if f.stem in KITS + OUTFITS:
+            shared += "\n\n" + read("human.py") + "\n\n" + read("outfit.py") + ("\n\n" + read("sets.py") if f.stem in OUTFITS else "") + "\n\n" + person("kit") + "\n\n" + ('HUMAN_FACES = r"""%s"""\n\n' % wrap((here / "people" / "faces.b85").read_text()) if f.stem == "kit_faces" else "") + read("parts.py")
         (here / f.name).write_text(
             "# %s - run in Blender 4.2 or newer: Scripting tab > Open > Run Script.\n"
             "# Builds in a new scene; results are saved in <home>/strider_models/<id>/.\n"

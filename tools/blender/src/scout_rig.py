@@ -57,7 +57,7 @@ def sleeve_art(d):
     d.stitch(np.abs(q + .0040), t + d.x, pitch=.0052, r=.0005)
     quilt(d, .015, .0014, None, q + .010)
     if d.flip > 0:
-        emblem(d, .040, row_of(d, .115), .0150, "mark", .9)
+        emblem(d, .040, row_of(d, .115), .0150, "decal", .9)
         for k in range(2):
             d.paint("accent", np.maximum(np.abs(t - .168 - .013 * k) - .0040, np.abs(d.x - .040) - .058), 1.0)
 

@@ -3248,6 +3248,10 @@ def finish(R, out_dir, tex):
     rig, obs = R["rig"], []
     if R.get("cull"):
         cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()))
+        for name, ps in list(R["sets"].items()):                         # e.g. eyes behind dark goggles: nothing of them is left
+            R["sets"][name] = [(o, h) for o, h in ps if len(o.data.polygons)]
+            if not R["sets"][name]:
+                del R["sets"][name]
     for name, (ob, mat) in R.get("ready", {}).items():                   # arrives with its own finished texture
         ob.name = ob.data.name = name
         ob.data.materials.clear()
@@ -3311,9 +3315,14 @@ def _unpack(txt):
 class Person:
     """One person's body: 13380 points, feet on the ground, facing -Y, 1.85 m tall."""
 
-    def __init__(self, base, shape):
+    def __init__(self, base, shape, other=None):
         self.bones, b = _unpack(base)
         jn, s = _unpack(shape)
+        if other:                                                        # another face on the same skull: (all faces, name)
+            _, f = _unpack(other[0])
+            pts = s["points"].astype(np.int32)
+            pts[f["where"]] += f[other[1] + ".points"]
+            s = {**s, "points": pts, "joints": f[other[1] + ".joints"], "eyes": f[other[1] + ".eyes"]}
         real = lambda q: (q.astype(np.float64) - 32767) / 65535 * 2.4 + (0, 0, .95)
         self.F, self.tex, self.corner = b["faces"].astype(int), b["tex"] / 65535.0, b["corner"].astype(int)
         self.who, self.much = b["who"].astype(int), b["much"] / 255.0
@@ -3998,9 +4007,10 @@ class Locks:
         c = np.empty(len(me.vertices) * 3)
         me.attributes["canon"].data.foreach_get("vector", c)
         self.canon = c.reshape(-1, 3) * 100 - (100, 100, 172.5)
-        self.F = [list(p.vertices) for p in me.polygons]
-        self.T = BVHTree.FromPolygons(self.co.tolist(), self.F)
-        self.Tc = BVHTree.FromPolygons(self.canon.tolist(), self.F)
+        F = [list(p.vertices) for p in me.polygons]
+        self.F = [(q + q[-1:])[:4] for q in F]                           # a triangle counts its last corner twice
+        self.T = BVHTree.FromPolygons(self.co.tolist(), F)
+        self.Tc = BVHTree.FromPolygons(self.canon.tolist(), F)
         self.v, self.f, self.uv, self.n, self.w = [], [], [], [], []
 
     def skin(self, p):
@@ -4119,19 +4129,30 @@ class Locks:
                 self.f.append([a, a + 1, b + 1, b])
                 self.uv.append([(ua, va), (ub, va), (ub, vb), (ua, vb)])
 
-    def underlay(self, inside, g, off=.0010, deep=.95):
-        """A close mat of hair lying on the scalp itself, so that no skin shines between the tufts."""
-        cc = np.array([self.canon[f].mean(0) for f in self.F])
-        for i in np.flatnonzero(inside(cc) > deep):
-            q = self.F[i]
-            u, v, r = (int(g.integers(3)) + g.uniform(.30, .70)) / 8, g.uniform(.80, .94), g.uniform(0, 7)
+    def underlay(self, inside, g, off=.0010, deep=.95, flow=None):
+        """A close mat of hair lying on the scalp itself, so that no skin shines between the tufts. Its edge follows the hairline.
+        flow(place): which way it is combed; from the crown outwards if not told."""
+        E = inside(self.canon)
+        flow = flow or (lambda c: vec(c[0], c[1] - 3.5, -4.0 + .6 * (12 - c[2])))
+        for q in self.F:
+            e = [float(E[k]) for k in q]
+            m = int(np.argmax(e))
+            if e[m] <= deep + .02 or sum(k > deep for k in e) < 2 and min(e) < deep - 1.5:
+                continue
+            u, v, r = (int(g.integers(3)) + g.uniform(.44, .56)) / 8, g.uniform(.80, .94), g.uniform(0, 7)
+            d = flow(self.canon[q].mean(0))                              # turn the strands of the picture that way
+            A = np.stack([self.co[q[0]] - self.co[q[2]], self.co[q[1]] - self.co[q[3]]], 1)
+            k0, k1 = np.linalg.lstsq(A, unit(d), rcond=None)[0]
+            r = -math.pi / 2 - math.atan2(k1, k0) + g.normal(0, .16)
             base = len(self.v)
+            best = self.co[q[m]] + self.vn[q[m]] * off
             for k in range(4):
-                self.v.append(self.co[q[k]] + self.vn[q[k]] * off)
+                p, t = self.co[q[k]] + self.vn[q[k]] * off, min(1.0, max(0.0, (deep - e[k]) / max(1e-6, e[m] - e[k]))) * .98
+                self.v.append(p + (best - p) * t)
                 self.n.append(self.vn[q[k]])
                 self.w.append({"DEF-spine.006": 1.0})
             self.f.append([base, base + 1, base + 2, base + 3])
-            self.uv.append([(u + .022 * math.cos(r + math.pi / 2 * k), v + .022 * math.sin(r + math.pi / 2 * k)) for k in range(4)])
+            self.uv.append([(u + .012 * math.cos(r + math.pi / 2 * k), v + .022 * math.sin(r + math.pi / 2 * k)) for k in range(4)])
 
     def build(self, name, mat):
         me = bpy.data.meshes.new(name)
@@ -4438,7 +4459,7 @@ def beard_edge(c, s):
     return np.maximum(chin, tash)
 
 
-def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55, mess=.16):
+def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55, mess=.16, only=None):
     """Full beard and moustache."""
     g = np.random.default_rng(seed)
     R = [q for q in L.roots(lambda c: beard_edge(c, s), gap, seed) if q[2][1] < -4.6 and q[1][1] < .75]
@@ -4966,11 +4987,52 @@ def wear_weights(ob, person, calm=6, skirt=None):
                 W[i, person.who[s, j]] += k * person.much[s, j]
     E = np.array([e.vertices[:] for e in ob.data.edges], int).reshape(-1, 2)
     cnt = np.bincount(E.ravel(), minlength=len(P))[:, None] + 1e-9
+    # below the crotch a trouser leg is a piece of its own: it only listens to its own leg, however close the other one is
+    mid = person.P[(np.abs(person.P[:, 0]) < .006) & (person.P[:, 2] > .55) & (person.P[:, 2] < 1.2)]
+    fork = float(mid[:, 2].min()) if len(mid) else .85
+    low = np.flatnonzero(P[:, 2] < fork - .015)
+    if len(low):
+        up = np.arange(len(P))
+        def top(i):
+            while up[i] != i:
+                up[i] = up[up[i]]
+                i = up[i]
+            return i
+        isl = np.zeros(len(P), bool)
+        isl[low] = True
+        for a, b in E[isl[E].all(1)]:
+            ra, rb = top(a), top(b)
+            if ra != rb:
+                up[rb] = ra
+        root = np.array([top(i) for i in low])
+        right = [i for i, n in enumerate(person.bones) if ".R" in n]
+        left = [i for i, n in enumerate(person.bones) if ".L" in n]
+        for r in np.unique(root):
+            q = low[root == r]
+            x = P[q, 0]
+            m = x.mean()
+            if len(q) > 40 and abs(m) > .04 and (x * np.sign(m)).min() > -.035:
+                keep = W[q].copy()
+                keep[:, right if m > 0 else left] = 0
+                full = keep.sum(1) > .02
+                W[q[full]] = keep[full] / keep[full].sum(1, keepdims=True)
+                if (~full).any() and full.any():                         # lost ones copy their nearest neighbour that knows
+                    g = q[full]
+                    for v in q[~full]:
+                        W[v] = W[g[np.argmin(((P[g] - P[v]) ** 2).sum(1))]]
     for _ in range(calm):
         A = np.zeros_like(W)
         np.add.at(A, E[:, 0], W[E[:, 1]])
         np.add.at(A, E[:, 1], W[E[:, 0]])
         W = .5 * W + .5 * A / cnt
+    if "loose" in ob.vertex_groups:                                      # a poncho swings softly between arm and body
+        gi = ob.vertex_groups["loose"].index
+        lo = np.array([float(any(g.group == gi for g in v.groups)) for v in ob.data.vertices])[:, None]
+        for _ in range(45):
+            A = np.zeros_like(W)
+            np.add.at(A, E[:, 0], W[E[:, 1]])
+            np.add.at(A, E[:, 1], W[E[:, 0]])
+            W = W + (A / cnt - W) * .5 * lo
     if skirt:                                                            # below this height the two legs share the cloth softly
         lo = smooth(skirt + .05, skirt - .10, P[:, 2])[:, None]
         for _ in range(60):
@@ -4985,9 +5047,25 @@ def wear_weights(ob, person, calm=6, skirt=None):
         W[:, h] = 0
     no = [i for i, n in enumerate(person.bones) if any(k in n for k in ("eye", "jaw", "f_", "thumb", "palm", "hand", "toe"))]
     W[:, no] = 0
+    was = [g.name for g in ob.vertex_groups]                             # a strap made for one leg or arm never listens to the other one
+    for v in ob.data.vertices:
+        for g in v.groups:
+            n = was[g.group]
+            if g.weight > .5 and n[-2:] in (".L", ".R") or n[-6:] in (".L.001", ".R.001"):
+                far = ".R" if ".L" in n else ".L"
+                W[v.index, [i for i, q in enumerate(person.bones) if far in q or q.startswith(("DEF-spine", "DEF-pelvis", "DEF-breast"))]] = 0
+                if n in person.bones and W[v.index].sum() < .05:
+                    W[v.index, person.bones.index(n)] = 1
     drop = np.argsort(-W, 1)[:, 4:]
     np.put_along_axis(W, drop, 0, 1)
     W /= W.sum(1, keepdims=True) + 1e-9
+    held = {}                                                            # places that already know what moves them (a hood)
+    if "keep" in ob.vertex_groups:
+        names, kg = [g.name for g in ob.vertex_groups], ob.vertex_groups["keep"].index
+        for v in ob.data.vertices:
+            if any(g.group == kg for g in v.groups):
+                held[v.index] = [(names[g.group], g.weight) for g in v.groups if g.group != kg]
+        W[list(held)] = 0
     ob.vertex_groups.clear()
     for j, n in enumerate(person.bones):
         l = np.flatnonzero(W[:, j] > .01)
@@ -4995,6 +5073,9 @@ def wear_weights(ob, person, calm=6, skirt=None):
             g = ob.vertex_groups.new(name=n)
             for i in l:
                 g.add([int(i)], float(W[i, j]), "REPLACE")
+    for i, ws in held.items():
+        for n, w in ws:
+            (ob.vertex_groups.get(n) or ob.vertex_groups.new(name=n)).add([i], w, "REPLACE")
 
 
 def ride_along(ob, person):
@@ -5599,7 +5680,7 @@ def head_of_hair(head, person, spec, mats, style=None, extra=None):
     """Brows, lashes and a hairstyle, sharing one strand texture. style: (function, arguments)."""
     s = {**SKIN, **spec}
     hc = np.array(s["hair"], float)
-    sheet = strand_sheet(hc * .45, hc * 1.25, hc * 2.0 + .01, brow=np.array(spec.get("brow_colour", hc * 1.35)) * 1.1, grey=spec.get("grey", 0.0), size=1024 if QUICK else 2048, fur=spec.get("fur"))
+    sheet = strand_sheet(hc * .45, hc * 1.25, hc * 2.0 + .01, brow=np.array(spec.get("brow_colour", hc * 1.35)) * 1.1, grey=spec.get("grey", 0.0), size=spec.get("sheet", 1024 if QUICK else 2048), fur=spec.get("fur"))
     L = Locks(head)
     if style:
         style[0](L, s, **style[1])
@@ -6620,16 +6701,20 @@ def hood(D, M, mat, gap=.026, out=-13, end=116, wide=(.104, .116, .128), pivot=(
     first = len(M.w)
     plate(M, net, (0, 1), (-87, 87), 0, .0046, mat, "x", bev=.0018, step=.0175, lip=.005, back=True, art=art or art_cloth(seams=(.0050, .0100), more=lambda d: [d.groove(np.abs(d.x) - .0004, .0012, .0014, .7)] + [d.stitch(np.abs(d.x - k), d.y, pitch=.0048, r=.0005) for k in (-.0045, .0045)]))
     plate(M, net, (.004, .070), (-86, 86), .0046, .0026, band, "x", bev=.0012, step=.0150, lip=.004, art=art_cloth(seams=(.0040, .0080)))
-    for i in range(first, len(M.w)):                                      # the head turns the top, the chest holds the bottom
-        k = float(smooth(1.470, 1.565, float(M.v[i][2])))
-        M.w[i] = {b: w for b, w in (("DEF-spine.006", k), ("DEF-spine.003", 1 - k)) if w > .001}
+    ts, qs = np.linspace(0, 1, 90), np.linspace(-87, 87, 110)
+    m = len(qs)
+    core = BVHTree.FromPolygons([tuple(net.P(t, q)) for t in ts for q in qs], [(i * m + j, i * m + j + 1, (i + 1) * m + j + 1, (i + 1) * m + j) for i in range(len(ts) - 1) for j in range(m - 1)])
+    for i in range(first, len(M.w)):                                      # the head turns the top, the chest holds the bottom; lining and cloth always agree
+        k = float(smooth(1.460, 1.590, float(core.find_nearest(Vector(M.v[i]))[0][2])))
+        M.w[i] = {b: w for b, w in (("DEF-spine.006", k), ("DEF-spine.003", 1 - k), ("keep", 1.0)) if w > .001}
     return net
 
 
-def mantle(D, M, hole, obs, mat, length=(.13, .165, .175), start=.004, gap=0.0, teeth=0, deep=.35, wave=.006, waves=11, off=.006, seed=4, th=.0034, art=None, n=13, thick=0.0, step=.0155):
+def mantle(D, M, hole, obs, mat, length=(.13, .165, .175), start=.004, gap=0.0, teeth=0, deep=.35, wave=.006, waves=11, off=.006, seed=4, th=.0034, art=None, n=13, thick=0.0, step=.0155, clear=0.0):
     """Cloth lying over the shoulders from the neck outward. length: front, sides, back. teeth: cut into that many feather points."""
     tree = obs if hasattr(obs, "ray_cast") else tree_of(obs)
     s0, r0 = hole.rim(D.garments[-1][0], ROUND)
+    side = [unit(np.cross(hole.at(0, 1, u) - hole.o, vec(0, 0, 1))) for u in ROUND]
     rows = []
     for j, u in enumerate(ROUND):
         c = math.cos(rad(u))
@@ -6644,6 +6729,13 @@ def mantle(D, M, hole, obs, mat, length=(.13, .165, .175), start=.004, gap=0.0, 
             nn = nn if nn @ (p - hole.o - vec(0, 0, -.10)) > 0 else -nn
             lie = off + thick * k / n + wave * smooth(1, n, k) * (1 + math.cos(rad(u) * waves + 2.0 * math.sin(rad(u) * 2 + seed)))
             h = float((p - w) @ nn)
+            if clear:                                                    # hangs free, and every thread stays in its own upright plane, over the arm too
+                if h < lie:
+                    f = nn - side[j] * (nn @ side[j])
+                    p = p + unit(f) * (lie - h) / max(.45, np.linalg.norm(f))
+                d = unit(unit(p - q[-1]) * .85 - vec(0, 0, .24))
+                q.append(p)
+                continue
             if h < lie or h > lie * 1.6:
                 p = p + nn * (lie - h)
             d = unit(unit(p - q[-1]) * .85 - vec(0, 0, .30))
@@ -6653,6 +6745,20 @@ def mantle(D, M, hole, obs, mat, length=(.13, .165, .175), start=.004, gap=0.0, 
     for _ in range(2):
         G[1:] = (np.roll(G, 1, 1) + 2 * G + np.roll(G, -1, 1))[1:] / 4
         G[1:-1] = (G[:-2] + 2 * G[1:-1] + G[2:]) / 4
+    for _ in range(8 if clear else 0):                                   # nothing underneath may come through between two threads
+        F = G.copy()
+        for i in range(1, len(G)):
+            for j in range(G.shape[1]):
+                w, nn, _, _ = tree.find_nearest(Vector(G[i, j]))
+                w, nn = np.array(w), np.array(nn)
+                nn = nn if nn @ (G[i, j] - hole.o - vec(0, 0, -.10)) > 0 else -nn
+                h = float((G[i, j] - w) @ nn)
+                if h < clear:
+                    f = nn - side[j] * (nn @ side[j])
+                    F[i, j] = G[i, j] + unit(f) * (clear - h) / max(.45, np.linalg.norm(f))
+        F[1:] = (np.roll(F, 1, 1) + 4 * F + np.roll(F, -1, 1))[1:] / 6
+        F[1:-1] = (F[:-2] + 4 * F[1:-1] + F[2:]) / 6
+        G = F
     net = Net(G, ROUND, hole.at(-.10, 0, 0))
     a, b = net.P(.9, 90) - net.P(.7, 90), net.P(.8, 95) - net.P(.8, 85)
     net.way = 1.0 if np.cross(a, b)[0] > 0 else -1.0
@@ -6664,7 +6770,10 @@ def mantle(D, M, hole, obs, mat, length=(.13, .165, .175), start=.004, gap=0.0, 
             m = g.uniform(.86, 1.0)
             T1 += [((k + .18) / teeth, 1 - deep * .55 - (1 - m) * .5), ((k + .5) / teeth, m), ((k + .82) / teeth, 1 - deep * .55 - (1 - m) * .5), ((k + 1) / teeth, 1 - deep)]
         kw["T1"] = T1
+    first = len(M.w)
     plate(M, net, (0, 1), (gap, 360 - gap), 0, th, mat, "x", bev=.0013, step=step, lip=.004, back=True, art=art or art_cloth(), **kw)
+    for w in M.w[first:] if clear else ():
+        w["loose"] = 1.0
     return net
 
 
@@ -11001,7 +11110,7 @@ def pattern(d, c, h, along, name="trim", inside=None):
     d.paint(name, np.maximum(np.abs(y) - h, clip), 1.0)
     for k in (-1, 1):
         q = np.maximum(np.abs(y - k * h * .78) - h * .07, clip)
-        d.paint("mark", q, .9)
+        d.paint("decal", q, .9)
         d.raise_(q, .0008, .0010)
     p = h * 1.35
     ph = (along / p) % 1.0 - .5
@@ -11010,7 +11119,7 @@ def pattern(d, c, h, along, name="trim", inside=None):
         d.paint("accent" if q is not None else "mark", q, .95)
         d.raise_(q, .0010, .0010)
     q = np.maximum((np.abs(np.abs(ph) - .5) + np.abs(y) / p - .13) * p, clip)
-    d.paint("mark", q, .9)
+    d.paint("decal", q, .9)
     d.raise_(q, .0009, .0010)
 
 

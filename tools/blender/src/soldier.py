@@ -1346,6 +1346,10 @@ def finish(R, out_dir, tex):
     rig, obs = R["rig"], []
     if R.get("cull"):
         cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()))
+        for name, ps in list(R["sets"].items()):                         # e.g. eyes behind dark goggles: nothing of them is left
+            R["sets"][name] = [(o, h) for o, h in ps if len(o.data.polygons)]
+            if not R["sets"][name]:
+                del R["sets"][name]
     for name, (ob, mat) in R.get("ready", {}).items():                   # arrives with its own finished texture
         ob.name = ob.data.name = name
         ob.data.materials.clear()

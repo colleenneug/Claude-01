@@ -30,7 +30,7 @@ def pattern(d, c, h, along, name="trim", inside=None):
     d.paint(name, np.maximum(np.abs(y) - h, clip), 1.0)
     for k in (-1, 1):
         q = np.maximum(np.abs(y - k * h * .78) - h * .07, clip)
-        d.paint("mark", q, .9)
+        d.paint("decal", q, .9)
         d.raise_(q, .0008, .0010)
     p = h * 1.35
     ph = (along / p) % 1.0 - .5
@@ -39,7 +39,7 @@ def pattern(d, c, h, along, name="trim", inside=None):
         d.paint("accent" if q is not None else "mark", q, .95)
         d.raise_(q, .0010, .0010)
     q = np.maximum((np.abs(np.abs(ph) - .5) + np.abs(y) / p - .13) * p, clip)
-    d.paint("mark", q, .9)
+    d.paint("decal", q, .9)
     d.raise_(q, .0009, .0010)
 
 

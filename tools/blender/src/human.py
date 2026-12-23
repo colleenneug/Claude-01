@@ -23,9 +23,14 @@ def _unpack(txt):
 class Person:
     """One person's body: 13380 points, feet on the ground, facing -Y, 1.85 m tall."""
 
-    def __init__(self, base, shape):
+    def __init__(self, base, shape, other=None):
         self.bones, b = _unpack(base)
         jn, s = _unpack(shape)
+        if other:                                                        # another face on the same skull: (all faces, name)
+            _, f = _unpack(other[0])
+            pts = s["points"].astype(np.int32)
+            pts[f["where"]] += f[other[1] + ".points"]
+            s = {**s, "points": pts, "joints": f[other[1] + ".joints"], "eyes": f[other[1] + ".eyes"]}
         real = lambda q: (q.astype(np.float64) - 32767) / 65535 * 2.4 + (0, 0, .95)
         self.F, self.tex, self.corner = b["faces"].astype(int), b["tex"] / 65535.0, b["corner"].astype(int)
         self.who, self.much = b["who"].astype(int), b["much"] / 255.0
@@ -710,9 +715,10 @@ class Locks:
         c = np.empty(len(me.vertices) * 3)
         me.attributes["canon"].data.foreach_get("vector", c)
         self.canon = c.reshape(-1, 3) * 100 - (100, 100, 172.5)
-        self.F = [list(p.vertices) for p in me.polygons]
-        self.T = BVHTree.FromPolygons(self.co.tolist(), self.F)
-        self.Tc = BVHTree.FromPolygons(self.canon.tolist(), self.F)
+        F = [list(p.vertices) for p in me.polygons]
+        self.F = [(q + q[-1:])[:4] for q in F]                           # a triangle counts its last corner twice
+        self.T = BVHTree.FromPolygons(self.co.tolist(), F)
+        self.Tc = BVHTree.FromPolygons(self.canon.tolist(), F)
         self.v, self.f, self.uv, self.n, self.w = [], [], [], [], []
 
     def skin(self, p):
@@ -831,19 +837,30 @@ class Locks:
                 self.f.append([a, a + 1, b + 1, b])
                 self.uv.append([(ua, va), (ub, va), (ub, vb), (ua, vb)])
 
-    def underlay(self, inside, g, off=.0010, deep=.95):
-        """A close mat of hair lying on the scalp itself, so that no skin shines between the tufts."""
-        cc = np.array([self.canon[f].mean(0) for f in self.F])
-        for i in np.flatnonzero(inside(cc) > deep):
-            q = self.F[i]
-            u, v, r = (int(g.integers(3)) + g.uniform(.30, .70)) / 8, g.uniform(.80, .94), g.uniform(0, 7)
+    def underlay(self, inside, g, off=.0010, deep=.95, flow=None):
+        """A close mat of hair lying on the scalp itself, so that no skin shines between the tufts. Its edge follows the hairline.
+        flow(place): which way it is combed; from the crown outwards if not told."""
+        E = inside(self.canon)
+        flow = flow or (lambda c: vec(c[0], c[1] - 3.5, -4.0 + .6 * (12 - c[2])))
+        for q in self.F:
+            e = [float(E[k]) for k in q]
+            m = int(np.argmax(e))
+            if e[m] <= deep + .02 or sum(k > deep for k in e) < 2 and min(e) < deep - 1.5:
+                continue
+            u, v, r = (int(g.integers(3)) + g.uniform(.44, .56)) / 8, g.uniform(.80, .94), g.uniform(0, 7)
+            d = flow(self.canon[q].mean(0))                              # turn the strands of the picture that way
+            A = np.stack([self.co[q[0]] - self.co[q[2]], self.co[q[1]] - self.co[q[3]]], 1)
+            k0, k1 = np.linalg.lstsq(A, unit(d), rcond=None)[0]
+            r = -math.pi / 2 - math.atan2(k1, k0) + g.normal(0, .16)
             base = len(self.v)
+            best = self.co[q[m]] + self.vn[q[m]] * off
             for k in range(4):
-                self.v.append(self.co[q[k]] + self.vn[q[k]] * off)
+                p, t = self.co[q[k]] + self.vn[q[k]] * off, min(1.0, max(0.0, (deep - e[k]) / max(1e-6, e[m] - e[k]))) * .98
+                self.v.append(p + (best - p) * t)
                 self.n.append(self.vn[q[k]])
                 self.w.append({"DEF-spine.006": 1.0})
             self.f.append([base, base + 1, base + 2, base + 3])
-            self.uv.append([(u + .022 * math.cos(r + math.pi / 2 * k), v + .022 * math.sin(r + math.pi / 2 * k)) for k in range(4)])
+            self.uv.append([(u + .012 * math.cos(r + math.pi / 2 * k), v + .022 * math.sin(r + math.pi / 2 * k)) for k in range(4)])
 
     def build(self, name, mat):
         me = bpy.data.meshes.new(name)
@@ -1150,7 +1167,7 @@ def beard_edge(c, s):
     return np.maximum(chin, tash)
 
 
-def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55, mess=.16):
+def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55, mess=.16, only=None):
     """Full beard and moustache."""
     g = np.random.default_rng(seed)
     R = [q for q in L.roots(lambda c: beard_edge(c, s), gap, seed) if q[2][1] < -4.6 and q[1][1] < .75]
