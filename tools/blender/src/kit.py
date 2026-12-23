@@ -504,7 +504,7 @@ def path_points(pts, n):
     pts = [np.asarray(p, float) for p in pts]
     d = [0.0]
     for i in range(1, len(pts)):
-        d.append(d[-1] + np.linalg.norm(pts[i] - pts[i - 1]))
+        d.append(d[-1] + max(np.linalg.norm(pts[i] - pts[i - 1]), 1e-7))          # equal points must not divide by zero
     return [hermite(d, pts, d[-1] * i / (n - 1)) for i in range(n)]
 
 

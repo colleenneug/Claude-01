@@ -475,8 +475,9 @@ def paint_body(F, nails, spec):
     h -= ((1 - np.clip(crackle * 6, 0, 1)) * (.032 + .05 * hand * (.5 + age)) * (1 - nail)).astype(np.float32)
     h -= (np.clip((.36 - pore) / .36, 0, 1) ** 1.4 * .022 * s["pores"] * (1 - nail)).astype(np.float32)
     h += ((n2 - .5) * .05 * (1 - nail)).astype(np.float32)
-    if s["dirt"]:
-        k = np.clip((n0 - .44) * 4 + (n1 - .5) * 1.6 + (n2 - .5), 0, 1) * min(1, s["dirt"] * 1.5) + ridge * s["dirt"]
+    grime = s.get("hand_dirt", s["dirt"])
+    if grime:
+        k = np.clip((n0 - .44) * 4 + (n1 - .5) * 1.6 + (n2 - .5), 0, 1) * min(1, grime * 1.5) + ridge * grime
         col = mixc(col, k * .66, (.040, .032, .027))
     rough = .50 + .10 * (n1 - .5) - .22 * nail
     return np.clip(col, 0, 1), h, np.clip(rough, .2, .9)

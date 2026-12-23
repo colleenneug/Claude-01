@@ -571,7 +571,7 @@ def work_boots(M, S, mats, kx=.92, top=.225, mat="boot", cap="boot", laces=True,
 def outfit_materials(cloths, **colours):
     """Leather, metal and rubber from the shared kit, and one cloth material per entry of cloths."""
     M = soldier_materials(**colours)
-    K = {k: M[k] for k in ("leather", "boot", "glove", "rubber", "brass", "dark", "enamel", "gun", "light")}
+    K = {k: M[k] for k in ("leather", "boot", "glove", "rubber", "brass", "dark", "enamel", "gun", "light", "visor")}
     K["steel"] = M["gun"]
 
     def cord(N):
@@ -582,6 +582,10 @@ def outfit_materials(cloths, **colours):
     def grip(N):
         n1, n2 = N.noise(30, 5), N.noise(160, 3)
         return dict(color=N.mix(n1, *colours.get("handles", ((.42, .055, .014), (.62, .110, .022)))), rough=N.add(.38, N.mul(n2, .20)), height=N.mul(n2, .0001))
+    def shade(N):                                                        # smoked, mirrored visor glass
+        n1 = N.noise(120, 5)
+        return dict(color=N.mix(N.noise(3, 1), *colours.get("shade", ((.030, .045, .060), (.060, .080, .100)))), metal=.75, rough=N.add(.05, N.mul(n1, .10)), round=.0006)
+    K["shade"] = material("SmokedGlass", shade, "hard")
     K["cord"], K["accentp"] = material("Cord", cord, "soft"), material("Handle", grip, "hard")
     for n, (c, kw) in cloths.items():
         K[n] = material(n.title(), fabric(c, **kw), "cloth")
@@ -631,7 +635,7 @@ def ready_person(who, scale, person, spec, skins, builds, garments, mats, fit, e
         R["ready"] = {who + "_hair": (ob, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", tex, out)))}
         R["parts"].append(ob)
     if lenses:
-        R.setdefault("ready", {})[who + "_glass"] = (lenses, lambda out: glass_material())
+        R.setdefault("ready", {})[who + "_glass"] = (lenses, lambda out: lenses.data.materials[0])
         R["parts"].append(lenses)
     return R
 
@@ -735,14 +739,14 @@ def hem_band(M, ob, mat, w=.012, th=.0024, step=.013, which=None, art=None, even
         M.add(verts, F, uv, mat, "x", None, False, ((can, can), px) if can is not None else None)
 
 
-def glass_material():
-    """Clear spectacle glass."""
+def glass_material(tint=None):
+    """Clear spectacle glass, or tinted: (colour, how solid)."""
     m = bpy.data.materials.get("ClearGlass") or bpy.data.materials.new("ClearGlass")
     m.use_nodes = True
     b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = (.03, .035, .04, 1)
+    b.inputs["Base Color"].default_value = (*(tint[0] if tint else (.03, .035, .04)), 1)
     b.inputs["Roughness"].default_value = .04
-    b.inputs["Alpha"].default_value = .07
+    b.inputs["Alpha"].default_value = tint[1] if tint else .07
     if hasattr(m, "blend_method"):
         m.blend_method = "BLEND"
     return m
@@ -1070,7 +1074,7 @@ def holster(M, fr, bone, mat="leather", side=1):
     lathe(M, [(.0055, 0), (.0055, .002), (.0035, .0034)], p + x * f * .012 + y * .000 + n * .0035, n, "brass", bone, 10, wear=False)
 
 
-def spectacles(D, w=.0245, h=.0205, mat="steel", out=.0165, thick=.0013, round_=2.6, low=.0015, tint=False, bridge=.004):
+def spectacles(D, w=.0245, h=.0205, mat="steel", out=.0165, thick=.0013, round_=2.6, low=.0015, tint=None, bridge=.004):
     """Glasses on the nose; the clear lenses become their own see-through part."""
     M, P, H = D.X, D.P, "DEF-spine.006"
     V, F = [], []
@@ -1105,13 +1109,13 @@ def spectacles(D, w=.0245, h=.0205, mat="steel", out=.0165, thick=.0013, round_=
     me.uv_layers.new(name="UVMap")
     ob = bpy.data.objects.new("Lenses", me)
     bpy.context.scene.collection.objects.link(ob)
-    me.materials.append(glass_material())
+    me.materials.append(glass_material(tint))
     g = ob.vertex_groups.new(name=H)
     g.add(list(range(len(V))), 1.0, "REPLACE")
     D.lenses = ob
 
 
-def headset(D, head=True, mic=1, gap=.017, mat="dark", pad="rubber", neck=None, r=.031):
+def headset(D, head=True, mic=1, gap=.017, mat="dark", pad="rubber", neck=None, r=.031, ring="light"):
     """Big working headset over the ears, or hanging round the neck (neck: list of points for the band)."""
     M, P = D.X, D.P
     bone = "DEF-spine.006" if head else "DEF-spine.003"
@@ -1132,7 +1136,7 @@ def headset(D, head=True, mic=1, gap=.017, mat="dark", pad="rubber", neck=None, 
             tube(M, [e + v * k * .0070, c + n * .017 + v * k * .0070 + (e - c) * .15], .0018, "steel", bone, 6, 7)
         lathe(M, [(r * .55, -.002), (r * .98, .000), (r * 1.04, .005), (r * .98, .0115)], c, n, pad, bone, 24, caps=(False, False))
         lathe(M, [(r * .98, .0105), (r, .0125), (r, .0190), (r * .90, .0245), (r * .62, .0262), (r * .60, .0250), (r * .40, .0250), (r * .38, .0265), (.001, .0268)], c, n, mat, bone, 24)
-        lathe(M, [(r * .56, .0251), (r * .56, .0258), (r * .47, .0258)], c, n, "light", bone, 24, wear=False, caps=(False, False))
+        lathe(M, [(r * .56, .0251), (r * .56, .0258), (r * .47, .0258)], c, n, ring, bone, 24, wear=False, caps=(False, False))
         if mic == sd:
             if head:
                 e_ = vec(sd * .030, float(P.J["mouth"][1]) - .068, float(P.J["mouth"][2]) - .026)
@@ -1205,8 +1209,8 @@ def cap(D, mat, turned=False, gap=.012, badge=None, under=None):
     pk = Net(rows, us, lambda t, u: K.C(0, 0) - vec(0, 0, .5), False)
     plate(M, pk, (0, 1), (-62, 62), -.001, .0036, mat, H, bev=.0016, step=.013, lip=.004, back=True, art=lambda d: [d.stitch(np.abs(d.rim - .0045 - .0065 * k), d.arc, pitch=.0046, r=.0005) for k in range(5)])
     if turned:                                                           # size strap below the half-moon gap
-        surf_strap(M, K, [(17 + 0 * k, -26 + 6.5 * k) for k in range(9)], .0030, .017, .0024, mat, H, 14)
-        box(M, on(K, 17, 9, .0070), (.016, .020, .0030), "brass", H, .0010, 1)
+        surf_strap(M, K, [(17, -26 + 6.5 * k) for k in range(9)], -.0035, .017, .0024, mat, H, 14)
+        box(M, on(K, 17, 9, .0005), (.016, .020, .0030), "brass", H, .0010, 1)
     elif badge:
         badge(K)
     return K
@@ -1407,3 +1411,198 @@ def scanner(M, fr, bone, lit=True):
     box(M, (c - y * .036 - x * .020, x, y, n), (.010, .022, .014), "accentp", bone, .0030, 1)
     tube(M, [c - y * .114, c - y * .145 + x * .015, c - y * .120 + x * .045, c - y * .050 + x * .052, c - y * .004 + x * .040], .0021, "rubber", bone, 6, ribs=12)
     box(M, (o + n * .004 + y * .020, x, y, n), (.040, .050, .010), "dark", bone, .0030, 1)
+
+
+def cloth_rope(M, pts, nrm, w, th, mat, bone="x", seg=16, n=None, seed=1, crush=1.0):
+    """Twisted, folded-up cloth such as an empty sleeve. w, th: half width and half thickness along the way."""
+    n = n or max(12, len(pts) * 7)
+    P, Nn = path_points(pts, n), path_points(nrm, n)
+    wf, tf = curve(w), curve(th)
+    L = np.concatenate([[0], np.cumsum([np.linalg.norm(b - a) for a, b in zip(P, P[1:])])])
+    A = np.arange(seg) * 2 * math.pi / seg
+    rings = []
+    for i, p in enumerate(P):
+        T = unit(P[min(i + 1, n - 1)] - P[max(i - 1, 0)])
+        b = unit(np.cross(T, Nn[i]))
+        c = np.cross(b, T)
+        c = c if c @ Nn[i] > 0 else -c
+        k = i / (n - 1)
+        f = creases(A * 1.4 + L[i] * 14, L[i] * np.full(seg, 11.0), np.full(seg, seed * 3.7), seed, .6) * crush
+        g = creases(L[i] * np.full(seg, 34.0), np.cos(A) * 1.6, np.full(seg, seed * 1.9), seed + 5, .7) * crush
+        rings.append([p + b * math.cos(a) * wf(k) * (1 + .20 * q) + c * (math.sin(a) * tf(k) * (1 + .60 * q) + .0085 * r) for a, q, r in zip(A, f, g)])
+    grid_tube(M, rings, mat, bone)
+
+
+def tied_top(D, T, z, mat, drop=.135, knot=9, tail=(.25, .21), M=None, art=None, seed=2, rib=None):
+    """The top half of a suit peeled down and tied round the waist by its sleeves."""
+    M = M or D.K
+    us = ROUND
+    g = lambda u, k: float(lumps(np.array([[math.sin(rad(u)) * 1.7 + 3, math.cos(rad(u)) * 1.7 + 5, k * 1.3 + seed]]), seed)[0])
+    rows = []
+    for k, (dz, off) in enumerate(((.022, .0020), (.026, .0100), (.018, .0200), (.000, .0255), (-.022, .0245), (-.045, .0215))):
+        rows.append([T.P(z + dz + .006 * g(u, k * .4), u) + unit(T.N(z, u) * vec(1, 1, 0)) * (off + .0040 * g(u * 2, k * .5) * min(1, k)) for u in us])
+    base = [T.P(max(z - .060, T.ts[0] + .002), u) for u in us]
+    out = [unit(T.N(max(z - .060, T.ts[0] + .002), u) * vec(1, 1, 0)) for u in us]
+    for j in range(1, 11):
+        k = j / 10
+        row = []
+        for u, b, n in zip(us, base, out):
+            d = drop + .030 * g(u, 9) + .035 * math.cos(rad(u)) * -1
+            fold_ = (.0100 + .0060 * g(u, 7)) * smooth(0, .35, k) * math.cos(rad(u) * 11 + 2.8 * g(u, 4) + 1.2 * g(u, k)) + .0055 * g(u * 2.5, k * 3) + .0030 * math.sin(rad(u) * 27 + 5 * g(u, k * 1.5)) * (1 - .5 * k)
+            row.append(b + n * (.0200 + .014 * k + fold_) + vec(0, 0, -.010 - (d - .05) * k))
+        rows.append(row)
+    G = np.array(rows)
+    net = Net(G, us, lambda t, u: vec(0, float(G[:, :, 1].mean()), z - .3))
+    a, b = net.P(.75, 90) - net.P(.60, 90), net.P(.7, 95) - net.P(.7, 85)
+    net.way = 1.0 if np.cross(a, b)[0] > 0 else -1.0
+    plate(M, net, (0, 1), (-180, 180), 0, .0034, mat, "x", bev=.0015, step=.0105, lip=.004, back=True, art=art or art_cloth(seams=(.0050, .0090)))
+    ctr = T.P(z, knot) + T.N(z, knot) * .038
+    for sg, hang, sd in ((1, tail[0], 3), (-1, tail[1], 8)):              # sleeves: from the back, round the hips, through the knot, down
+        P_, N_ = [], []
+        for u, dz, off in ((sg * 118, .004, .020), (sg * 92, .002, .028), (sg * 66, -.002, .031), (sg * 42, -.004, .033), (sg * 24 + knot * .4, -.002, .034)):
+            P_.append(T.P(z + dz, u) + unit(T.N(z, u) * vec(1, 1, 0)) * off)
+            N_.append(T.N(z, u))
+        f = T.N(z, knot)
+        P_ += [ctr + vec(-sg * .004, 0, .004) + f * (.004 if sg > 0 else -.004), ctr + vec(-sg * .022, 0, -.040) + f * .004, ctr + vec(-sg * .034, .004, -.040 - hang * .45), ctr + vec(-sg * .040, .012, -.040 - hang)]
+        N_ += [f, f, unit(f + vec(-sg * .2, 0, 0)), unit(f + vec(-sg * .3, 0, 0))]
+        cloth_rope(M, P_, N_, [(0, .026), (.35, .024), (.52, .017), (.60, .016), (.72, .030), (1, .040)], [(0, .013), (.35, .013), (.55, .012), (.72, .0105), (1, .0085)], mat, "x", n=52, seed=sd)
+        e, d = P_[-1], unit(P_[-1] - P_[-2])                             # its cuff
+        cloth_rope(M, [e - d * .006, e + d * .020, e + d * .036], [N_[-1], N_[-1] + vec(.01, 0, 0), N_[-1]], [(0, .0405), (1, .0390)], .0098, rib or mat, "x", n=6, seed=sd + 1, crush=.25)
+    x = unit(np.cross(vec(0, 0, 1), T.N(z, knot)))
+    f = T.N(z, knot)
+    cloth_rope(M, [ctr - f * .016 + vec(0, 0, .030), ctr + f * .012 + vec(0, 0, .026), ctr + f * .022 + x * .004, ctr + f * .012 - vec(0, 0, .030) + x * .008, ctr - f * .012 - vec(0, 0, .036) + x * .010], [vec(0, 0, 1) - f * .2, unit(f + vec(0, 0, .8)), f, unit(f - vec(0, 0, .8)), -vec(0, 0, 1) + f * .1],
+               [(0, .020), (.5, .025), (1, .019)], .0100, mat, "x", n=18, seed=12)
+
+
+def flight_helmet(M, c, fwd, up, bone, name="", mat="enamel", second="accentp"):
+    """Pilot's helmet with its visor half up, ear cups and a chin strap."""
+    f, u_ = unit(fwd), unit(up)
+    s = unit(np.cross(u_, f))
+    B = Ball(c, (.128, .122, .104), f, u_, s, 2.25)
+    # one shell from brow to nape, cut away round the face
+    plate(M, B, (22, 212), (-74, 74), 0, .0075, mat, bone, bev=.0030, step=.016, lip=.004, back=True, T0=[(0, 58), (.12, 48), (.28, 26), (.5, 22), (.72, 26), (.88, 48), (1, 58)],
+          art=lambda d: [d.paint("accent", np.maximum(np.abs(d.x) - .016, d.y * 0 - 1), 1.0), d.groove(np.abs(np.abs(d.x) - .021), .0008, .0010, .4), d.paint("decal", np.abs(np.abs(d.x) - .026) - .0014, 1.0), d.groove(np.abs(d.rim - .010), .0009, .0011)])
+    for sg in (1, -1):
+        plate(M, B, (62, 200), (sg * 60, sg * 88), .0010, .0062, mat, bone, bev=.0026, step=.016, lip=.004, back=True)
+        o = c + s * sg * .097 - u_ * .022 - f * .006
+        lathe(M, [(.030, -.012), (.0400, -.010), (.0425, .000), (.0415, .010), (.0360, .017), (.0350, .0155), (.0230, .0155), (.0215, .0180), (.001, .0185)], o, s * sg, "dark", bone, 26)
+        lathe(M, [(.0290, .0160), (.0290, .0172), (.0255, .0172)], o, s * sg, "light", bone, 26, wear=False, caps=(False, False))
+        lathe(M, [(.024, -.010), (.036, -.013), (.038, -.022), (.030, -.026)], o, s * sg, "rubber", bone, 22)
+        lathe(M, [(.0095, 0), (.0105, .003), (.0105, .009), (.0070, .011), (.001, .011)], c + s * sg * .102 + u_ * .042 + f * .045, s * sg, "steel", bone, 14)
+        # cheek guard under the ear
+        plate(M, Flat((o - u_ * .030 + f * .020 - s * sg * .006, f * sg, u_, s * sg), .4), (-.045, .030), (-.036, .036), -.003, .0070, mat, bone, bev=.0026, step=.016, lip=.004, back=True, U0=[(0, -.016), (.5, -.034), (1, -.036)], U1=[(0, .020), (.6, .036), (1, .034)])
+    plate(M, Ball(c, (.140, .133, .112), f, u_, s, 2.25), (14, 60), (-62, 62), 0, .0032, "shade", bone, bev=.0012, step=.014, lip=.003, back=True, T0=[(0, 34), (.2, 20), (.42, 15), (.5, 19), (.58, 15), (.8, 20), (1, 34)])
+    plate(M, Ball(c, (.140, .133, .112), f, u_, s, 2.25), (57, 66), (-66, 66), -.001, .0060, "dark", bone, bev=.0016, step=.018, lip=.003, back=True)
+    e = [c + s * .078 - u_ * .080 + f * .034, c + s * .050 - u_ * .116 + f * .062, c - u_ * .126 + f * .070, c - s * .050 - u_ * .116 + f * .062, c - s * .078 - u_ * .080 + f * .034]
+    strap(M, e, [unit(p - (c - u_ * .04)) for p in e], .018, .0030, "leather", bone, 18)
+    return c - u_ * .126 + f * .070
+
+
+def goggles(D, el=30, u=17, r=.0245, gap=.010, mat="brass", glass=(.02, .055, .030), strap_mat="leather", bone="DEF-spine.006", hairgap=.006):
+    """Round welding goggles pushed up on the forehead."""
+    M = D.X
+    K = skull(D, gap)
+    low = lambda a: el - 22 * (1 - math.cos(rad(a))) / 2 * 1.0
+    K2 = skull(D, gap + hairgap)
+    surf_strap(M, K2, [(low(a), a) for a in range(24, 337, 12)], .0, .024, .0032, strap_mat, bone, 60)
+    for sg in (1, -1):
+        p = K.P(el, sg * u)
+        n = unit(K.N(el, sg * u) * vec(.55, 1, .9))
+        lathe(M, [(r * 1.02, -.016), (r * 1.16, -.012), (r * 1.10, .004), (r * 1.06, .010)], p, n, "rubber", bone, 26, caps=(False, False))
+        lathe(M, [(r * 1.08, .006), (r * 1.18, .008), (r * 1.18, .020), (r * 1.10, .0225), (r * .90, .0225), (r * .88, .0185)], p, n, mat, bone, 26, caps=(False, False))
+        lathe(M, [(r * .90, .0188), (r * .6, .0198), (.001, .0202)], p, n, "shade", bone, 26, wear=False, caps=(False, False))
+        s = unit(np.cross(vec(0, 0, 1), n)) * sg
+        s = s if s[0] * sg > 0 else -s
+        box(M, (p + s * r * 1.30 + n * .008, s, np.cross(n, s), n), (.014, .022, .010), mat, bone, .0020, 1)
+        for k in range(8):
+            a = k * math.pi / 4
+            q = np.cross(n, s)
+            box(M, (p + (s * math.cos(a) + q * math.sin(a)) * r * 1.19 + n * .014, s * math.cos(a) + q * math.sin(a), n, np.cross(s * math.cos(a) + q * math.sin(a), n)), (.0030, .0090, .0060), mat, bone, .0006, 1)
+    a, b = K.P(el, u - 11), K.P(el, -(u - 11))
+    n = K.N(el, 0)
+    tube(M, [a + n * .009, (a + b) / 2 + n * .013, b + n * .009], .0030, mat, bone, 8, 8)
+
+
+def plasma_cutter(M, fr, bone):
+    """Hand torch: pistol body, copper nozzle, gas line, hot tip."""
+    o, x, y, n = fr
+    c = o + n * .022
+    d = -y
+    box(M, (c + y * .020, x, y, n), (.044, .110, .034), "enamel", bone, .0070, 2)
+    for k in range(5):
+        box(M, (c + y * (.052 - .0095 * k) + n * .0172, x, y, n), (.030, .0042, .0020), "dark", bone, .0007, 1)
+    box(M, (c + y * .052 - x * .046, unit(x + y * .35), unit(y - x * .35), n), (.070, .032, .027), "rubber", bone, .0075, 2)
+    box(M, (c + y * .022 - x * .034, x, y, n), (.022, .011, .012), "accentp", bone, .0028, 1)
+    lathe(M, [(.0165, 0), (.0175, .004), (.0175, .020), (.0150, .024), (.0150, .030), (.0165, .032), (.0165, .036), (.0150, .038), (.0150, .044)], c - y * .034, d, "dark", bone, 18)
+    lathe(M, [(.0128, .042), (.0128, .056), (.0100, .066), (.0072, .080), (.0052, .080), (.0046, .074), (.001, .074)], c - y * .034, d, "brass", bone, 18)
+    lathe(M, [(.0040, .0745), (.0036, .079), (.001, .081)], c - y * .034, d, "light", bone, 10, wear=False)
+    tube(M, [c + y * .074, c + y * .105 - x * .010, c + y * .090 - x * .055, c - y * .020 - x * .070, c - y * .060 - x * .058], .0052, "rubber", bone, 8, ribs=16)
+    lathe(M, [(.0140, 0), (.0150, .003), (.0150, .005), (.0125, .0052), (.0120, .0040), (.001, .0040)], c + y * .035 + n * .0168, n, "steel", bone, 16)
+    lathe(M, [(.0112, .0042), (.001, .0046)], c + y * .035 + n * .0168, n, "light", bone, 14, wear=False, caps=(False, False))
+
+
+def whistle(M, o, d, n, bone, mat="brass"):
+    """Drill whistle hanging from a ring."""
+    d, n = unit(d), unit(n)
+    x = np.cross(d, n)
+    lathe(M, [(.0098, -.0085), (.0110, -.0072), (.0110, .0072), (.0098, .0085)], o + d * .026, x, mat, bone, 20)
+    box(M, (o + d * .018 + n * .0072, x, unit(d * .3 + n), np.cross(x, unit(d * .3 + n))), (.0135, .030, .0085), mat, bone, .0014, 1)
+    box(M, (o + d * .0165 + n * .0040, x, d, n), (.0090, .0040, .0030), "dark", bone, .0004, 1)
+    lathe(M, [(.0050, -.0010), (.0062, 0), (.0050, .0010)], o + d * .010, x, "steel", bone, 14, caps=(False, False))
+
+
+def neck_cord(D, M, tree, low, mat="cord", w=.0050, th=.0040, up=((.030, 1.300), (.052, 1.400), (.066, 1.465)), top=1.540, bone="DEF-spine.003", off=.003, back=.080):
+    """Cord or chain from a thing on the chest, up both sides and behind the neck. low: where it hangs from."""
+    for sg in (1, -1):
+        hs, ks = [z for _, z in up], [x for x, _ in up]
+        way = [(float(np.interp(z, hs, ks)), z) for z in np.linspace(hs[0], hs[-1], max(4, int((hs[-1] - hs[0]) / .014)))]      # close steps, so it never dips into the cloth
+        P_, N_ = lay_on(tree, [(sg * x, -.1, z) for x, z in way], off + w / 2, (0, -1, 0))
+        pts = [low] + P_ + [vec(sg * .076, -.012, top - .012), vec(sg * .058, back * .62, top + .006), vec(0, back, top + .010)]
+        tube(M, pts, w / 2, mat, bone, 7, 44)
+
+
+def tree_with(obs, *meshes):
+    """Search tree over finished objects and parts still being built (collars, vests)."""
+    from mathutils.bvhtree import BVHTree
+    V, F = [], []
+    for o in obs:
+        n = len(V)
+        V += [tuple(v.co) for v in o.data.vertices]
+        F += [tuple(i + n for i in p.vertices) for p in o.data.polygons]
+    for M in meshes:
+        n = len(V)
+        V += [tuple(map(float, p)) for p in M.v]
+        F += [tuple(int(i) + n for i in f) for f in M.f]
+    return BVHTree.FromPolygons(V, F)
+
+
+def round_neck(D, M, front, rx=.108, back=.100, fore=-.052, rise=.014, n=19):
+    """A stiff band lying on the shoulders round the outside of the collar. front: {side: point it runs to}. -> (points, normals) from right to left"""
+    T = tree_with([g[0] for g in D.garments] + D.skins, M)
+    P_, N_ = [], []
+    cy = (back + fore) / 2
+    for a in np.linspace(-128, 128, n):
+        d = vec(math.sin(rad(a)), math.cos(rad(a)), 0)
+        p = vec(d[0] * rx, cy + d[1] * (back - fore) / 2, 0)
+        z = max((float(h[0][2]) for h in (T.ray_cast(Vector(p + d * k + vec(0, 0, 1.585)), Vector((0, 0, -1)), .30) for k in (-.004, .004, .012)) if h[0] is not None), default=1.45)
+        P_.append(vec(p[0], p[1], z))
+        N_.append(unit(d + vec(0, 0, .25)))
+    z = np.array([p[2] for p in P_])
+    z = np.maximum(z, z[::-1])
+    for _ in range(5):                                                   # it is stiff: bridges the dips
+        q = np.pad(z, 1, mode="edge")
+        z = np.maximum(z, (q[:-2] + 2 * q[1:-1] + q[2:]) / 4)
+    q = np.pad(z, 2, mode="edge")
+    z = (q[:-4] + q[1:-3] + q[2:-2] + q[3:-1] + q[4:]) / 5
+    pts = [vec(p[0], p[1], k + rise) for p, k in zip(P_, z)]
+    return [front[-1]] + pts + [front[1]], [unit(vec(-.35, -1, .25))] + N_ + [unit(vec(.35, -1, .25))]
+
+
+def upright(d, draw):
+    """Lettering on the right-hand copy of a leg or sleeve would come out mirrored: turn the sheet round while drawing."""
+    if d.flip < 0:
+        d.x = -d.x
+        draw(-1)
+        d.x = -d.x
+    else:
+        draw(1)
