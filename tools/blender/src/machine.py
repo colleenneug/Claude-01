@@ -81,3 +81,73 @@ def hinge(M, p, ax, r, w, bone, mirror=True, mats=("deep", "steel", "light"), se
     for s in (-1, 1):
         lathe(M, [(r * .74, w * .98), (r * .70, w * 1.12), (r * .56, w * 1.12), (r * .52, w * 1.00), (r * .36, w * 1.00), (r * .30, w * 1.22), (r * .06, w * 1.28)], p, ax * s, mats[1], bone, seg, mirror)
         lathe(M, [(r * .52, w * 1.03), (r * .44, w * 1.06), (r * .36, w * 1.03)], p, ax * s, mats[2], bone, seg, mirror, wear=False, caps=(False, False))
+
+
+class Dish:
+    """Round bowl or dome. t = distance from the middle, u = clock angle seen from the front (0 = up).
+    k > 0 bulges toward the viewer, k < 0 is hollow like an aerial."""
+
+    def __init__(self, c, k, face=(0, -1, 0), up=(0, 0, 1)):
+        self.c, self.k, self.f = vec(*c), k, unit(vec(*face))
+        self.up = unit(vec(*up) - self.f * float(np.dot(vec(*up), self.f)))
+        self.r = np.cross(self.up, self.f)                              # the viewer's right
+
+    def P(self, t, u):
+        return self.c + (self.r * math.sin(rad(u)) + self.up * math.cos(rad(u))) * t - self.f * (self.k * t * t)
+
+    def C(self, t, u):
+        return self.P(t, u) - self.f * .1
+
+    def N(self, t, u):
+        return unit(self.f + (self.r * math.sin(rad(u)) + self.up * math.cos(rad(u))) * (2 * self.k * t))
+
+
+# ------------------------------------------------ painted, bolted, human-built ---
+def worn(d, name, keep=1.15):
+    """Paint rubbed thin in patches."""
+    if name not in d.m:
+        return
+    g, n = d.rng.uniform, np.zeros_like(d.x)
+    for f, k in ((38, 1.0), (85, .7), (190, .5), (420, .32)):
+        a, b = g(0, 6.28), g(0, 6.28)
+        n += k * np.sin(f * (d.x * math.cos(a) + d.y * math.sin(a)) + b + 1.7 * np.sin(f * .6 * (d.y * math.cos(a) - d.x * math.sin(a)) + a))
+    d.m[name] = (d.m[name] * np.clip((n / 1.5 + keep) * 2.2, .10, 1)).astype(np.float32)
+
+
+def panel(line=.0095, trim=.0040, rivet=.022, bolts=.0044, hazard=(), words=(), hits=(), extra=None, age=.8, **k):
+    """Bolted training-range panel: stencils, white hazard stripes and paint-round hits."""
+    base = art_jog(line, trim, 0, rivet=0, **k)
+
+    def art(d):
+        base(d)
+        W, H = d.w / 2, d.t / 2
+        if rivet:
+            q = np.hypot((((d.arc / rivet) % 1.0) - .5) * rivet, d.rim - (line or trim) - .0055)
+            d.sink(q - .0036, .0004, .0010)
+            d.h += (.0015 * np.sqrt(np.clip(1 - (q / .0028) ** 2, 0, 1))).astype(np.float32)
+            d.paint("trim", q - .0022, .5, .0010)
+        for cx, cy, w, h, pitch in hazard:
+            d.stripes(np.maximum(d.box(cx * W, cy * H, w * d.w, h * d.t), (line or trim) + .0020 - d.rim), pitch, "decal")
+        for s, x, y, h, r in words:
+            d.text(s, x * W, y * H, h, r)
+        if extra:
+            extra(d)
+        worn(d, "decal", 1.30)
+        if bolts:
+            d.bolts((line or trim) + .0060, bolts)
+        for cx, cy, r in hits:
+            splat(d, cx * W, cy * H, r)
+        d.dents(6, (.004, .012), .0006)
+        d.scrapes(min(7, int(d.w * d.t * 140)))
+        d.aged(age)
+    return art
+
+
+def splat(d, cx, cy, r):
+    """Mark of a practice round: a small dent, chipped to metal, with a burnt ring."""
+    q = np.hypot(d.x - cx, d.y - cy)
+    a = np.arctan2(d.y - cy, d.x - cx)
+    e = r * (1 + .22 * np.sin(5 * a + d.rng.uniform(0, 6)) + .14 * np.sin(11 * a + d.rng.uniform(0, 6)))
+    d.scorch(cx, cy, r * 2.1)
+    d.sink(q - r * .55, .0022, r * .5)
+    d.paint("trim", q - e * .62, 1.0, .0012)

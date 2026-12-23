@@ -8,9 +8,9 @@ Models are built one at a time, each from its own Blender script in this folder.
 ## Next: Cyber enemies
 1. Marauder - done (sets the look all Cyber enemies share)
 2. Thrall - done
-3. Warden (in progress)
-4. Drone
-5. Scarab
+3. Warden (done)
+4. Drone (done)
+5. Scarab (in progress)
 
 ## After that
 - Target Drone, Resonance Tap, Relay Mast

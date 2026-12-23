@@ -238,7 +238,7 @@ def cases(M, S):
         p, x, y, n = on(B, t, u, .0385)
         e = unit(y * 1.0 + x * .45)
         box(M, (p, e, unit(np.cross(n, e)), n), (.046, .015, .010), "deep", CS, .0030, 2, mirror=True)
-        box(M, (p + n * .0078, e, unit(np.cross(n, e)), n), (.034, .0062, .0036), "light", CS, .0012, 1, mirror=True)
+        box(M, (p + n * .0060, e, unit(np.cross(n, e)), n), (.034, .0062, .0036), "light", CS, .0012, 1, mirror=True)
 
 
 def jet(M, S):
@@ -340,7 +340,7 @@ def build_scarab():
         return {"thigh%s.L" % k: leg - low, "shin%s.L" % k: low, HD: (1 - leg) * nod, BD: (1 - leg) * (1 - nod)}
     weigh(sinew, w)
     x, y, z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
-    fly = {"case.L": [(z, 32), (x, 34)], "case.R": [(z, -32), (x, 34)], "jaw.L": [(z, 24)], "jaw.R": [(z, -24)], HD: [(x, -10)]}
+    fly = {"case.L": [(z, -32), (x, 34)], "case.R": [(z, 32), (x, 34)], "jaw.L": [(z, 24)], "jaw.R": [(z, -24)], HD: [(x, -10)]}
     reach = {HD: [(x, 14), (z, 10)], "jaw.L": [(z, -14)], "jaw.R": [(z, 14)]}
     for k, a in (("1", -30), ("2", -10), ("3", 25)):
         for s, q in (("L", 1), ("R", -1)):
