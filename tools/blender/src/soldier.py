@@ -198,21 +198,23 @@ def limb_coords(S, P):
     return out
 
 
-def undersuit(S, mats, voxel=.0165):
-    """Flexible suit. A cloth simulation wrinkles a detailed copy, which is baked down."""
+def undersuit(S, mats, voxel=.0165, spans=None, mat="suit", name="Undersuit", grow=.13, folds=(-.006, .0065), slide=.010, follow=.45, frames=22, bend=.06, inner=.0035, tight_at=None, dress=None, crisp=0, sculpt=None):
+    """Flexible suit. A cloth simulation wrinkles a detailed copy, which is baked down.
+    spans: (surface, from, to, rings, segments, mirrored) of every tube that makes it up.
+    sculpt(coordinates, points): designed folds in metres, laid over the solved ones.
+    crisp: smoothing steps used to take out ballooning, so that only real folds are left.
+    grow: spare cloth, folds: how far folds may sink and rise, follow: how much of that the game mesh keeps."""
     M = Mesh()
-    grid_tube(M, loft(S["torso"], .885, 1.66, 40, 40), "suit", "x")
-    grid_tube(M, loft(S["leg"], .955, .085, 48, 28), "suit", "x", mirror=True)
-    grid_tube(M, loft(S["arm"], -.05, L_ARM + .008, 40, 24), "suit", "x", mirror=True)
-    grid_tube(M, loft(S["lat"], 0, .14, 10, 24), "suit", "x", mirror=True)
-    grid_tube(M, loft(S["glute"], 0, .13, 10, 20), "suit", "x", mirror=True)
+    for k_, a_, b_, n_, sg, mr in spans or (("torso", .885, 1.66, 40, 40, False), ("leg", .955, .085, 48, 28, True), ("arm", -.05, L_ARM + .008, 40, 24, True),
+                                            ("lat", 0, .14, 10, 24, True), ("glute", 0, .13, 10, 20, True)):
+        grid_tube(M, loft(S[k_], a_, b_, n_, sg), mat, "x", mirror=mr)
     low = fuse(M, mats, voxel, 7)
-    low.name = "Undersuit"
+    low.name = name
     unwrap(low, 75)
     select(low)
     bpy.ops.object.duplicate()
     hi = bpy.context.object
-    hi.name = "Undersuit_detail"
+    hi.name = name + "_detail"
     for lv in range(1):
         m = hi.modifiers.new("s", "SUBSURF")
         m.levels = m.render_levels = 1
@@ -225,7 +227,7 @@ def undersuit(S, mats, voxel=.0165):
     bpy.ops.object.duplicate()
     body = bpy.context.object
     m = body.modifiers.new("d", "DISPLACE")
-    m.strength, m.mid_level = -.0035, 0
+    m.strength, m.mid_level = -inner, 0
     bpy.ops.object.modifier_apply(modifier=m.name)
     body.modifiers.new("c", "COLLISION")
     body.collision.thickness_outer = .001
@@ -238,6 +240,8 @@ def undersuit(S, mats, voxel=.0165):
     rib = np.maximum(rib, (z == 0) * np.maximum(smooth(1.215, 1.200, t) * smooth(1.045, 1.055, t), smooth(1.50, 1.53, t)))
     rib = np.maximum(rib, (z == 2) * smooth(.12, .10, t))
     rib = np.maximum(rib, (z == 1) * smooth(L_ARM - .03, L_ARM - .01, t))
+    if tight_at:
+        rib = np.clip(tight_at(t, z, base), 0, 1)
     pin = hi.vertex_groups.new(name="pin")
     tight = hi.vertex_groups.new(name="tight")
     for i, r in enumerate(rib):
@@ -247,25 +251,39 @@ def undersuit(S, mats, voxel=.0165):
     cl = hi.modifiers.new("Cloth", "CLOTH")
     s = cl.settings
     s.vertex_group_mass, s.vertex_group_shrink = "pin", "tight"
-    s.shrink_min, s.shrink_max = -.13, 0.0
+    s.shrink_min, s.shrink_max = -grow, 0.0
     s.quality, s.mass, s.air_damping = 5, .30, 2
     s.tension_stiffness = s.compression_stiffness = 22
-    s.shear_stiffness, s.bending_stiffness = 8, .06
+    s.shear_stiffness, s.bending_stiffness = 8, bend
     s.pin_stiffness = 1.0
     cl.collision_settings.collision_quality, cl.collision_settings.distance_min = 2, .002
-    drape(hi, 22)
+    drape(hi, frames)
     discard(body)
     now = np.array([v.co for v in hi.data.vertices])
     d = now - base
     k = np.sum(d * nrm, 1)
     side = d - nrm * k[:, None]
+    if crisp:
+        e = np.array([q.vertices[:] for q in hi.data.edges])
+        cnt = np.bincount(e.ravel(), minlength=len(k)) + 1e-9
+        f = k.copy()
+        for _ in range(crisp):
+            f = .5 * f + .5 * (np.bincount(e[:, 0], f[e[:, 1]], len(k)) + np.bincount(e[:, 1], f[e[:, 0]], len(k))) / cnt
+        k = k - f
+        near_ = lambda q: (np.bincount(e[:, 0], q[e[:, 1]], len(k)) + np.bincount(e[:, 1], q[e[:, 0]], len(k))) / cnt
+        for _ in range(4):                                              # no ripples finer than thick cloth can make
+            k = .5 * k + .5 * near_(k)
+            side = np.stack([.5 * side[:, c] + .5 * near_(side[:, c]) for c in range(3)], 1)
+        k = np.where(k > 0, folds[1] * np.tanh(1.25 * k / folds[1]), folds[0] * np.tanh(1.25 * k / folds[0]))
     ln = np.linalg.norm(side, axis=1, keepdims=True)
-    side *= np.minimum(1, .010 / (ln + 1e-9))
-    d = side + nrm * np.clip(k, -.006, .0065)[:, None]
+    side *= np.minimum(1, slide / (ln + 1e-9))
+    d = side + nrm * np.clip(k, *folds)[:, None]
     d *= (1 - .85 * rib)[:, None]
+    if sculpt:
+        d += nrm * np.asarray(sculpt(lc, base))[:, None]
     hi.data.vertices.foreach_set("co", (base + d).ravel())
     n = len(low.data.vertices)
-    low.data.vertices.foreach_set("co", (base[:n] + d[:n] * .45).ravel() if len(base) >= n else base.ravel())
+    low.data.vertices.foreach_set("co", (base[:n] + d[:n] * follow).ravel() if len(base) >= n else base.ravel())
     for ob in (low, hi):
         ob.vertex_groups.clear()
         m = len(ob.data.vertices)
@@ -273,6 +291,8 @@ def undersuit(S, mats, voxel=.0165):
             ob.data.attributes.new(nm, "FLOAT", "POINT").data.foreach_set("value", lc[:m, j])
         ob.data.attributes.new("rib", "FLOAT", "POINT").data.foreach_set("value", rib[:m].astype(np.float32))
         ob.data.polygons.foreach_set("use_smooth", [True] * len(ob.data.polygons))
+        if dress:
+            dress(ob, base[:m])
         ob.data.update()
     log("suit wrinkled: max fold %.1f mm" % (1000 * float(np.abs(k).max())))
     return low, hi
@@ -442,7 +462,8 @@ PALETTE = dict(paint=((.60, .575, .515), (.46, .435, .380)), second=((.030, .085
                primer=(.070, .060, .052), streak=(.34, (.17, .130, .092)), grime=1.0, dust=.72, aged=(.70, .66, .58), rust=((.150, .048, .014), (.050, .024, .012)), third=None, chip=((.10, .10, .105), (.36, .36, .37)), wear=0.0, burnt=False,
                glow=(.18, .78, 1.0), visor=((.03, .34, .62), (.42, .92, 1.0), (.05, .42, .66)),
                cloth=((.010, .026, .058), (.026, .056, .102), (.060, .100, .155), (.005, .012, .026), (.014, .018, .028)), cloth_mark=(.44, .42, .36),
-               trim=((.30, .180, .060), (.56, .390, .160)), trim_metal=.35, hem=(1.22, .78))
+               trim=((.30, .180, .060), (.56, .390, .160)), trim_metal=.35, matte=.40, matte2=None, suit_k=1.0, shine=((.50, .50, .51), (.34, .34, .35)), brass=((.24, .135, .045), (.46, .295, .110), (.80, .59, .28)), hem=(1.22, .78), thread=(.40, .32, .20), hidebot=((.020, .017, .015), (.060, .046, .036), (.24, .185, .135), (.13, .100, .070)), cloth_glow=None, sash=None, lining=None,
+               hide=((.046, .021, .010), (.128, .060, .027), (.27, .150, .078), (.33, .215, .130), (.022, .011, .006)))
 
 
 def soldier_materials(**colours):
@@ -458,7 +479,7 @@ def soldier_materials(**colours):
         dust = N.mul(N.step(.80, .02, N.xyz()[2]), N.step(.32, .64, n2))
         return N.math("MULTIPLY", N.mx(N.mul(crev, .82), N.mul(dust, G["dust"])), amt, clamp=True)
 
-    def hard(paint=None, paint2=None, steel=G["steel"], shine=(.50, .50, .51), rough=.40, mark=G["mark"], wear=G["wear"]):
+    def hard(paint=None, paint2=None, steel=G["steel"], shine=G["shine"][0], rough=.40, mark=G["mark"], wear=G["wear"], matte=G["matte"]):
         """One layered armour shader: steel, primer, paint, markings, wear, dirt."""
         def fn(N):
             H, cvx, cav, rim = N.sheet(0)
@@ -516,7 +537,7 @@ def soldier_materials(**colours):
                     inner = N.mix(N.mul(scuff, .85), inner, N.mix(mid, (.20, .195, .19), (.46, .45, .44)))
                 cover = N.mul(N.inv(trim), N.inv(bare))
                 pc = N.mix(N.mul(prim, .92), tone, G["primer"])
-                pr_ = N.lerp(prim, N.add(.40, N.add(N.mul(N.sub(N.noise(17, 5), .5), .42), N.mul(hair, .15))), .70)
+                pr_ = N.lerp(prim, N.add(matte, N.add(N.mul(N.sub(N.noise(17, 5), .5), .42), N.mul(hair, .15))), .70)
                 chipped = N.mul(N.inv(trim), bare)
                 col = N.mix(cover, N.mix(chipped, st, inner), pc)
                 r = N.lerp(cover, N.lerp(chipped, st_r, N.add(.30, N.mul(fine, .22))), pr_)
@@ -584,10 +605,11 @@ def soldier_materials(**colours):
         wv = N.mul(N.math("SINE", N.mul(N.add(x[0], x[2]), 1900)), N.math("SINE", N.mul(N.add(N.sub(x[0], x[2]), N.mul(x[1], .7)), 1900)))
         ridge = N.step(.52, .60, N.geo.outputs["Pointiness"])
         valley = N.step(.49, .43, N.geo.outputs["Pointiness"])
-        col = N.mix(N.step(.35, .65, n1), (.026, .029, .036), (.044, .048, .058))
-        col = N.mix(panel, col, (.017, .018, .022))
-        col = N.mix(rib, col, (.013, .014, .016))
-        col = N.mix(N.mul(ridge, .50), col, (.095, .098, .108))
+        K = lambda *c: tuple(q * G["suit_k"] for q in c)
+        col = N.mix(N.step(.35, .65, n1), K(.026, .029, .036), K(.044, .048, .058))
+        col = N.mix(panel, col, K(.017, .018, .022))
+        col = N.mix(rib, col, K(.013, .014, .016))
+        col = N.mix(N.mul(ridge, .50), col, K(.095, .098, .108))
         col = N.mix(N.mul(valley, .55), col, (.008, .008, .010))
         col = N.mix(N.mul(gr, .8), col, (.005, .005, .006))
         col = N.mix(N.mul(st, .85), col, (.150, .150, .155))
@@ -618,9 +640,9 @@ def soldier_materials(**colours):
         hair, gouge, chip = N.tile(WEAR, .30)
         d = grime(N, 0.0, 1.0)
         scuff = N.mul(N.mx(hair, N.mx(gouge, chip)), N.step(.35, .55, n1))
-        col = N.mix(n1, (.020, .017, .015), (.060, .046, .036))
-        col = N.mix(N.mul(scuff, .8), col, (.24, .185, .135))
-        col = N.mix(N.mul(d, .75), col, (.13, .100, .070))
+        col = N.mix(n1, *G["hidebot"][:2])
+        col = N.mix(N.mul(scuff, .8), col, G["hidebot"][2])
+        col = N.mix(N.mul(d, .75), col, G["hidebot"][3])
         grain = N.voronoi(420, "DISTANCE_TO_EDGE")
         crease = N.step(.57, .67, N.noise(1, 4, .6, N.coords((26, 90, 60)), .6))
         return dict(color=col, rough=N.lerp(scuff, N.add(.44, N.mul(n2, .26)), .8), height=N.add(N.mul(N.step(0, .14, grain), .00022), N.add(N.mul(crease, -.0009), N.mul(scuff, -.0002))), round=0)
@@ -634,11 +656,11 @@ def soldier_materials(**colours):
         edge = N.mx(cvx, N.attr("wear"))
         worn = N.step(.50, .70, N.add(N.mul(edge, .26), N.add(N.mul(n1, .50), N.mul(n2, .22))))
         d = grime(N, cav, .85)
-        col = N.mix(n1, (.046, .021, .010), (.128, .060, .027))
+        col = N.mix(n1, *G["hide"][:2])
         burn = N.mul(N.step(.45, .05, rim), .6)
-        col = N.mix(burn, col, (.022, .011, .006))
-        col = N.mix(N.mul(worn, .70), col, (.27, .150, .078))
-        col = N.mix(N.mul(N.mx(hair, gouge), .55), col, (.33, .215, .130))
+        col = N.mix(burn, col, G["hide"][4])
+        col = N.mix(N.mul(worn, .70), col, G["hide"][2])
+        col = N.mix(N.mul(N.mx(hair, gouge), .55), col, G["hide"][3])
         col = N.mix(N.mul(cut, .7), col, (.012, .007, .004))
         col = N.mix(N.mul(thread, .95), col, N.mix(n2, (.34, .27, .17), (.52, .44, .30)))
         col = N.mix(N.mul(d, .62), col, (.045, .034, .025))
@@ -654,13 +676,13 @@ def soldier_materials(**colours):
         n1 = N.noise(45, 5)
         edge = N.mx(cvx, N.attr("wear"))
         d = grime(N, cav)
-        col = N.mix(N.step(.35, .65, n1), (.24, .135, .045), (.46, .295, .110))
-        col = N.mix(N.math("MULTIPLY", N.mx(N.mul(edge, .8), hair), .8, clamp=True), col, (.80, .59, .28))
+        col = N.mix(N.step(.35, .65, n1), *G["brass"][:2])
+        col = N.mix(N.math("MULTIPLY", N.mx(N.mul(edge, .8), hair), .8, clamp=True), col, G["brass"][2])
         col = N.mix(N.mul(N.step(.55, .72, N.noise(30, 5)), .4), col, (.07, .11, .085))
         col = N.mix(N.mul(N.mx(cut, d), .8), col, (.035, .024, .014))
         return dict(color=col, metal=N.inv(N.mul(N.mx(d, cut), .75)), rough=N.lerp(edge, N.add(.30, N.mul(n1, .34)), .20), height=N.add(N.mul(H, .001), N.mul(N.noise(110, 4), .00012)), round=.0008)
 
-    def cloth(N):
+    def cloth(N, C=G["cloth"]):
         """Heavy wool twill: sun-faded blue, gold-thread border, mud-stained hem."""
         H, cvx, cav, rim = N.sheet(0)
         trim, accent, decal, glow = N.sheet(1)
@@ -672,21 +694,37 @@ def soldier_materials(**colours):
         hem = N.step(*G["hem"], N.add(x[2], N.mul(N.sub(N.noise(16, 5), .5), .34)))
         ridge = N.step(.50, .58, N.geo.outputs["Pointiness"])
         valley = N.step(.50, .42, N.geo.outputs["Pointiness"])
-        col = N.mix(fade, *G["cloth"][:2])
-        col = N.mix(N.mul(ridge, .40), col, G["cloth"][2])
-        col = N.mix(N.mul(valley, .45), col, G["cloth"][3])
-        col = N.mix(N.mul(stain, .45), col, G["cloth"][4])
+        col = N.mix(fade, *C[:2])
+        col = N.mix(N.mul(ridge, .40), col, C[2])
+        col = N.mix(N.mul(valley, .45), col, C[3])
+        col = N.mix(N.mul(stain, .45), col, C[4])
         col = N.mix(N.mul(decal, N.mul(N.step(.30, .56, N.noise(24, 6, .65)), .78)), col, G["cloth_mark"])
         gold = N.mul(accent, N.step(.26, .44, N.noise(38, 5, .65)))
         col = N.mix(N.mul(gold, .92), col, N.mix(n2, *G["trim"]))
-        col = N.mix(N.mul(thread, .8), col, (.40, .32, .20))
+        col = N.mix(N.mul(thread, .8), col, G["thread"])
         col = N.mix(N.mul(hem, .62), col, (.046, .035, .025))
         col = N.mix(N.mul(fray, .45), col, (.105, .110, .120))
         uv = N.n("ShaderNodeUVMap", uv_map="Detail").outputs[0]
         sx = N.xyz(uv)
         tw = N.math("SINE", N.add(N.mul(sx[0], 4096 * .9), N.mul(sx[1], 2600)))
         h = N.add(N.mul(H, .001), N.add(N.mul(tw, .00012), N.mul(N.noise(130, 4), .00045)))
-        return dict(color=col, metal=N.mul(gold, G["trim_metal"]), rough=N.lerp(gold, .93, .52), height=h, alpha=N.inv(gone), round=0)
+        out = dict(color=col, metal=N.mul(gold, G["trim_metal"]), rough=N.lerp(gold, .93, .52), height=h, alpha=N.inv(gone), round=0)
+        if G["cloth_glow"]:                                             # conductive thread that carries light
+            out.update(emit=N.mix(glow, (0, 0, 0), G["cloth_glow"]), power=5.0)
+        return out
+
+    def lining(N):
+        """Worn silk with a small woven diamond figure."""
+        x = N.xyz(N.n("ShaderNodeUVMap", uv_map="Detail").outputs[0])
+        k = 4096 / CANVASES.res * math.pi / .016
+        u, v = N.mul(x[0], k), N.mul(N.mul(x[1], k), N.n("ShaderNodeValue", name="SHEET_RATIO").outputs[0])
+        fig = N.mul(N.math("SINE", N.add(u, v)), N.math("SINE", N.sub(u, v)))
+        fig = N.mul(N.step(.30, .52, N.math("ABSOLUTE", fig)), N.step(.30, .55, N.noise(18, 5, .6)))
+        fold = N.step(.50, .42, N.geo.outputs["Pointiness"])
+        a, b, c = G["lining"]
+        col = N.mix(N.mul(fig, .7), N.mix(N.step(.35, .70, N.noise(6, 5)), a, b), c)
+        col = N.mix(N.mul(fold, .5), col, tuple(q * .4 for q in a))
+        return dict(alpha=N.inv(N.sheet(2)[3]), color=N.mix(N.mul(grime(N), .4), col, (.045, .036, .028)), rough=N.lerp(fig, .62, .40), height=N.add(N.mul(fig, .00010), N.mul(N.noise(90, 4), .0003)), round=0)
 
     def rubber(N):
         d = grime(N)
@@ -707,22 +745,26 @@ def soldier_materials(**colours):
     A, B = "hard", "soft"
     mats = {
         "enamel": material("Enamel", hard(*G["paint"]), A),
-        "blue": material("SecondPaint", hard(*G["second"], mark=G["mark2"]), A),
+        "blue": material("SecondPaint", hard(*G["second"], mark=G["mark2"], matte=G["matte2"] or G["matte"]), A),
         "gun": material("Gunmetal", hard(), A),
-        "dark": material("DarkSteel", hard(steel=G["dark"], shine=(.34, .34, .35), rough=.46), A),
+        "dark": material("DarkSteel", hard(steel=G["dark"], shine=G["shine"][1], rough=.46), A),
         "brass": material("Brass", brass, A),
         "visor": material("VisorGlow", visor, A),
         "light": material("LightGlow", glow(G["glow"]), A),
         "suit": material("Undersuit", suit, B), "glove": material("Glove", glove, B), "boot": material("BootLeather", boot, B),
         "leather": material("Leather", leather, B), "rubber": material("SoleRubber", rubber, B), "hose": material("Hose", hose, B),
         "cloth": material("CapeCloth", cloth, "cape")}
+    if G["sash"]:
+        mats["sash"] = material("SashCloth", lambda N: cloth(N, G["sash"]), "cape")
+    if G["lining"]:
+        mats["lining"] = material("Lining", lining, "cape")
     if G["third"]:
         mats["third"] = material("ThirdPaint", hard(*G["third"], wear=G["wear"] + .034), A)
     return mats
 
 
 # ------------------------------------------------------------------- cloth ---
-def cloth_proxy(parts, voxel=.018, push=.007):
+def cloth_proxy(parts, voxel=.018, push=.007, gap=.006):
     """One sealed, slightly swollen copy of the body for cloth to fall on."""
     bm = bmesh.new()
     for o in parts:
@@ -740,13 +782,14 @@ def cloth_proxy(parts, voxel=.018, push=.007):
     m.strength, m.mid_level = push, 0
     bpy.ops.object.modifier_apply(modifier=m.name)
     proxy.modifiers.new("c", "COLLISION")
-    proxy.collision.thickness_outer = .006
+    proxy.collision.thickness_outer = gap
     proxy.collision.cloth_friction = 2
     return proxy
 
 
-def hang_cloth(grid, frames=45, bending=.5, mass=.40):
-    """Drape a (rows, columns, 3) sheet pinned along its first row."""
+def hang_cloth(grid, frames=45, bending=.5, mass=.40, pins=None, grow=0.0, near=.005):
+    """Drape a (rows, columns, 3) sheet pinned along its first row, or by `pins`,
+    a (rows, columns) array of 0-1. grow: spare cloth that has to fold away."""
     nv, nu = grid.shape[:2]
     faces = [[j * nu + i, j * nu + i + 1, (j + 1) * nu + i + 1, (j + 1) * nu + i] for j in range(nv - 1) for i in range(nu - 1)]
     me = bpy.data.meshes.new("ClothSim")
@@ -754,8 +797,13 @@ def hang_cloth(grid, frames=45, bending=.5, mass=.40):
     ob = bpy.data.objects.new("ClothSim", me)
     bpy.context.scene.collection.objects.link(ob)
     pin = ob.vertex_groups.new(name="pin")
-    pin.add(list(range(nu)), 1.0, "REPLACE")
-    pin.add(list(range(nu, 3 * nu)), .5, "REPLACE")
+    if pins is None:
+        pin.add(list(range(nu)), 1.0, "REPLACE")
+        pin.add(list(range(nu, 3 * nu)), .5, "REPLACE")
+    else:
+        for i, w in enumerate(np.asarray(pins).ravel()):
+            if w > 0:
+                pin.add([i], float(w), "REPLACE")
     select(ob)
     cl = ob.modifiers.new("Cloth", "CLOTH")
     s, c = cl.settings, cl.collision_settings
@@ -764,7 +812,9 @@ def hang_cloth(grid, frames=45, bending=.5, mass=.40):
     s.tension_stiffness = s.compression_stiffness = 20
     s.shear_stiffness, s.bending_stiffness = 6, bending
     s.tension_damping = s.compression_damping = 6
-    c.collision_quality, c.distance_min = 2, .005
+    if grow:
+        s.shrink_min = -grow
+    c.collision_quality, c.distance_min = 2, near
     c.use_self_collision, c.self_distance_min = True, .004
     drape(ob, frames)
     P = np.array([v.co for v in me.vertices]).reshape(nv, nu, 3)
@@ -805,6 +855,174 @@ def cloth_sheet(Ms, P, lengths, W, H, art, holes, weights, mat="cloth"):
         mp = {k: n for n, k in enumerate(used)}
         M.add([Q[k] for k in used], [[mp[k] for k in f] for f in F], [[uv[k] for k in f] for f in F], mat, [ws[k] for k in used], None, False,
               ((can, can), [[px[k] for k in f] for f in F]) if can is not None else None)
+
+
+def cloth_panel(Ms, P, flat, art, weights, mat="cloth", lining=None, thick=.0032, centre=(0, 0, 1.2), sewn=False, inside=.62, holes=None, settle=4):
+    """A tailored panel with its own lining and turned edge, for two collectors: Ms[0] half density, Ms[1] full.
+    P: draped (rows, columns, 3). flat: the same grid laid out as a paper pattern, (rows, columns, 2) in metres.
+    art(canvas) gets canvas.edge[name] = (distance, run) for top, hem, first, last.
+    holes(run along the hem, distance from the hem) > 0 = torn away, cloth and lining alike.
+    settle: how far the lining smooths out the folds; low for deep pleats.
+    sewn: the last row is folded in half and stitched to itself, like the back of a hood."""
+    nv, nu = P.shape[:2]
+    P = P.copy()
+    if sewn:
+        P[-1] = (P[-1] + P[-1][::-1] * vec(-1, 1, 1)) / 2
+        P[-1, :, 0] = 0
+    lo, hi_ = flat.reshape(-1, 2).min(0), flat.reshape(-1, 2).max(0)
+    W, H = hi_ - lo
+    q = flat - (lo + hi_) / 2
+    can = None
+    if CANVASES.on:
+        b, a = CANVASES._grid(W, H)
+        X, Y = np.meshgrid((b - .5) * W, (a - .5) * H)
+        ring = np.concatenate([q[0], q[1:, -1], q[-1, :-1][::-1], q[1:-1, 0][::-1]])
+        c = Canvas(X, Y, _thin(np.vstack([ring, ring[:1]]), .0004)[:-1], 1, 41)
+        c.edge = {n: _seg_dist(c.x, c.y, _thin(e, .0004)) for n, e in (("top", q[0]), ("hem", q[-1]), ("first", q[:, 0]), ("last", q[:, -1]))}
+
+        def tear(d):
+            art(d)
+            if holes:
+                d.hem = d.edge["hem"][0]
+                fray(d, holes(d.edge["hem"][1], d.hem))
+        can = CANVASES._put(c, tear)
+    gone = np.full((nv, nu), -1.0)
+    if holes:
+        cum = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(q[-1], axis=0), axis=1))])
+        gone = holes(np.repeat(cum[None, :], nv, 0), np.linalg.norm(q[-1][None] - q, axis=2))
+    N = np.cross(np.gradient(P, axis=0), np.gradient(P, axis=1))
+    N /= np.linalg.norm(N, axis=2, keepdims=True) + 1e-12
+    if np.sum(N * (P - vec(*centre))) < 0:
+        N = -N
+    if sewn:
+        N[-1] = unit(P[-1].mean(0) - vec(*centre))
+    def calm(a):
+        for _ in range(settle):
+            a = np.pad(a, ((1, 1), (1, 1), (0, 0)), mode="edge")
+            a = (a[:-2] + 2 * a[1:-1] + a[2:]) / 4
+            a = (a[:, :-2] + 2 * a[:, 1:-1] + a[:, 2:]) / 4
+        return a
+    Nc = calm(N)
+    Nc /= np.linalg.norm(Nc, axis=2, keepdims=True) + 1e-12
+    L = calm(P) - Nc * thick
+    L -= N * np.maximum(0, .8 * thick - np.sum((P - L) * N, axis=2, keepdims=True))
+    e = np.zeros((nv, nu, 1))
+    e[0], e[-1], e[:, 0], e[:, -1] = 1, 1, 1, 1                         # at the rim it stays one thickness behind the cloth
+    L = L * (1 - e) + (P - N * thick) * e
+    flip = np.dot(np.cross(P[1, 0] - P[0, 0], P[0, 1] - P[0, 0]), N[0, 0]) > 0
+    for step, M in ((2, Ms[0]), (1, Ms[1])):
+        I, J = list(range(0, nu, step)), list(range(0, nv, step))
+        w, h = len(I), len(J)
+        pt = [P[j, i] for j in J for i in I]
+        ln_ = [L[j, i] for j in J for i in I]
+        uv = [q[j, i] for j in J for i in I]
+        px = [CANVASES.pixel(u[0] + W / 2, u[1] + H / 2, W, H) for u in uv]
+        ws = [weights(P[j, i], j / (nv - 1), i / (nu - 1)) for j in J for i in I]
+        same = list(range(w * h))
+        if sewn:
+            for i in range(w):
+                same[(h - 1) * w + i] = (h - 1) * w + min(i, w - 1 - i)
+        cells = [[j * w + i, (j + 1) * w + i, (j + 1) * w + i + 1, j * w + i + 1] for j in range(h - 1) for i in range(w - 1)]
+        if not flip:
+            cells = [f[::-1] for f in cells]
+        k = w * h
+        lost = [gone[j, i] >= .004 for j in J for i in I]
+        cells = [f for f in cells if not all(lost[i] for i in f)]
+        tie = lambda fs: ((can, can), [[px[i % k] for i in f] for f in fs]) if can is not None else None
+
+        def put(faces, uvs, name, V=None):
+            """Add faces with their own compact vertex list."""
+            real = [[same[i % k] + (k if i >= k else 0) for i in f] for f in faces]
+            used = sorted({i for f in real for i in f})
+            mp = {i: n for n, i in enumerate(used)}
+            M.add([pt[i] if i < k else ln_[i - k] for i in used], [[mp[i] for i in f] for f in real], uvs, name, [ws[i % k] for i in used], None, False, tie(faces))
+
+        out_f, out_uv = list(cells), [[tuple(uv[i]) for i in f] for f in cells]
+        if lining:
+            # the turned edge runs all the way round and joins cloth to lining
+            loop = [i for i in range(w)] + [j * w + w - 1 for j in range(1, h)]
+            loop += ([] if sewn else [(h - 1) * w + i for i in range(w - 2, -1, -1)] + [j * w for j in range(h - 2, 0, -1)])
+            if sewn:
+                loop = [j * w for j in range(h - 1, 0, -1)] + loop
+            mid = np.mean(uv, axis=0)
+            pairs = list(zip(loop, loop[1:] + ([] if sewn else loop[:1])))
+            for a_, b_ in pairs:
+                if lost[a_] and lost[b_]:
+                    continue
+                e = np.array([uv[b_][1] - uv[a_][1], uv[a_][0] - uv[b_][0]])
+                e = e / (np.linalg.norm(e) + 1e-9) * thick
+                if e @ (uv[a_] - mid) < 0:
+                    e = -e
+                out_f.append([a_, b_, b_ + k, a_ + k])
+                out_uv.append([tuple(uv[a_]), tuple(uv[b_]), tuple(uv[b_] + e), tuple(uv[a_] + e)])
+            # wind every edge strip opposite to the face it borders
+            run = {(f[n], f[(n + 1) % 4]) for f in cells for n in range(4)}
+            for n in range(len(cells), len(out_f)):
+                f = out_f[n]
+                if (f[0], f[1]) in run:
+                    out_f[n], out_uv[n] = f[::-1], out_uv[n][::-1]
+        put(out_f, out_uv, mat)
+        if lining:
+            back = [[i + k for i in reversed(f)] for f in cells]
+            put(back, [[(-uv[i - k][0] * inside + 3, uv[i - k][1] * inside) for i in f] for f in back], lining)
+
+
+def pattern(rows, columns, neck, angle, length):
+    """Flared pattern piece: part of a ring, `neck` metres along the top edge, opening by `angle` radians.
+    length(a): metres from top to hem at 0-1 across."""
+    r0 = neck / angle
+    out = np.zeros((rows, columns, 2))
+    for i in range(columns):
+        a = i / (columns - 1)
+        q = (a - .5) * angle
+        for j in range(rows):
+            r = r0 + length(a) * j / (rows - 1)
+            out[j, i] = r * math.sin(q), r0 - r * math.cos(q)
+    return out
+
+
+def lay_cloth(proxy, starts, dirs, lengths, rows, off=.006, bend=.030):
+    """Start shape for draping: every column walks out from the neckline, hugging the body
+    where there is one and falling where there is none."""
+    from mathutils.bvhtree import BVHTree
+    T = BVHTree.FromPolygons([v.co[:] for v in proxy.data.vertices], [p.vertices[:] for p in proxy.data.polygons])
+    G = np.zeros((rows, len(starts), 3))
+    for i, (p, d) in enumerate(zip(starts, dirs)):
+        p, d = np.asarray(p, float), unit(d)
+        step = lengths[i] / (rows - 1)
+        for j in range(rows):
+            G[j, i] = p
+            q = p + unit(d + vec(0, 0, -1) * step / bend) * step
+            loc, n, _, dist = T.find_nearest(Vector(q))
+            if loc is not None and float((Vector(q) - loc).dot(n)) < off:
+                q = np.array(loc + n * off)
+            d = unit(q - p)
+            p = p + d * step
+    return G
+
+
+def ease_cloth(P, proxy, weight, steps=10, off=.005, keep=1):
+    """Press out creases too small for heavy cloth, then lift it clear of what it lies on.
+    weight: 0-1 per point; the first `keep` rows stay where they were sewn."""
+    from mathutils.bvhtree import BVHTree
+    T = BVHTree.FromPolygons([v.co[:] for v in proxy.data.vertices], [p.vertices[:] for p in proxy.data.polygons])
+    P = P.copy()
+    w = np.broadcast_to(np.asarray(weight, float), P.shape[:2]).copy()
+    w[:keep] = 0
+    for _ in range(steps):
+        A = np.concatenate([2 * P[:1] - P[1:2], P, 2 * P[-1:] - P[-2:-1]], 0)
+        A = np.concatenate([2 * A[:, :1] - A[:, 1:2], A, 2 * A[:, -1:] - A[:, -2:-1]], 1)
+        m = (A[:-2, 1:-1] + A[2:, 1:-1] + A[1:-1, :-2] + A[1:-1, 2:]) / 4
+        P += (m - P) * (.6 * w)[..., None]
+    for j in range(P.shape[0]):
+        for i in range(P.shape[1]):
+            if w[j, i] > 0:
+                loc, n, _, dist = T.find_nearest(Vector(P[j, i]))
+                if loc is not None and dist < .04:
+                    s = float((Vector(P[j, i]) - loc).dot(n))
+                    if s < off:
+                        P[j, i] += np.array(n) * (off - s)
+    return P
 
 
 def fray(d, holes):
@@ -908,6 +1126,8 @@ def _pose_set():
 def _bone_parent(n, names):
     """Plain body hierarchy for the deform bones (Rigify's own chain runs through control bones)."""
     b, s = (n[4:-2], n[-2:]) if n.endswith((".L", ".R")) else (n[4:], "")
+    if b.startswith("cape"):
+        return "DEF-spine.003" if b.endswith(".01") else "DEF-%s.0%d" % (b[:-3], int(b[-1]) - 1)
     if s == "" and ".L.0" in b or ".R.0" in b:                          # second half of a limb
         return n[:-4]
     if b.startswith("spine."):
@@ -959,9 +1179,9 @@ def posed(rig, obs, pose):
     return out
 
 
-def cull_hidden(rig, obs, swing=(), rays=56, grow=1):
+def cull_hidden(rig, obs, swing=(), rays=56, grow=1, whole=()):
     """Delete faces that nobody can ever see, in any test pose. swing: names of loose
-    cloth, which is never trimmed and never counts as cover."""
+    cloth, which is never trimmed and never counts as cover. whole: covers, but stays whole."""
     from mathutils.bvhtree import BVHTree
     import bmesh
     obs = [o for o in obs if not any(k in o.name for k in swing)]
@@ -992,6 +1212,8 @@ def cull_hidden(rig, obs, swing=(), rays=56, grow=1):
         k = len(o.data.polygons)
         keep = seen[start:start + k].copy()
         start += k
+        if any(q in o.name for q in whole):
+            continue
         polys = [list(p.vertices) for p in o.data.polygons]
         for _ in range(grow):                           # a safety border round everything visible
             v = np.zeros(len(o.data.vertices), bool)
@@ -1013,7 +1235,7 @@ def finish(R, out_dir, tex):
     os.makedirs(out_dir, exist_ok=True)
     rig, obs = R["rig"], []
     if R.get("cull"):
-        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"])
+        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()))
     for name, parts in R["sets"].items():
         pack_uvs([o for o, _ in parts], .0018)
         cutout = name.endswith(("cape", "tabard", "cloth"))

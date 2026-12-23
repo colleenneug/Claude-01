@@ -489,6 +489,8 @@ class Canvases:
             for n in m.node_tree.nodes:
                 if n.name.startswith("SCULPT_"):
                     n.image = sheets[int(n.name[7])]
+                elif n.name == "SHEET_RATIO":
+                    n.outputs[0].default_value = H / W
         ox = np.array([pos[i][0] for i in range(len(self.items))] + [8.0])
         oy = np.array([pos[i][1] for i in range(len(self.items))] + [8.0])
         for ob in objects:
