@@ -239,16 +239,17 @@ def head(M, S):
     def gaze(d):
         """Eyes: a hot slit under the brow, brightest toward the nose."""
         x, v = d.x / (d.w / 2) * d.side, d.y / (d.t / 2)
-        g = np.exp(-((v + .05) / .60) ** 4) * (.34 + .66 * np.exp(-((x + .30) / .55) ** 2))
+        g = np.exp(-((v + .05) / .62) ** 4) * (.16 + .72 * np.exp(-((x + .30) / .40) ** 2))
         d._mask("glow", g * np.clip(d.rim / .0024, 0, 1))
         d._mask("accent", np.exp(-(v / .30) ** 2 - ((x + .30) / .36) ** 2))
-    plate(M, H, (1.660, 1.694), (13, 57), -.0060, .003, "eye", HD, bev=.0009, step=.014, lip=.002, mirror=True, sided=True, T0=[(0, 1.657), (1, 1.668)], T1=[(0, 1.677), (.35, 1.688), (1, 1.697)], art=gaze)
+    plate(M, H, (1.660, 1.694), (9, 56), -.0060, .003, "eye", HD, bev=.0009, step=.014, lip=.002, mirror=True, sided=True, T0=[(0, 1.655), (1, 1.671)], T1=[(0, 1.668), (.30, 1.680), (1, 1.697)], art=gaze)
     # muzzle: a furnace door of its own, breathing between the bars
     plate(M, H, (1.578, 1.648), (-33, 33), -.0070, .003, "eye", HD, bev=.0009, step=.018, lip=.002, art=lambda d: d._mask("glow", (.025 + .26 * np.exp(-((d.y + d.t * .26) / (d.t * .20)) ** 2) * np.exp(-(d.x / (d.w * .34)) ** 2)) * np.clip(d.rim / .004, 0, 1)))
-    for k in range(6):
-        u = -27.5 + 11 * k
+    for k in range(7):
+        x_ = (k - 3) * .0235
+        u = math.degrees(math.asin(min(.98, (abs(x_) / .116) ** 2.3))) * (1 if x_ > 0 else -1)
         p, x, y, n = on(H, 1.612, u, .004)
-        horn(M, [(0, tuple(H.P(1.570, u * 1.08) + n * .012), .0052, .0090, .0110), (.5, tuple(p + n * .020), .0058, .0100, .0130), (1, tuple(H.P(1.654, u * .92) + n * .010), .0052, .0090, .0110)], "steel", HD, 8, 7, front=tuple(n), sharp=2.0)
+        horn(M, [(0, tuple(H.P(1.574, u * 1.08) + n * .016), .0052, .0090, .0110), (.5, tuple(p + n * .020), .0058, .0100, .0130), (1, tuple(H.P(1.654, u * .92) + n * .010), .0052, .0090, .0110)], "steel", HD, 8, 7, front=tuple(n), sharp=2.0)
     # jaw with four digging teeth, chin hung forward
     plate(M, H, (1.536, 1.590), (-80, 80), .0040, .024, RUST, HD, bev=.0056, step=.020, lip=.012, T0=[(0, 1.566), (.24, 1.552), (.36, 1.536), (.64, 1.536), (.76, 1.552), (1, 1.566)], T1=[(0, 1.630), (.18, 1.622), (.30, 1.588), (.70, 1.588), (.82, 1.622), (1, 1.630)],
           h=lambda a, b: .014 * float(smooth(.28, .38, b) * smooth(.72, .62, b)), art=art_dig(.0084, .0040, 0, .0040, cuts=[[(-.40, 1), (-.40, -1)], [(.40, 1), (.40, -1)]], soot=[(0, .3, .040)]))
@@ -323,6 +324,8 @@ def torso_armour(M, S):
                                 songs=[dict(pts=[(-.10, -.84), (.24, -.56), (.70, -.52)], lines=5, gap=.0090, notes=8, lit=3)] if d.side > 0 else [dict(pts=[(-.60, .72), (.1, .60), (.72, .40)], lines=5, gap=.0090, notes=8, lit=3)],
                                 soot=[(-.62, -.10, .130)] if d.side > 0 else [(-.50, -.15, .170), (.45, -.45, .080)], welds=[[(.42, 1), (.36, .40), (.62, -.02)]] if d.side < 0 else [[(1, -.50), (.60, -.40)]],
                                 cracks=[((-.70, .20), 30, .190, .0034, 9)] if d.side < 0 else [((-.76, -.52), -18, .110, .0026, 6)], gouges=3)(d))
+    plate(M, C, (1.300, 1.470), (30, 70), .0600, .017, BROWN, CH, bev=.0066, step=.036, lip=.014, mirror=True, sided=True, T0=[(0, 1.330), (.4, 1.300), (1, 1.340)], T1=[(0, 1.440), (.3, 1.470), (1, 1.440)], U0=[(0, 38), (.4, 31), (1, 34)], U1=[(0, 58), (.5, 70), (1, 62)],
+          art=lambda d: art_dig(.0110, .0054, 0, .0066, slots=[(.10, -.30, .070, .046, 5, 0)] if d.side > 0 else (), songs=[dict(pts=[(-.7, .30), (0, .50), (.7, .30)], lines=4, gap=.0070, notes=6, lit=2)], welds=[[(-.2, 1), (-.1, .3), (-.4, -1)]] if d.side < 0 else (), gouges=2)(d))
     # stepped slabs over the breast: bronze yoke, then the gorget
     plate(M, C, (1.500, 1.592), (-66, 66), .0300, .024, "bronze", CH, bev=.0078, step=.034, lip=.014, T0=[(0, 1.508), (.25, 1.528), (.42, 1.546), (.58, 1.546), (.75, 1.528), (1, 1.508)], T1=[(0, 1.556), (.25, 1.584), (.75, 1.584), (1, 1.556)], h=lambda a, b: .012 * a,
           art=art_shell(.0120, .0056, 0, songs=[dict(pts=[(-.86, -.1), (-.5, .2), (-.18, .1)], lines=4, gap=.0070, notes=6, lit=2), dict(pts=[(.18, .1), (.5, .2), (.86, -.1)], lines=4, gap=.0070, notes=6, lit=1)], more=lambda d: d.bolts(.0200, .0062)))
@@ -350,6 +353,12 @@ def torso_armour(M, S):
     # back plates under the hump
     plate(M, C, (1.130, 1.440), (126, 178), .0060, .020, RUST, CH, bev=.0066, step=.046, lip=.016, mirror=True, sided=True, T0=[(0, 1.200), (.5, 1.140), (1, 1.130)], U0=[(0, 140), (.4, 126), (1, 130)],
           art=lambda d: art_dig(.0140, .0064, .032, .0064, cuts=[[(-1, .1), (0, .1), (.3, -.2), (1, -.2)]], soot=[(.4, .5, .120)], cracks=[((.7, -.3), 170, .130, .0026, 6)] if d.side > 0 else ())(d))
+
+    # shoulder-blade radiators either side of the hump
+    plate(M, C, (1.425, 1.600), (100, 164), .0040, .022, BROWN, CH, bev=.0066, step=.040, lip=.014, mirror=True, T0=[(0, 1.452), (.5, 1.428), (1, 1.440)], T1=[(0, 1.540), (.4, 1.592), (1, 1.600)], art=art_dig(.0130, .0060, .032, .0060, slots=[(-.10, 0, .110, .074, 6, 0)], gouges=1))
+    for k in range(4):
+        p, x, y, n = on(C, 1.462 + .030 * k, 122, .030)
+        box(M, (p, x, y, n), (.120 - .010 * k, .0100, .034), GUN, CH, .0034, 1, mirror=True)
 
 
 def hump(M, S):
@@ -649,6 +658,9 @@ def legs(M, S):
     plate(M, Q, (.600, .846), (-62, 64), .0170, .026, RUST, TH, bev=.0080, step=.044, lip=.018, mirror=True, sided=True, eb=(.5,), T0=[(0, .690), (.24, .636), (.36, .602), (.64, .602), (.78, .636), (1, .690)], U0=[(0, -42), (.25, -62), (1, -58)], U1=[(0, 46), (.25, 66), (1, 62)], h=lambda a, b: slab(.018, .2, .22)["h"](a, b) + .006 * max(0, 1 - abs(2 * b - 1) / .3),
           art=lambda d: art_dig(.0160, .0072, .032, .0070, step=.028, cuts=[[(-.40, 1), (-.40, -.20), (-.16, -.46), (1, -.46)]], songs=[dict(pts=[(-.70, -.70), (-.1, -.62), (.6, -.74)], lines=4, gap=.0080, notes=7, lit=2)] if d.side < 0 else (), soot=[(.42, .10, .120)] if d.side > 0 else [(-.50, .30, .090)],
                                 cracks=[((-.9, .4), -40, .160, .0028, 8)] if d.side > 0 else (), gouges=2)(d))
+    plate(M, Q, (.690, .800), (-34, 38), .0520, .015, BROWN, TH, bev=.0062, step=.040, lip=.012, mirror=True, sided=True, T0=[(0, .720), (.3, .690), (.7, .690), (1, .720)], U0=[(0, -20), (.4, -34), (1, -34)], U1=[(0, 24), (.4, 38), (1, 38)],
+          art=lambda d: art_dig(.0100, .0050, 0, .0064, slots=[(0, 0, .084, .034, 3, 0)] if d.side > 0 else (), songs=[dict(pts=[(-.7, 0), (0, .24), (.7, 0)], lines=4, gap=.0070, notes=6, lit=3)] if d.side < 0 else (), gouges=1)(d))
+    plate(M, Q, (.584, .640), (-46, 50), .0100, .016, "bronze", TH, bev=.0056, step=.040, lip=.012, mirror=True, T0=[(0, .640), (.30, .592), (.70, .592), (1, .640)], T1=[(0, .690), (.30, .634), (.70, .634), (1, .690)], art=art_shell(.0090, .0046, more=lambda d: d.bolts(.0130, .0052)))
     plate(M, Q, (.640, .860), (74, 128), .0180, .018, BROWN, TH, bev=.0062, step=.046, lip=.014, mirror=True, art=art_dig(.0120, .0056, 0, .0062, slots=[(0, .1, .064, .120, 8, 0)]))
     plate(M, Q, (.580, .834), (136, 276), -.004, .017, DARK, TH, bev=.0060, step=.058, lip=.014, mirror=True, T0=[(0, .640), (.3, .690), (.7, .690), (1, .640)], art=art_dig(.0140, .0064, .034, .0056))
     # knee: the biggest pin on the machine
@@ -671,14 +683,32 @@ def legs(M, S):
     lathe(M, [(.0865, .060), (.0915, .063), (.0915, .074), (.0865, .077)], top, d, "light", SHN, 30, True, wear=False, caps=(False, False))
     lathe(M, [(.0560, .150), (.0560, .336)], top, d, "steel", SHN, 26, True, caps=(False, False))
     for x_ in (-.112, .112):
-        ram(M, c(.470, x_, .030), c(.118, x_ * .82, .030), .0290, SHN, FT, .56, True, side=X_, lit=x_ > 0)
+        ram(M, c(.470, x_, .030), c(.118, x_ * .82, .030), .0300, SHN, FT, .60, True, side=X_, lit=x_ > 0)
     for x_ in (-.060, .060):                                              # calf rams from the thigh
         ram(M, Q.P(.700, 180) + vec(x_, .030, 0), c(.230, x_, .120), .0240, TH, SHN, .58, True, side=X_)
+    shin_cuffs(M, S)
+    shin_keel(M, S)
     plate(M, c_plate(c, .115), (.190, .330), (-60, 60), .000, .022, BROWN, SHN, bev=.0066, step=.044, lip=.014, mirror=True, art=art_dig(.0120, .0056, .030, .0056, slots=[(0, 0, .080, .070, 6, 0)]))
-    plate(M, G, (.170, .478), (-66, 66), .000, .020, GUN, SHN, bev=.0066, step=.058, lip=.016, mirror=True, back=True, T0=[(0, .230), (.30, .188), (.70, .188), (1, .230)], T1=[(0, .420), (.28, .440), (.40, .468), (.60, .468), (.72, .440), (1, .420)], art=art_dig(.0150, .0066, .034, 0))
-    plate(M, G, (.178, .462), (-50, 50), .0180, .028, RUST, SHN, bev=.0086, step=.046, lip=.018, mirror=True, sided=True, eb=(.5,), T0=[(0, .250), (.22, .204), (.5, .160), (.78, .204), (1, .250)], T1=[(0, .420), (.22, .456), (.78, .456), (1, .420)], h=lambda a, b: slab(.014, .2, .2)["h"](a, b) + .016 * max(0, 1 - abs(2 * b - 1) / .34),
+    plate(M, G, (.200, .478), (-60, 60), .000, .020, GUN, SHN, bev=.0066, step=.058, lip=.016, mirror=True, back=True, T0=[(0, .330), (.30, .232), (.70, .232), (1, .330)], T1=[(0, .420), (.28, .440), (.40, .468), (.60, .468), (.72, .440), (1, .420)], art=art_dig(.0150, .0066, .034, 0))
+    plate(M, G, (.178, .462), (-50, 50), .0180, .028, RUST, SHN, bev=.0086, step=.046, lip=.018, mirror=True, sided=True, eb=(.5,), T0=[(0, .350), (.22, .262), (.5, .172), (.78, .262), (1, .350)], T1=[(0, .420), (.22, .456), (.78, .456), (1, .420)], h=lambda a, b: slab(.014, .2, .2)["h"](a, b) + .016 * max(0, 1 - abs(2 * b - 1) / .34),
           art=lambda d: art_dig(.0165, .0074, .032, .0074, step=.030, bars=[(0, -.70, 1.0, .15, .0400)], cuts=[[(-1, .52), (-.4, .52), (-.25, .40), (.25, .40), (.4, .52), (1, .52)]], songs=[dict(pts=[(-.6, .0), (0, .22), (.6, .0)], lines=5, gap=.0090, notes=8, lit=3)] if d.side > 0 else (), soot=[(.4, .3, .120)] if d.side > 0 else [(-.3, -.2, .100)],
                                 welds=[[(-1, .15), (-.4, .22), (-.1, -.10)]] if d.side < 0 else (), cracks=[((.9, .1), 190, .140, .0028, 7)] if d.side < 0 else [((-.8, -.3), 50, .090, .0022, 5)], gouges=3)(d))
+
+
+def shin_keel(M, S):
+    """Plough blade down the front of each shin."""
+    G = S["greave"]
+    plate(M, G, (.205, .438), (-26, 26), .0500, .020, BROWN, SHN, bev=.0066, step=.036, lip=.012, mirror=True, sided=True, eb=(.5,), T0=[(0, .300), (.5, .205), (1, .300)], T1=[(0, .418), (.3, .438), (.7, .438), (1, .418)], h=ridge(.020, .7),
+          art=lambda d: art_dig(.0100, .0052, 0, .0064, slots=[(-.42, .40, .030, .050, 4, 0), (.42, .40, .030, .050, 4, 0)], gouges=2)(d))
+
+
+def shin_cuffs(M, S):
+    """Bronze clamps that tie the guard and the outriders to the column."""
+    for z, w in ((.408, .150), (.262, .138)):
+        c = vec(.122 + stance(z), .022, z)
+        box(M, (c, X_, Y_, Z_), (w * 2, .074, .040), "bronze", SHN, .0080, 2, cuts=2, mirror=True)
+        for s in (-1, 1):
+            lathe(M, [(.030, -.026), (.036, -.022), (.036, .022), (.030, .026)], c + vec(s * .112, .008, 0), Z_, GUN, SHN, 18, True)
 
 
 def c_plate(c, r):
@@ -736,6 +766,7 @@ def colossus_materials():
 
 def build_colossus():
     new_scene("Colossus")
+    CANVASES.res = float(os.environ.get("KIT_RES", 2400))               # finer sculpting to suit 4K textures
     CANVASES.reset()
     mats = colossus_materials()
     S = surfaces()

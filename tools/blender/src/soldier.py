@@ -1186,7 +1186,7 @@ def _bone_parent(n, names):
         return n[:-4]
     if b.startswith("spine."):
         return "DEF-spine" if b == "spine.001" else "DEF-spine.%03d" % (int(b[-3:]) - 1)
-    if b[-3:] in (".02", ".03"):
+    if b[-3:] in (".02", ".03") and not b.startswith("palm"):
         return "DEF-%s.0%d%s" % (b[:-3], int(b[-1]) - 1, s)
     up = {"thigh": "DEF-spine", "pelvis": "DEF-spine", "shoulder": "DEF-spine.003", "breast": "DEF-spine.003", "shin": "DEF-thigh" + s, "foot": "DEF-shin" + s, "toe": "DEF-foot" + s,
           "upper_arm": "DEF-shoulder" + s, "forearm": "DEF-upper_arm" + s, "hand": "DEF-forearm" + s, "tabard.F.01": "DEF-spine", "tabard.B.01": "DEF-spine"}.get(b)

@@ -1272,10 +1272,46 @@ def make_rig(name, joints, extra=()):
         bpy.ops.object.mode_set(mode="OBJECT")
     rig = meta.data.rigify_target_rig
     rig.name = name + "_rig"
+    tidy_skeleton(rig)
     meta.hide_render = True
     meta.hide_set(True)
     log("rig:", len(rig.data.bones), "bones,", sum(b.use_deform for b in rig.data.bones), "deform")
     return rig
+
+
+def tidy_skeleton(rig):
+    """Rigify hangs the arms, legs and shoulders on control bones that are not exported, which leaves
+    them loose in a game. Give every deform bone a deform parent; the controls still drive it."""
+    names = [b.name for b in rig.data.bones if b.use_deform]
+    moved = {}
+    for n in names:
+        b, want = rig.data.bones[n], _bone_parent(n, names)
+        up = b.parent
+        while up and not up.use_deform:
+            up = up.parent
+        if want and want in names and (up.name if up else None) != want:
+            moved[n] = (b.parent.name if b.parent else None, want)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = rig.data.edit_bones
+    for n, (_, want) in moved.items():
+        eb[n].use_connect = False
+        eb[n].parent = eb[want]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for n, (old, _) in moved.items():
+        pb = rig.pose.bones[n]
+        if old and not any(c.type == "COPY_TRANSFORMS" for c in pb.constraints):
+            a, b = rig.data.bones[n].matrix_local, rig.data.bones[old].matrix_local
+            if max(abs(a[i][j] - b[i][j]) for i in range(4) for j in range(4)) < 1e-3:
+                c = pb.constraints.new("COPY_TRANSFORMS")
+                c.target, c.subtarget = rig, old
+            else:                                                       # keeps its own offset from the control bone
+                c = pb.constraints.new("ARMATURE")
+                t = c.targets.new()
+                t.target, t.subtarget = rig, old
+    bpy.context.view_layer.update()
+    loose = [b.name for b in rig.data.bones if b.use_deform and not _bone_parent(b.name, names)]
+    log("skeleton: %d bones re-hung, root %s" % (len(moved), ", ".join(loose)))
 
 
 def bind(ob, rig):
@@ -3050,7 +3086,7 @@ def _bone_parent(n, names):
         return n[:-4]
     if b.startswith("spine."):
         return "DEF-spine" if b == "spine.001" else "DEF-spine.%03d" % (int(b[-3:]) - 1)
-    if b[-3:] in (".02", ".03"):
+    if b[-3:] in (".02", ".03") and not b.startswith("palm"):
         return "DEF-%s.0%d%s" % (b[:-3], int(b[-1]) - 1, s)
     up = {"thigh": "DEF-spine", "pelvis": "DEF-spine", "shoulder": "DEF-spine.003", "breast": "DEF-spine.003", "shin": "DEF-thigh" + s, "foot": "DEF-shin" + s, "toe": "DEF-foot" + s,
           "upper_arm": "DEF-shoulder" + s, "forearm": "DEF-upper_arm" + s, "hand": "DEF-forearm" + s, "tabard.F.01": "DEF-spine", "tabard.B.01": "DEF-spine"}.get(b)
