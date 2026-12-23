@@ -127,7 +127,9 @@ def build_patrol_vest():
     belt(X, T0, BELT, .046, .0040, .0050, mat="leather")
     for u, w, h_, dp in ((58, .060, .078, .030), (-128, .064, .080, .032), (140, .070, .076, .032)):
         pouch(X, on_belt(T0, BELT, u, .010 + dp / 2, -.045), w, h_, dp, PE_)
-    holster(X, on_belt(T0, BELT, -84, .012, -.050), PE_)
+    flask(X, on_belt(T0, BELT, -88, .010, -.070), PE_)
+    lamp = on_belt(T0, BELT, -56, .020, -.022)
+    hand_lamp(X, lamp[0] + lamp[2] * .030, -lamp[2], PE_)
     pad(X, L, .500, 0, .070, 62, "enamel", "DEF-shin.L", rise=.014)
     limb_strap(X, L, .548, 0, "DEF-shin.L", buckle_at=130)
     limb_strap(X, L, .452, 0, "DEF-shin.L")

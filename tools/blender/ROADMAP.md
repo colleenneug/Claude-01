@@ -14,9 +14,12 @@ Models are built one at a time, each from its own Blender script in this folder.
 
 ## After that
 - Target Drone (done), Relay Mast (done), Resonance Tap (done)
-- Bosses with 4K textures: Colossus, Executor-1, Conductor
-- 12 crew members
-- 5 armour sets: Patrol Vest, Scout Rig, Ranger Weave, Field Plate, Heavy Plate
+- Bosses with 4K textures: Colossus (done), Executor-1 (done), Conductor (done)
+- 12 crew members: scripts written, final bakes running
+- 5 armour sets: Patrol Vest, Scout Rig and Ranger Weave written, final bakes running; Field Plate and Heavy Plate in progress
+
+## Credit
+- The human bodies and heads start from the MakeHuman / MPFB base mesh and targets, which are CC0 (free for any use). Everything worn on them, the skin, the hair and the skeleton is made by the scripts here.
 
 ## Saved for later: people under the masks
 Different faces, hairstyles and rugged clothes in the same art style.

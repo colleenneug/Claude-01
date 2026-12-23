@@ -107,7 +107,7 @@ def skin_parts(person, spec, masks, keep, neck=1.46, shoulders=None):
     u = person.tex[person.corner].mean(1)
     hu = HEAD_UV
     face = (u[:, 0] > hu[0]) & (u[:, 1] > hu[1]) & (u[:, 0] < hu[2]) & (u[:, 1] < hu[3])
-    lost = ((u[:, 0] < .16) & (u[:, 1] > .54) & (u[:, 1] < .64)) | ((u[:, 0] > .75) & (u[:, 1] < .14))      # eye sockets and mouth cavity
+    lost = (u[:, 0] < .16) & (u[:, 1] > .54) & (u[:, 1] < .64)            # eye sockets
     cp = person.P[person.F].mean(1)
     pt = person.part[person.F]
     head = (zc[:, 2] > 1.44) & (cp[:, 2] > neck + .5 * np.clip(cp[:, 1], -.1, .1)) & (np.abs(zc[:, 0]) < (shoulders or .20)) & (pt == 0).all(1) & ~lost
@@ -135,7 +135,11 @@ def skin_parts(person, spec, masks, keep, neck=1.46, shoulders=None):
     discard(both)
     q = (np.arange(n) + .5) / n
     UU, VV = np.meshgrid(q, q)
-    m2 = skin_material("SkinBody", *paint_body(F, look_up(masks["nails"], UU, VV) if "nails" in masks else np.zeros((n, n)), spec), (0, 0, 1, 1))
+    c, h, ro, *more = paint_body(F, look_up(masks["nails"], UU, VV) if "nails" in masks else np.zeros((n, n)), spec)
+    mouth = (UU > .75) & (VV < .14)                                       # the mouth is dark inside, so parted lips read as a line
+    c[mouth] = (.012, .0035, .0030)
+    ro[mouth] = .95
+    m2 = skin_material("SkinBody", c, h, ro, *more, (0, 0, 1, 1))
     ob.data.materials.append(m2)
     ob.data.polygons.foreach_set("material_index", np.repeat((~face[np.flatnonzero(head)]).astype(int), 4))
     for o in out[1:]:
@@ -650,7 +654,7 @@ def head_of_hair(head, person, spec, mats, style=None, extra=None):
     """Brows, lashes and a hairstyle, sharing one strand texture. style: (function, arguments)."""
     s = {**SKIN, **spec}
     hc = np.array(s["hair"], float)
-    sheet = strand_sheet(hc * .45, hc * 1.25, hc * 2.0 + .01, brow=np.array(spec.get("brow_colour", hc * 1.35)) * 1.1, grey=spec.get("grey", 0.0), size=1024 if QUICK else 2048)
+    sheet = strand_sheet(hc * .45, hc * 1.25, hc * 2.0 + .01, brow=np.array(spec.get("brow_colour", hc * 1.35)) * 1.1, grey=spec.get("grey", 0.0), size=1024 if QUICK else 2048, fur=spec.get("fur"))
     L = Locks(head)
     if style:
         style[0](L, s, **style[1])
@@ -1432,8 +1436,8 @@ def scanner(M, fr, bone, lit=True):
     box(M, (o + n * .004 + y * .020, x, y, n), (.040, .050, .010), "dark", bone, .0030, 1)
 
 
-def cloth_rope(M, pts, nrm, w, th, mat, bone="x", seg=16, n=None, seed=1, crush=1.0):
-    """Twisted, folded-up cloth such as an empty sleeve. w, th: half width and half thickness along the way."""
+def cloth_rope(M, pts, nrm, w, th, mat, bone="x", seg=16, n=None, seed=1, crush=1.0, bands=()):
+    """Twisted, folded-up cloth such as an empty sleeve. w, th: half width and half thickness along the way. bands: stripes of another cloth, (from ring, to ring, mat)."""
     n = n or max(12, len(pts) * 7)
     P, Nn = path_points(pts, n), path_points(nrm, n)
     wf, tf = curve(w), curve(th)
@@ -1449,7 +1453,13 @@ def cloth_rope(M, pts, nrm, w, th, mat, bone="x", seg=16, n=None, seed=1, crush=
         f = creases(A * 1.4 + L[i] * 14, L[i] * np.full(seg, 11.0), np.full(seg, seed * 3.7), seed, .6) * crush
         g = creases(L[i] * np.full(seg, 34.0), np.cos(A) * 1.6, np.full(seg, seed * 1.9), seed + 5, .7) * crush
         rings.append([p + b * math.cos(a) * wf(k) * (1 + .20 * q) + c * (math.sin(a) * tf(k) * (1 + .60 * q) + .0085 * r) for a, q, r in zip(A, f, g)])
-    grid_tube(M, rings, mat, bone)
+    at, last = 0, len(rings) - 1
+    for a, b, m in [*bands, (last, last, mat)]:
+        if a > at:
+            grid_tube(M, rings[at:a + 1], mat, bone, (at == 0, a == last))
+        if b > a:
+            grid_tube(M, rings[a:b + 1], m, bone, (a == 0, b == last))
+        at = b
 
 
 def tied_top(D, T, z, mat, drop=.135, knot=9, tail=(.25, .21), M=None, art=None, seed=2, rib=None):
@@ -1862,7 +1872,7 @@ def row_of(d, h):
     return float(np.interp(h, a[o], b[o]))
 
 
-def scarf(D, M, hole, obs, mat, w=.030, th=.0165, tails=((.030, .300, 3), (-.018, .230, 8)), fringe=None, seed=6, up=.040, clear=.004):
+def scarf(D, M, hole, obs, mat, w=.030, th=.0165, tails=((.030, .300, 3), (-.018, .230, 8)), fringe=None, seed=6, up=.040, clear=.004, stripes=()):
     """A long scarf wound once and a half round the neck, ends hanging down the front. tails: (x at the chest, length, seed)."""
     tree = obs if hasattr(obs, "ray_cast") else tree_of(obs)
     for k, (dr, ds, wk, s0, s1) in enumerate(((0.0, 0.0, 1.0, -196, 176), (.014, -.020, .95, -24, 330))):
@@ -1881,7 +1891,7 @@ def scarf(D, M, hole, obs, mat, w=.030, th=.0165, tails=((.030, .300, 3), (-.018
         q, nn = lift_off(tree, q, nn, .009, 3)
         q[0] = hole.at(up - .024, hole.bare(up - .024, x * 300) + clear + th * 1.1, x * 300)
         q[1] = (q[0] + q[1] * 2 + q[2]) / 4 + vec(0, -.006, 0)
-        cloth_rope(M, q, nn, [(0, .026), (.3, .036), (1, .044)], [(0, .013), (.3, .0085), (1, .0060)], mat, "x", seg=16, n=30, seed=sd, crush=1.1)
+        cloth_rope(M, q, nn, [(0, .026), (.3, .036), (1, .044)], [(0, .013), (.3, .0085), (1, .0060)], mat, "x", seg=16, n=44 if stripes else 30, seed=sd, crush=1.1, bands=stripes)
         t = unit(q[-1] - q[-2])
         x_ = unit(np.cross(t, nn[-1]))
         g = np.random.default_rng(sd)

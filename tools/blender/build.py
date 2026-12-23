@@ -6,7 +6,7 @@ kit = read("kit.py") + "\n\n" + read("canvas.py") + "\n\n" + read("soldier.py")
 CYBERS = ("marauder", "thrall", "warden", "drone", "scarab", "colossus", "executor_1", "conductor", "resonance_tap")      # these share cyber.py too
 MACHINES = ("drone", "scarab", "target_drone", "resonance_tap", "relay_mast")  # simple skeletons, no Rigify
 PEOPLE = ("crew", "marcheva", "ondo", "bright", "hale", "teal", "voss", "kaur", "mercer", "odil", "rook", "shaw")
-HEADS = ("patrol_vest", "scout_rig", "ranger_weave")                                                                                                   # armour sets that show a face
+HEADS = ("patrol_vest", "scout_rig", "ranger_weave", "field_plate", "heavy_plate")                                                                                                   # armour sets worn by a person
 wrap = lambda t: t.split("\n", 1)[0] + "\n" + "\n".join(t.split("\n", 1)[1][i:i + 160] for i in range(0, len(t.split("\n", 1)[1]), 160))
 person = lambda n: "\n\n".join('%s = r"""%s"""' % (k, wrap((here / "people" / (f + ".b85")).read_text())) for k, f in (("HUMAN_BASE", "base"), ("HUMAN_MASKS", "masks"), ("HUMAN_SHAPE", n)))
 for f in sorted((here / "src").glob("*.py")):

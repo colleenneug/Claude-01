@@ -35,6 +35,27 @@ class Person:
         move = vec(0, .034, 0)                                          # ankles where the shared boots expect them
         self.P, self.hairline, self.J = self.P + move, self.hairline + move, {n: q + move for n, q in self.J.items()}
         self.eyes[:, 1] += .034
+        self.close_lips()
+
+    def close_lips(self, left=.0007):
+        """Bring the lips together at rest, leaving only a fine line. The jaw bone still opens the mouth."""
+        u = self.tex[self.corner].mean(1)
+        inside = (u[:, 0] > .75) & (u[:, 1] < .14) & (self.P[self.F].mean(1)[:, 2] > 1.44)
+        rim = np.array(sorted(set(self.F[inside].ravel()) & set(self.F[~inside].ravel())))
+        q = self.P[rim]
+        q = q[np.argsort(q[:, 0])]
+        mid = np.interp(q[:, 0], [q[0, 0], q[-1, 0]], [q[0, 2], q[-1, 2]])
+        for _ in range(4):                                               # line between the lips: halfway between the two edges
+            up = q[:, 2] > mid
+            hi, lo = np.interp(q[:, 0], q[up, 0], q[up, 2]), np.interp(q[:, 0], q[~up, 0], q[~up, 2])
+            mid = (hi + lo) / 2
+        x, y, z = self.P.T
+        gap = np.interp(x, q[:, 0], hi - lo, 0, 0)
+        m = np.interp(x, q[:, 0], mid)
+        gap = np.maximum(gap - left, 0) * (np.abs(x) < .05) * (y < q[:, 1].max() + .035)
+        d = z - m
+        fall = lambda far: 1 - smooth(.003, far, np.abs(d) - gap / 2)
+        self.P[:, 2] = z - np.where(d > 0, .40 * gap * fall(.016), -.60 * gap * fall(.030))
 
     def weight(self, *names):
         """How much of every point belongs to these bones."""
@@ -288,7 +309,7 @@ def paint_face(F, lips, spec):
     # ---- wrinkles
     A = lambda lo: float(np.clip((age - lo) / (1 - lo), 0, 1))
     wig = lambda pts, k=.05: [(x, z + rng.normal(0, k)) for x, z in pts]
-    f.crease([(1.72, -2.35), (2.25, -3.3), (2.85, -4.6), (3.20, -5.9)], .10 + .42 * age, .13, lip=.55)
+    f.crease([(1.72, -2.35), (2.25, -3.3), (2.85, -4.6), (3.20, -5.9)], .07 + .28 * age, .19, lip=.35)
     f.crease([(1.75, .0), (2.3, -.70), (3.1, -1.05), (3.9, -.9)], .02 + .20 * age, .16, taper=.45)
     for i, q in enumerate(np.arange(0, A(.12) * 4.5)):
         z = 4.1 + i * .95
@@ -328,9 +349,12 @@ def paint_face(F, lips, spec):
         col = mixc(col, d * (1 - .7 * lip) * .62, (.040, .032, .027))
     # the wet inner edge of the lips lies in shade: no hard glint there
     seam = lip * np.exp(-(((f.z + 6.42) / .24) ** 2))
-    rough = .47 + .30 * seam + .10 * (n1 - .5) - .09 * f.blob(0, -1.5, 1.6, 3.0) - .06 * f.blob(0, 4.5, 3.4, 2.2) - .13 * lip - .05 * s["shine"] + .20 * scalp * min(1, s["scalp"]) + .10 * brow
+    shut = np.clip((.80 - F["shade"][..., 0]) / .45, 0, 1) * smooth(3.4, 2.9, f.a) * smooth(1.5, 1.0, np.abs(f.z + 6.4)) * face     # where the lips meet
+    col = mixc(col, shut * .93, lc * .05)
+    rough = .47 + .30 * seam + .10 * (n1 - .5) - .09 * f.blob(0, -1.5, 1.6, 3.0) - .06 * f.blob(0, 4.5, 3.4, 2.2) - .13 * lip - .05 * s["shine"] + .10 * brow
     rough = rough + .06 * jaw * min(1, s["stubble"])
-    return np.clip(col, 0, 1), f.h, np.clip(rough, .2, .9), dict(scalp=scalp)
+    rough = rough + (.98 - rough) * np.maximum(scalp * min(1, s["scalp"] * 1.5), shut)     # skin under hair is matt
+    return np.clip(col, 0, 1), f.h, np.clip(rough, .2, .98), dict(scalp=scalp)
 
 
 def region_masks(txt, size=2048):
@@ -409,10 +433,14 @@ def skin_fields(ob, crop, w, h):
         N.put(c.inputs["Vector"], N.pos)
         c.inputs["Scale"].default_value = 780
         return three(N, p.outputs["Distance"], q.outputs["Distance"], c.outputs["Distance"])
+    def near_shade(N):                                                   # how closed-in the skin is, within a few millimetres
+        a = N.n("ShaderNodeAmbientOcclusion", samples=24, only_local=True)
+        a.inputs["Distance"].default_value = .0045
+        return a.outputs["Color"]
     out = bake_fields(ob, "Crop", w, h, {
         "canon": lambda N: N.n("ShaderNodeAttribute", attribute_name="canon").outputs["Vector"],
         "noise": lambda N: three(N, N.noise(16, 3, .5), N.noise(75, 4, .55), N.noise(420, 3, .6)),
-        "cells": cells})
+        "cells": cells, "shade": near_shade})
     me.uv_layers.remove(me.uv_layers["Crop"])
     return out
 
@@ -566,7 +594,7 @@ def eye_material(iris, **k):
 
 
 # -------------------------------------------------------------------- hair ---
-def strand_sheet(root, mid, tip, seed=5, lash=(.012, .009, .008), brow=None, grey=0.0, spread=.35, size=2048):
+def strand_sheet(root, mid, tip, seed=5, lash=(.012, .009, .008), brow=None, grey=0.0, spread=.35, size=2048, fur=None):
     """Painted hair strands with cut-out edges. Upper part: eight long locks, from dense to wispy.
     Lower part: sixteen short tufts; 0-5 beard and hair ends, 6-10 brow, 11-15 lashes."""
     g = np.random.default_rng(seed)
@@ -598,7 +626,11 @@ def strand_sheet(root, mid, tip, seed=5, lash=(.012, .009, .008), brow=None, gre
         sh[R_, C_] = lum
 
     W, long_ = 256 * k, 1536 * k
+    fur = None if fur is None else [np.array(c, float) for c in fur]      # pelt colours for the last four long locks
     for c, (n, fill, wisp) in enumerate(((95, .90, .10), (90, .84, .16), (78, .74, .25), (66, .60, .35), (52, .42, .5), (38, .25, .7), (24, .10, .9), (13, .04, 1.0))):
+        pelt = fur is not None and c >= 4
+        if pelt:
+            n, fill, wisp = ((190, .52, .8), (170, .46, .9), (150, .38, 1.0), (120, .30, 1.1))[c - 4]
         x0 = c * W
         cl = g.uniform(.12, .88, 5 if n > 40 else 3)
         for i in range(n):
@@ -606,12 +638,14 @@ def strand_sheet(root, mid, tip, seed=5, lash=(.012, .009, .008), brow=None, gre
             p = g.uniform(.05, .95) if n > 40 else g.normal(.5, .20)
             to = cl[np.abs(cl - p).argmin()] + g.normal(0, .05)
             pull, wa, wf, ph = g.uniform(.35, .85), g.uniform(.004, .022), g.uniform(3, 9), g.uniform(0, 7)
+            if pelt:
+                to, pull = p + (to - p) * .35 + g.normal(0, .06), g.uniform(.2, .7)
             end = (fill + (1 - fill) * g.random() ** wisp) if under else min(1, fill * .8 + g.random() * (1.05 - fill * .8))
             lum = g.uniform(.45, .72) if under else g.uniform(1 - spread, 1 + spread)
             gr = np.array((.42, .41, .40)) if g.random() < grey else None
-            c0, c1, c2 = (root, mid, tip) if gr is None else (gr * .6, gr, gr * 1.15)
+            c0, c1, c2 = fur if pelt else (root, mid, tip) if gr is None else (gr * .6, gr, gr * 1.15)
             f = lambda v, p=p, to=to, pull=pull, wa=wa, wf=wf, ph=ph, e=end: x0 + W * np.clip(p + (to - p) * pull * (v * e) ** 1.5 + wa * np.sin(v * e * wf + ph) * (v * e + .1), .015, .985)
-            strand(f, g.uniform(9, 15) * k if under else g.uniform(3.2, 7) * k, 1.2 * k, size - 1, size - 1 - (long_ - 6 * k) * end, c0, c1, c2, lum, x0 + 1, x0 + W - 1, (4 + 70 * g.random() ** 1.5 if under else 4 + 150 * g.random() ** 1.7) * k)
+            strand(f, (g.uniform(6, 10) if under else g.uniform(2.6, 4.6)) * k if pelt else g.uniform(9, 15) * k if under else g.uniform(3.2, 7) * k, 1.2 * k, size - 1, size - 1 - (long_ - 6 * k) * end, c0, c1, c2, lum, x0 + 1, x0 + W - 1, (4 + 70 * g.random() ** 1.5 if under else 4 + 150 * g.random() ** 1.7) * k)
     w, top = 128 * k, 500 * k
     brow = np.array(brow if brow is not None else mid, float)
     lash = np.array(lash, float)
@@ -781,6 +815,20 @@ class Locks:
                 self.f.append([a, a + 1, b + 1, b])
                 self.uv.append([(ua, va), (ub, va), (ub, vb), (ua, vb)])
 
+    def underlay(self, inside, g, off=.0010, deep=.95):
+        """A close mat of hair lying on the scalp itself, so that no skin shines between the tufts."""
+        cc = np.array([self.canon[f].mean(0) for f in self.F])
+        for i in np.flatnonzero(inside(cc) > deep):
+            q = self.F[i]
+            u, v, r = (int(g.integers(3)) + g.uniform(.30, .70)) / 8, g.uniform(.80, .94), g.uniform(0, 7)
+            base = len(self.v)
+            for k in range(4):
+                self.v.append(self.co[q[k]] + self.vn[q[k]] * off)
+                self.n.append(self.vn[q[k]])
+                self.w.append({"DEF-spine.006": 1.0})
+            self.f.append([base, base + 1, base + 2, base + 3])
+            self.uv.append([(u + .022 * math.cos(r + math.pi / 2 * k), v + .022 * math.sin(r + math.pi / 2 * k)) for k in range(4)])
+
     def build(self, name, mat):
         me = bpy.data.meshes.new(name)
         me.from_pydata([tuple(v) for v in self.v], [], self.f)
@@ -893,7 +941,10 @@ def brows(L, spec, n=30, long=1.0, seed=8, lift=.0006):
 
 def hair_material(name, tex):
     """Shared by the preview and the finished model."""
-    return baked_material(name, tex, 0, True)
+    m = baked_material(name, tex, 0, True)
+    p = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    p.inputs["Specular IOR Level"].default_value = .16                    # hair is matt between its strands; full shine turns dark curls white
+    return m
 
 
 def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess=.25, gap=.0082, back=None, seed=2, fringe=.6, curl=0.0, wide=.017, lift=.35, up=0.0, hug=.62, only=None):
@@ -1047,6 +1098,7 @@ def hair_crop(L, s, ln=.012, gap=.0062, seed=3, stand=.9, wide=.0085, curl=.6, t
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     R = [q for q in L.roots(inside, gap, seed) if (q[2][2] > s.get("sideburn", 1.2) or q[2][1] > -4.2) and (only is None or only(q[2]))]
+    L.underlay(lambda c: np.where((c[:, 2] > s.get("sideburn", 1.2)) | (c[:, 1] > -4.2), inside(c), -1) if only is None else np.array([float(inside(q[None])[0]) if only(q) else -1 for q in c]), g)
     for p, n, c in R:
         e = float(inside(c[None])[0])
         h = float(smooth(0, 8, c[2]))

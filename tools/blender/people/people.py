@@ -44,6 +44,8 @@ PEOPLE = {
                       face={"head-oval": .25, "cheek-bones-incr": .35, "cheek-volume-decr": .20, "chin-prominent-incr": .10, "nose-point-width-decr": .15},
                       unit={"eyebrows-#-down": .20, "eye-#-closure": .10, "mouth-compression": .06}),
     "ranger_weave": dict(male=.55, age=.55, muscle=.60, weight=.46, race=(.33, .33, .34), face={}, unit={}),
+    "field_plate": dict(male=.60, age=.55, muscle=.62, weight=.48, race=(.33, .33, .34), face={}, unit={}),
+    "heavy_plate": dict(male=.80, age=.58, muscle=.88, weight=.58, race=(.33, .33, .34), face={}, unit={}),
 }
 for _n, _p in PEOPLE.items():                                              # make every face a little more its own
     if _n not in ("crew", "voss", "bright", "patrol_vest", "scout_rig"):

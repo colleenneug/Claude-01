@@ -644,8 +644,8 @@ def bolt(M, s, t, u, off, r, mat, bone, mirror=False, seg=8):
     lathe(M, [(r * 1.0, -0.001), (r * 1.0, r * 0.35), (r * 0.72, r * 0.75), (r * 0.3, r * 0.8)], p, n, mat, bone, seg, mirror, wear=False)
 
 
-def strap(M, pts, nrm, width, th, mat, bone, n=None, mirror=False, weights=None, art=None):
-    """Flat band through points with given normals (leather, webbing)."""
+def strap(M, pts, nrm, width, th, mat, bone, n=None, mirror=False, weights=None, art=None, lite=False):
+    """Flat band through points with given normals (leather, webbing). lite: fewer faces, for bands whose ends are hidden."""
     n = n or max(6, len(pts) * 4)
     P, N = path_points(pts, n), [unit(q) for q in path_points(nrm, n)]
     L = sum(np.linalg.norm(P[i + 1] - P[i]) for i in range(n - 1))
@@ -653,6 +653,8 @@ def strap(M, pts, nrm, width, th, mat, bone, n=None, mirror=False, weights=None,
     sec = [(-w, 0), (-w, th - b), (-w + b, th), (0, th * 1.1), (w - b, th), (w, th - b), (w, 0)]
     xs = [0, 0, b, w, width - b, width, width]
     along = [-th * 1.5, -b, b, w, width - b, width + b, width + th * 1.5]
+    if lite:
+        sec, xs, along = [(-w, 0), (-w + b * .7, th), (w - b * .7, th), (w, 0)], [0, b, width - b, width], [-b, b, width - b, width + b]
     verts, ws, uv, px = [], [], [], []
     for i in range(n):
         t = unit(P[min(i + 1, n - 1)] - P[max(i - 1, 0)])
@@ -668,11 +670,11 @@ def strap(M, pts, nrm, width, th, mat, bone, n=None, mirror=False, weights=None,
     for i in range(n - 1):
         for j in range(m - 1):
             F.append([i * m + j, i * m + j + 1, (i + 1) * m + j + 1, (i + 1) * m + j])
-    for i, f in ((0, 0), (n - 1, 1)):
+    for i, f in () if lite else ((0, 0), (n - 1, 1)):
         c = [i * m + k for k in (0, 1, 2, 3, 4, 5, 6)]
         q = [[c[0], c[1], c[5], c[6]], [c[1], c[2], c[4], c[5]], [c[2], c[3], c[4]]]
         F += [list(x) if f else list(reversed(x)) for x in q]
-    p = [verts[k] for k in F[2]]
+    p = [verts[k] for k in F[1 if lite else 2]]
     if np.dot(np.cross(p[2] - p[0], p[3] - p[1]), N[0]) < 0:
         F = [list(reversed(f)) for f in F]
     can = CANVASES.flat(width, L, art or art_strap) if CANVASES.on else None
