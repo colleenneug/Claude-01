@@ -364,7 +364,7 @@ def cyber_materials(fine=(), **colours):
         dust = N.mul(N.step(.72, .02, N.xyz()[2]), N.step(.34, .66, n2))
         return N.math("MULTIPLY", N.mx(N.mul(crev, .75), N.mul(dust, G["dusty"])), amt, clamp=True)
 
-    def metal(c0, c1, rough=.36, bands=1.0, glint=1.0):
+    def metal(c0, c1, rough=.36, bands=1.0, glint=1.0, patch=.42):
         """Metal that was grown, not cast: growth rings, oil sheen at the rims, burnt round the light."""
         def fn(N):
             H, cvx, cav, rim = N.sheet(0)
@@ -380,7 +380,7 @@ def cyber_materials(fine=(), **colours):
             tone = N.math("ADD", N.step(.30, .70, N.noise(8, 6, .62)), N.mul(ring, .10 * bands), clamp=True)
             col = N.mix(tone, c0, c1)
             col = N.mix(N.mul(N.step(1.3, .15, rim), .38), col, G["oil"])                      # oil colours toward the rim
-            col = N.mix(N.mul(N.step(.52, .72, N.noise(12, 6, .7, dist=.8)), .42), col, tuple(q * .45 for q in c0))
+            col = N.mix(N.mul(N.step(.52, .72, N.noise(12, 6, .7, dist=.8)), patch), col, tuple(q * .45 for q in c0))
             r = N.add(rough, N.add(N.mul(N.sub(mid, .5), .50), N.mul(ring, .035 * bands)))
             # bare bright metal: along edges, in scratches and where something heavy dragged past
             hit = N.add(N.add(N.mul(edge, .50), N.mul(mid, .55)), N.mul(fine_, .22))
@@ -462,6 +462,8 @@ def cyber_materials(fine=(), **colours):
         out["shell" + sfx] = material("Shell" + sfx, metal(*G["shell"]), atlas)
         out["deep" + sfx] = material("Deep" + sfx, metal(*G["deep"], rough=.42, bands=.22, glint=.72), atlas)
         out["steel" + sfx] = material("Blade" + sfx, metal(*G["steel"], rough=.28, bands=.5), atlas)
+        if "sword" in G:                                                                    # polished, looked after
+            out["sword" + sfx] = material("Sword" + sfx, metal(*G["sword"], rough=.21, bands=.12, patch=.10), atlas)
         out["bronze" + sfx] = material("Bronze" + sfx, metal(*G["bronze"], rough=.36, bands=.4), atlas)
         out["eye" + sfx] = material("Eye" + sfx, eye, atlas)
         out["light" + sfx] = material("Light" + sfx, light, atlas)
