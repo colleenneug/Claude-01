@@ -9,7 +9,7 @@ LOOK = dict(tone=(.44, .240, .155), age=.42, pores=1.35, hair=(.050, .028, .016)
 IRIS = ((.032, .020, .010), (.175, .115, .048))
 OVERALL = dict(base=((.048, .062, .072), (.086, .106, .118)), trim=((.150, .092, .048), (.225, .145, .080)), third=((.022, .022, .022), (.042, .041, .040)), band=((.48, .20, .02), (.60, .28, .04)), mark=(.52, .50, .44), thread=(.38, .29, .16), soil=1.0, lift=1.7)
 THERMAL = dict(base=((.300, .262, .205), (.415, .370, .300)), trim=((.23, .195, .150), (.32, .28, .22)), mark=(.10, .08, .06), thread=(.46, .42, .35), soil=.95, lift=1.35)
-CUFF, HEM, WAIST = .452, .205, 1.050
+CUFF, HEM, WAIST = .478, .205, 1.050
 
 
 def hair(L, s):
@@ -81,12 +81,12 @@ def top_art(d):
 
 def build_mercer():
     D = Dresser("mercer", LOOK, IRIS, {"over": (OVERALL, {}), "therm": (THERMAL, dict(weave=.35)), "rib": (dict(base=((.23, .20, .155), (.33, .295, .235)), soil=.9), dict(weave=1.8))},
-                lambda z, t, c: (z == 1) & (t > CUFF - .06) | (np.abs(c[:, 0]) > .45), glow=(.10, .50, .80), handles=((.50, .26, .012), (.66, .38, .025)), enamel=((.46, .24, .012), (.60, .34, .025), (.34, .18, .012), (.66, .40, .04), (.18, .12, .05)),
+                lambda z, t, c: (z == 1) & (t > CUFF - .06) | (np.abs(c[:, 0]) > .45), glow=(.10, .50, .80), handles=((.50, .26, .012), (.66, .38, .025)), paint=((.46, .24, .014), (.32, .155, .010)),
                 hide=((.050, .030, .017), (.105, .064, .034), (.240, .155, .088), (.31, .21, .13), (.020, .012, .008)), shade=((.020, .045, .030), (.045, .085, .055)))
     X, B = D.X, "DEF-spine.003"
-    hole = NeckLine(D.P, side=.066, back=.052, front=.070, vee=.020, wide=40)
+    hole = NeckLine(D.P, side=.080, back=.066, front=.082, vee=.014, wide=46)
     legs = D.wear("over", "Overalls", {"T": lambda d: None, "L": leg_art, "R": leg_art}, None, None, HEM, top=1.055, ease=(.016, .013, .018), k=1.25, crush=1.35, blouse=0, belt=WAIST, tuck=True)
-    lo = D.wear("therm", "Thermal", {"T": shirt_art, "AL": sleeve_art, "AR": sleeve_art}, hole, CUFF, None, None, ease=(.0080, .0065, .010), k=.75, crush=1.0, belt=WAIST + .02, blouse=.007, waist=1.005, taper=.006)
+    lo = D.wear("therm", "Thermal", {"T": shirt_art, "AL": sleeve_art, "AR": sleeve_art}, hole, CUFF, None, None, ease=(.0105, .0100, .010), k=.75, crush=1.0, belt=WAIST + .02, blouse=.007, waist=1.005, taper=.002)
     A, T = D.shape([legs, lo], CUFF, (.86, 1.45))
     hem_band(X, lo, "rib", w=.021, th=.0028, which=lambda c: c[2] > 1.35)
     tied_top(D, T, WAIST, "over", drop=.150, knot=-12, tail=(.22, .26), art=top_art, seed=5, rib="rib")
@@ -95,9 +95,9 @@ def build_mercer():
     T2 = snug(D.S["torso"], over, .90, 1.10, calm=2.0)
     belt(D.K, T2, .985, .046, .0050, .0050, bone="DEF-spine", tilt=.012)
     goggles(D, el=33, mat="brass")
-    gloves_on(D, "glove", swell=.0105, thick=.0042)
-    for t0, t1, w in ((L_ARM - .042, L_ARM - .026, .0030), (L_ARM + .004, L_ARM + .017, .0036)):
-        A2 = snug(D.S["arm"], tree_of([g[0] for g in D.garments]), L_ARM - .06, L_ARM + .03)
+    gloves_on(D, "glove", t0=L_ARM - .062, swell=.0175, thick=.0042)
+    for t0, t1, w in ((L_ARM - .056, L_ARM - .038, .0030), (L_ARM + .004, L_ARM + .017, .0036)):
+        A2 = snug(D.S["arm"], tree_of([g[0] for g in D.garments]), L_ARM - .075, L_ARM + .03)
         cuff_band(X, A2, t0, t1, "leather", off=.0006, th=w)
     plasma_cutter(D.K, on_belt(T2, .985, -74, .010, -.060), "DEF-spine")
     o, x, y, n = on_belt(T2, .985, -74, .004, -.050)
