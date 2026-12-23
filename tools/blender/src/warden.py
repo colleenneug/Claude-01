@@ -128,7 +128,7 @@ def ram(M, a, b, r, ba, bb, split=.56, mirror=True, side=None, lit=False):
         lathe(M, [(r * .55, -r * 1.55), (r * 1.10, -r * 1.35), (r * 1.10, r * 1.35), (r * .55, r * 1.55)], p, sd, GUN, bn, 12, mirror)
 
 
-def drum(M, p, n, r, h, bone, mat=GUN, mirror=True, lit=False, seg=22):
+def drum(M, p, n, r, h, bone, mat=GUN, mirror=True, lit=False, seg=18):
     """Joint housing: stepped cover, bolt circle, grease cap."""
     x = unit(np.cross(n, vec(0, 0, 1) if abs(n[2]) < .9 else vec(0, 1, 0)))
     y = np.cross(n, x)
@@ -137,7 +137,7 @@ def drum(M, p, n, r, h, bone, mat=GUN, mirror=True, lit=False, seg=22):
         lathe(M, [(r * .555, h * .66), (r * .50, h * .70), (r * .445, h * .66)], p, n, "light", bone, seg, mirror, wear=False, caps=(False, False))
     for k in range(6):
         a = rad(60 * k + 20)
-        lathe(M, [(r * .085, h * .70), (r * .085, h * 1.02), (r * .05, h * 1.08)], p + (x * math.cos(a) + y * math.sin(a)) * r * .74, n, DARK, bone, 6, mirror, wear=False)
+        lathe(M, [(r * .085, h * .70), (r * .085, h * 1.02), (r * .05, h * 1.08)], p + (x * math.cos(a) + y * math.sin(a)) * r * .74, n, DARK, bone, 6, mirror, wear=False, caps=(False, True))
 
 
 def lug(M, p, x, y, n, w, bone, mirror=True, mat=DARK):
@@ -321,11 +321,11 @@ def backpack(M, S):
     for z, u, r, lit, k in ((1.622, 162, .0150, .22, 0), (1.600, 140, .0125, 0, 1)):
         e = HB_.P(z, u) + HB_.N(z, u) * .012
         a = c + vec(.030 + .034 * k, .050, .100 - .02 * k)
-        cable(M, P(a, a + vec(.012 + .02 * k, .030, .062), (a + e) / 2 + vec(.022 + .03 * k, .036, .046), e + HB_.N(z, u) * .030, e), r, "hose", CH, 10, .0084, 1.25, mirror=True, weights=lambda f: {CH: 1.0} if f < .55 else {CH: 1 - (f - .55) / .45, HD: (f - .55) / .45} if f < 1 else {HD: 1.0}, light=lit, gap=.0165)
+        cable(M, P(a, a + vec(.012 + .02 * k, .030, .062), (a + e) / 2 + vec(.022 + .03 * k, .036, .046), e + HB_.N(z, u) * .030, e), r, "hose", CH, 10, .0094, 1.25, mirror=True, weights=lambda f: {CH: 1.0} if f < .55 else {CH: 1 - (f - .55) / .45, HD: (f - .55) / .45} if f < 1 else {HD: 1.0}, light=lit, gap=.0165)
         lathe(M, [(r * 1.5, -.006), (r * 1.5, .006), (r * 1.2, .010), (r * 1.05, .010)], e, HB_.N(z, u), DARK, HD, 14, True)
     e = S["hips"].P(1.020, 158) + S["hips"].N(1.020, 158) * .012
     a = c + vec(.040, .020, -.100)
-    cable(M, P(a, a + vec(.020, .020, -.060), vec(.092, .215, 1.130), e + vec(.006, .050, .050), e), .0165, "hose", CH, 10, .0084, 1.25, mirror=True, weights=lambda f: {CH: 1.0} if f < .35 else {PE: 1.0} if f > .92 else {CH: 1 - (f - .35) / .57, PE: (f - .35) / .57}, light=.22, gap=.0165)
+    cable(M, P(a, a + vec(.020, .020, -.060), vec(.092, .215, 1.130), e + vec(.006, .050, .050), e), .0165, "hose", CH, 10, .0094, 1.25, mirror=True, weights=lambda f: {CH: 1.0} if f < .35 else {PE: 1.0} if f > .92 else {CH: 1 - (f - .35) / .57, PE: (f - .35) / .57}, light=.22, gap=.0165)
     lathe(M, [(.025, -.006), (.025, .008), (.020, .012), (.0172, .012)], e, S["hips"].N(1.020, 158), DARK, PE, 14, True)
     # handle and stencil block on top
     lug(M, o + Y * .142 + Z * .034, X, Z, Y, .070, CH, False)
@@ -397,7 +397,7 @@ def hands(M, S):
             v = unit(want - d * np.dot(want, d))
             sd = np.cross(d, v)
             bn = "DEF-%s.0%d.L" % (nm, k + 1)
-            lathe(M, [(r * .74, -r * 1.10), (r * .87, -r * 1.05), (r * .87, r * 1.05), (r * .74, r * 1.10)], a, sd, DARK, bn, 10, True)
+            lathe(M, [(r * .74, -r * 1.10), (r * .87, -r * 1.05), (r * .87, r * 1.05), (r * .74, r * 1.10)], a, sd, DARK, bn, 8, True)
             m = a + d * L * .53
             if k < 2:
                 box(M, (m, sd, v, d), (r * 1.72, r * 1.72, L * .72), DARK, bn, .0030, 1, mirror=True)
@@ -454,7 +454,7 @@ def cannon(M, S):
         box(M, (p + n * .100, sd, D, n), (.080, .030, .034), GUN, FB, .004, 1, mirror="R")
     a = m + sd * .0 + n * .062
     pts = [a, a + n * .050 - D * .030, vec(.500, .150, 1.500), vec(.360, .236, 1.560), vec(.200, .262, 1.470), vec(.150, .236, 1.420)]
-    cable(M, pts, .0250, "hose", CH, 12, .0110, 1.4, mirror="R", weights=lambda f: {FB: 1.0} if f < .10 else {FB: 1 - (f - .1) / .3, UB: (f - .1) / .3} if f < .40 else {UB: 1 - (f - .4) / .4, CH: (f - .4) / .4} if f < .80 else {CH: 1.0}, light=.10, gap=.0200)
+    cable(M, pts, .0250, "hose", CH, 12, .0124, 1.4, mirror="R", weights=lambda f: {FB: 1.0} if f < .10 else {FB: 1 - (f - .1) / .3, UB: (f - .1) / .3} if f < .40 else {UB: 1 - (f - .4) / .4, CH: (f - .4) / .4} if f < .80 else {CH: 1.0}, light=.10, gap=.0200)
     lathe(M, [(.034, -.012), (.034, .010), (.029, .014), (.0255, .014)], a, unit(n * .9 - D * .3), DARK, FB, 18, "R")
 
 

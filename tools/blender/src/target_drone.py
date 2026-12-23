@@ -91,9 +91,9 @@ def eyes(M, S):
     """Camera pod: two round lenses under a little hood."""
     o = vec(0, -.215, 1.196)
     X, Y, Z = vec(1, 0, 0), unit(vec(0, 1, .20)), unit(vec(0, -.20, 1))
-    box(M, (o, X, Y, Z), (.215, .135, .086), HULL, BD, .0200, 3, taper=(.90, .88))
+    box(M, (o, X, Y, Z), (.215, .135, .086), HULL, BD, .0200, 3, taper=(.90, .88), cuts=4)
     box(M, (o - Y * .064 - Z * .002, X, Y, Z), (.180, .024, .058), DARK, BD, .0090, 3)
-    box(M, (o - Y * .070 + Z * .040, X, unit(Y - Z * .22), unit(Z + Y * .22)), (.206, .060, .0110), WHITE, BD, .0040, 2, taper=(.96, .94))
+    box(M, (o - Y * .070 + Z * .040, X, unit(Y - Z * .22), unit(Z + Y * .22)), (.206, .060, .0110), WHITE, BD, .0040, 2, taper=(.96, .94), cuts=3)
     for s in (-1, 1):
         p, n = o + X * .046 * s - Y * .0740 - Z * .003, -Y
         lathe(M, [(.0250, -.004), (.0270, .003), (.0250, .009), (.0205, .009), (.0190, .004)], p, n, GUN, BD, 26, caps=(False, False))
@@ -109,7 +109,7 @@ def eyes(M, S):
 def hull(M, S):
     B = S["body"]
     kw = dict(bev=.0040, step=.0240, lip=.010)
-    plate(M, B, (-.255, .335), (-180, 180), -.002, .006, GUN, BD, bev=.0020, step=.050, lip=.005, art=art_jog(0, 0, 0))
+    plate(M, B, (-.255, .335), (-180, 180), -.002, .006, GUN, BD, bev=.0020, step=.050, lip=.005)
     # nose band: alternate teal and striped panels
     for k in range(8):
         a = 45 * k
@@ -136,7 +136,7 @@ def hull(M, S):
     # power pack on the back: latches, gauge lights, charge port and lead
     o, X, Y, Z = vec(0, .345, .800), vec(1, 0, 0), vec(0, 0, 1), vec(0, 1, 0)
     lathe(M, [(.215, -.055), (.226, -.040), (.226, -.024), (.205, -.012), (.150, -.006), (.080, -.004)], o, Z, GUN, BD, 48, caps=(False, False))
-    box(M, (o + Z * .016, X, Y, Z), (.230, .250, .070), DARK, BD, .0130, 3, taper=(.92, .92))
+    box(M, (o + Z * .016, X, Y, Z), (.230, .250, .070), DARK, BD, .0130, 3, taper=(.92, .92), cuts=3)
     plate(M, Flat((o + Z * .046, X, Y, Z)), (-.095, .095), (-.088, .088), .000, .0100, WHITE, BD, bev=.0034, step=.0240, lip=.010, art=panel(.0090, .0036, 0, .0044, words=[("CELL 04", .0, .52, .0170, 0), ("28 V", 0, .10, .0170, 0)], hazard=[(0, -.68, 1.0, .20, .0200)]))
     for s in (-1, 1):
         box(M, (o + X * .112 * s + Y * .055 + Z * .034, X, Y, Z), (.024, .050, .034), GUN, BD, .0036, 2)
@@ -239,7 +239,7 @@ def thruster(M, S):
         a = rad(120 * k + 90)
         e, t = vec(math.cos(a), math.sin(a), 0), vec(-math.sin(a), math.cos(a), 0)
         box(M, (o + e * .186 + z * .108, t, e, vec(0, 0, 1)), (.046, .022, .070), GUN, BD, .0050, 2)
-        box(M, (o + e * .196 + z * .166, t, e, vec(0, 0, 1)), (.036, .018, .066), HULL, BD, .0046, 2)
+        box(M, (o + e * .196 + z * .166, t, e, vec(0, 0, 1)), (.036, .018, .066), HULL, BD, .0046, 1, cuts=2)
         box(M, (o + e * .196 + z * .2000, t, e, vec(0, 0, 1)), (.046, .028, .016), "rubber", BD, .0040, 2)
 
 

@@ -88,6 +88,7 @@ class Limb:
         self.ts = [s[0] for s in stations]
         self.v = [list(s[1]) + list(s[2:6]) for s in stations]
         self.front = unit(vec(*front))
+        self.fixed = False                                              # True: never swap sides, for blades that lie across the body
 
     def axis(self, t):
         e = 1e-3
@@ -99,7 +100,7 @@ class Limb:
         T = self.axis(t)
         F = unit(self.front - T * float(np.dot(self.front, T)))
         R = np.cross(T, F)
-        if R[0] < 0 or (abs(R[0]) < 1e-6 and R[2] < 0):
+        if not self.fixed and (R[0] < 0 or (abs(R[0]) < 1e-6 and R[2] < 0)):
             R = -R
         return q, T, F, R
 
@@ -422,18 +423,19 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             D.append([pix(ruv[q]), pix(ruv[z]), pix(ruv[z]), pix(ruv[q])])
         prev, puv = cur, cuv
     if back:
-        base, own, bf, bv = 0, [], [], []                               # plain inner skin: no artwork, no worn rim
-        ia = [i for i in range(na) if lip / La < A[i] < 1 - lip / La][::2]
-        ib = [j for j in range(nb) if lip / Lb < B[j] < 1 - lip / Lb][::2]
-        for i in ia:
-            for j in ib:
-                own.append(low[idx(i, j)] + (top[idx(i, j)] - low[idx(i, j)]) * 0.2)
+        own, bf, bv = [], [], []                               # plain inner skin: no artwork, no worn rim
+        ea_, eb_ = min(lip / La, .45), min(lip / Lb, .45)
+        ia, ib = np.linspace(ea_, 1 - ea_, max(2, na // 2)), np.linspace(eb_, 1 - eb_, max(2, nb // 2))
+        for a in ia:                                                    # meets the turned-in lip all the way round
+            for b in ib:
+                t, u = tu(a, b)
+                own.append(s.P(t, u) + s.N(t, u) * (off + min(th * .25, .002)))
         W = len(ib)
         for i in range(len(ia) - 1):
             for j in range(W - 1):
-                f = [base + i * W + j, base + i * W + j + 1, base + (i + 1) * W + j + 1, base + (i + 1) * W + j]
+                f = [i * W + j, i * W + j + 1, (i + 1) * W + j + 1, (i + 1) * W + j]
                 bf.append(f)
-                bv.append([(-1 - B[ib[(k - base) % W]] * Lb, A[ia[(k - base) // W]] * La) for k in f])
+                bv.append([(-1 - ib[k % W] * Lb, ia[k // W] * La) for k in f])
     tt, uu = tu(A[na // 2], B[nb // 2])
     nout = s.N(tt, uu)
     fm = (na // 2) * (nb - 1) + max(0, nb // 2 - 1)
@@ -448,6 +450,14 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
     if back and bf:
         M.add(own, bf, bv, mat, bone, None, mirror)
     return tu
+
+
+def inside_out(verts, F):
+    """True when a skin faces inward: its volume, measured from its own middle, comes out negative."""
+    P = np.array(verts, float)
+    P = P - P.mean(0)
+    Q = P[np.array([f if len(f) == 4 else list(f) + [f[-1]] for f in F])]
+    return float((np.cross(Q[:, 2] - Q[:, 0], Q[:, 3] - Q[:, 1]) * Q.mean(1)).sum()) < 0
 
 
 def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=False, weights=None):
@@ -487,9 +497,7 @@ def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=F
             q = [pt(j), base, pt(j + 2), pt(j + 1)] if end == 0 else [pt(j), pt(j + 1), pt(j + 2), base]
             F.append(f)
             V.append(q)
-    a = [verts[i] for i in F[0]]
-    c = sum(verts[:n]) / n * 0.5 + sum(verts[n:2 * n]) / n * 0.5
-    if np.dot(np.cross(a[2] - a[0], a[3] - a[1]), sum(a) / 4 - c) < 0:
+    if inside_out(verts, F):
         F = [list(reversed(f)) for f in F]
         V = [list(reversed(q)) for q in V]
     M.add(verts, F, V, mat, bone if weights is None else ws, wr, mirror)
@@ -1757,7 +1765,7 @@ class Canvases:
 
     def finish(self, objects, mats):
         """Pack all canvases into one sheet and point every corner at its spot."""
-        W = 4096
+        W = max([4096] + [-(-it[0].shape[1] // 4) * 4 for it in self.items])
         order = sorted(range(len(self.items)), key=lambda i: -self.items[i][0].shape[0])
         x, y, row, pos = 16, 0, 16, {}
         for i in order:
@@ -3106,10 +3114,9 @@ def cull_hidden(rig, obs, swing=(), rays=56, grow=1, whole=()):
             if ln < 1e-12:
                 continue
             n, c = n / ln, q.mean(0)
-            dirs = [Vector(d) for d in D[D @ n > .04]]
-            for p in [c, *(c + (q - c) * .75)]:
-                o = Vector(p + n * 4e-4)
-                if any(T.ray_cast(o, d, 5)[0] is None for d in dirs):
+            for n in (n, -n):                                 # thin sheets can be seen from behind too
+                dirs = [Vector(d) for d in D[D @ n > .04]]
+                if any(T.ray_cast(Vector(p + n * 4e-4), d, 5)[0] is None for p in [c, *(c + (q - c) * .75)] for d in dirs):
                     seen[i] = True
                     break
     start = 0
@@ -3357,6 +3364,7 @@ def cable(M, pts, r, mat, bone, seg=8, pitch=.0072, deep=1.0, mirror=False, weig
 def horn(M, st, mat, bone, seg=12, rows=None, mirror=False, art=None, front=(0, -1, 0), sharp=1.30, weights=None):
     """Blade, claw or fin with two honed edges. st: (t, centre, half thickness, front, back)."""
     s = Limb([(t, c, a, f, b, sharp) for t, c, a, f, b in st], front=front)
+    s.fixed = True
     t0, t1 = s.ts[0], s.ts[-1]
     pts = [s.C(t0 + (t1 - t0) * i / 20, 0) for i in range(21)]
     L = sum(np.linalg.norm(pts[i + 1] - pts[i]) for i in range(20))
@@ -3383,8 +3391,7 @@ def horn(M, st, mat, bone, seg=12, rows=None, mirror=False, art=None, front=(0, 
             F.append(f)
             uv.append([(per + V[k] @ vec(1, .3, 0), V[k] @ vec(0, .3, 1)) for k in f])
             px.append([CANVASES.pixel(per * .25, L * (.02 if e == 0 else .98), per, L)] * 4)
-    q = [V[k] for k in F[seg // 4]]
-    if np.dot(np.cross(q[1] - q[0], q[2] - q[0]), sum(q) / 4 - (sum(R[0]) + sum(R[1])) / (2 * seg)) < 0:
+    if inside_out(V, F):
         F, uv, px = [f[::-1] for f in F], [f[::-1] for f in uv], [f[::-1] for f in px]
     ws = [weights(i / (n - 1)) for i in range(n) for _ in range(seg)] + [weights(0), weights(1)] if weights else bone
     M.add(V, F, uv, mat, ws, W, mirror, ((can, can), px) if can is not None else None)
@@ -3776,7 +3783,7 @@ def ram(M, a, b, r, ba, bb, split=.56, mirror=True, side=None, lit=False):
         lathe(M, [(r * .55, -r * 1.55), (r * 1.10, -r * 1.35), (r * 1.10, r * 1.35), (r * .55, r * 1.55)], p, sd, GUN, bn, 12, mirror)
 
 
-def drum(M, p, n, r, h, bone, mat=GUN, mirror=True, lit=False, seg=22):
+def drum(M, p, n, r, h, bone, mat=GUN, mirror=True, lit=False, seg=18):
     """Joint housing: stepped cover, bolt circle, grease cap."""
     x = unit(np.cross(n, vec(0, 0, 1) if abs(n[2]) < .9 else vec(0, 1, 0)))
     y = np.cross(n, x)
@@ -3785,7 +3792,7 @@ def drum(M, p, n, r, h, bone, mat=GUN, mirror=True, lit=False, seg=22):
         lathe(M, [(r * .555, h * .66), (r * .50, h * .70), (r * .445, h * .66)], p, n, "light", bone, seg, mirror, wear=False, caps=(False, False))
     for k in range(6):
         a = rad(60 * k + 20)
-        lathe(M, [(r * .085, h * .70), (r * .085, h * 1.02), (r * .05, h * 1.08)], p + (x * math.cos(a) + y * math.sin(a)) * r * .74, n, DARK, bone, 6, mirror, wear=False)
+        lathe(M, [(r * .085, h * .70), (r * .085, h * 1.02), (r * .05, h * 1.08)], p + (x * math.cos(a) + y * math.sin(a)) * r * .74, n, DARK, bone, 6, mirror, wear=False, caps=(False, True))
 
 
 def lug(M, p, x, y, n, w, bone, mirror=True, mat=DARK):
@@ -3969,11 +3976,11 @@ def backpack(M, S):
     for z, u, r, lit, k in ((1.622, 162, .0150, .22, 0), (1.600, 140, .0125, 0, 1)):
         e = HB_.P(z, u) + HB_.N(z, u) * .012
         a = c + vec(.030 + .034 * k, .050, .100 - .02 * k)
-        cable(M, P(a, a + vec(.012 + .02 * k, .030, .062), (a + e) / 2 + vec(.022 + .03 * k, .036, .046), e + HB_.N(z, u) * .030, e), r, "hose", CH, 10, .0084, 1.25, mirror=True, weights=lambda f: {CH: 1.0} if f < .55 else {CH: 1 - (f - .55) / .45, HD: (f - .55) / .45} if f < 1 else {HD: 1.0}, light=lit, gap=.0165)
+        cable(M, P(a, a + vec(.012 + .02 * k, .030, .062), (a + e) / 2 + vec(.022 + .03 * k, .036, .046), e + HB_.N(z, u) * .030, e), r, "hose", CH, 10, .0094, 1.25, mirror=True, weights=lambda f: {CH: 1.0} if f < .55 else {CH: 1 - (f - .55) / .45, HD: (f - .55) / .45} if f < 1 else {HD: 1.0}, light=lit, gap=.0165)
         lathe(M, [(r * 1.5, -.006), (r * 1.5, .006), (r * 1.2, .010), (r * 1.05, .010)], e, HB_.N(z, u), DARK, HD, 14, True)
     e = S["hips"].P(1.020, 158) + S["hips"].N(1.020, 158) * .012
     a = c + vec(.040, .020, -.100)
-    cable(M, P(a, a + vec(.020, .020, -.060), vec(.092, .215, 1.130), e + vec(.006, .050, .050), e), .0165, "hose", CH, 10, .0084, 1.25, mirror=True, weights=lambda f: {CH: 1.0} if f < .35 else {PE: 1.0} if f > .92 else {CH: 1 - (f - .35) / .57, PE: (f - .35) / .57}, light=.22, gap=.0165)
+    cable(M, P(a, a + vec(.020, .020, -.060), vec(.092, .215, 1.130), e + vec(.006, .050, .050), e), .0165, "hose", CH, 10, .0094, 1.25, mirror=True, weights=lambda f: {CH: 1.0} if f < .35 else {PE: 1.0} if f > .92 else {CH: 1 - (f - .35) / .57, PE: (f - .35) / .57}, light=.22, gap=.0165)
     lathe(M, [(.025, -.006), (.025, .008), (.020, .012), (.0172, .012)], e, S["hips"].N(1.020, 158), DARK, PE, 14, True)
     # handle and stencil block on top
     lug(M, o + Y * .142 + Z * .034, X, Z, Y, .070, CH, False)
@@ -4045,7 +4052,7 @@ def hands(M, S):
             v = unit(want - d * np.dot(want, d))
             sd = np.cross(d, v)
             bn = "DEF-%s.0%d.L" % (nm, k + 1)
-            lathe(M, [(r * .74, -r * 1.10), (r * .87, -r * 1.05), (r * .87, r * 1.05), (r * .74, r * 1.10)], a, sd, DARK, bn, 10, True)
+            lathe(M, [(r * .74, -r * 1.10), (r * .87, -r * 1.05), (r * .87, r * 1.05), (r * .74, r * 1.10)], a, sd, DARK, bn, 8, True)
             m = a + d * L * .53
             if k < 2:
                 box(M, (m, sd, v, d), (r * 1.72, r * 1.72, L * .72), DARK, bn, .0030, 1, mirror=True)
@@ -4102,7 +4109,7 @@ def cannon(M, S):
         box(M, (p + n * .100, sd, D, n), (.080, .030, .034), GUN, FB, .004, 1, mirror="R")
     a = m + sd * .0 + n * .062
     pts = [a, a + n * .050 - D * .030, vec(.500, .150, 1.500), vec(.360, .236, 1.560), vec(.200, .262, 1.470), vec(.150, .236, 1.420)]
-    cable(M, pts, .0250, "hose", CH, 12, .0110, 1.4, mirror="R", weights=lambda f: {FB: 1.0} if f < .10 else {FB: 1 - (f - .1) / .3, UB: (f - .1) / .3} if f < .40 else {UB: 1 - (f - .4) / .4, CH: (f - .4) / .4} if f < .80 else {CH: 1.0}, light=.10, gap=.0200)
+    cable(M, pts, .0250, "hose", CH, 12, .0124, 1.4, mirror="R", weights=lambda f: {FB: 1.0} if f < .10 else {FB: 1 - (f - .1) / .3, UB: (f - .1) / .3} if f < .40 else {UB: 1 - (f - .4) / .4, CH: (f - .4) / .4} if f < .80 else {CH: 1.0}, light=.10, gap=.0200)
     lathe(M, [(.034, -.012), (.034, .010), (.029, .014), (.0255, .014)], a, unit(n * .9 - D * .3), DARK, FB, 18, "R")
 
 

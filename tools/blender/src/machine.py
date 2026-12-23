@@ -114,7 +114,7 @@ def worn(d, name, keep=1.15):
     d.m[name] = (d.m[name] * np.clip((n / 1.5 + keep) * 2.2, .10, 1)).astype(np.float32)
 
 
-def panel(line=.0095, trim=.0040, rivet=.022, bolts=.0044, hazard=(), words=(), hits=(), extra=None, age=.8, **k):
+def panel(line=.0095, trim=.0040, rivet=.022, bolts=.0044, hazard=(), words=(), hits=(), extra=None, age=.8, tint="decal", **k):
     """Bolted training-range panel: stencils, white hazard stripes and paint-round hits."""
     base = art_jog(line, trim, 0, rivet=0, **k)
 
@@ -127,12 +127,14 @@ def panel(line=.0095, trim=.0040, rivet=.022, bolts=.0044, hazard=(), words=(), 
             d.h += (.0015 * np.sqrt(np.clip(1 - (q / .0028) ** 2, 0, 1))).astype(np.float32)
             d.paint("trim", q - .0022, .5, .0010)
         for cx, cy, w, h, pitch in hazard:
-            d.stripes(np.maximum(d.box(cx * W, cy * H, w * d.w, h * d.t), (line or trim) + .0020 - d.rim), pitch, "decal")
+            d.stripes(np.maximum(d.box(cx * W, cy * H, w * d.w, h * d.t), (line or trim) + .0020 - d.rim), pitch, tint)
         for s, x, y, h, r in words:
             d.text(s, x * W, y * H, h, r)
         if extra:
             extra(d)
         worn(d, "decal", 1.30)
+        if hazard and tint != "decal":
+            worn(d, tint, 1.10)
         if bolts:
             d.bolts((line or trim) + .0060, bolts)
         for cx, cy, r in hits:

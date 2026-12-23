@@ -183,6 +183,7 @@ def cable(M, pts, r, mat, bone, seg=8, pitch=.0072, deep=1.0, mirror=False, weig
 def horn(M, st, mat, bone, seg=12, rows=None, mirror=False, art=None, front=(0, -1, 0), sharp=1.30, weights=None):
     """Blade, claw or fin with two honed edges. st: (t, centre, half thickness, front, back)."""
     s = Limb([(t, c, a, f, b, sharp) for t, c, a, f, b in st], front=front)
+    s.fixed = True
     t0, t1 = s.ts[0], s.ts[-1]
     pts = [s.C(t0 + (t1 - t0) * i / 20, 0) for i in range(21)]
     L = sum(np.linalg.norm(pts[i + 1] - pts[i]) for i in range(20))
@@ -209,8 +210,7 @@ def horn(M, st, mat, bone, seg=12, rows=None, mirror=False, art=None, front=(0, 
             F.append(f)
             uv.append([(per + V[k] @ vec(1, .3, 0), V[k] @ vec(0, .3, 1)) for k in f])
             px.append([CANVASES.pixel(per * .25, L * (.02 if e == 0 else .98), per, L)] * 4)
-    q = [V[k] for k in F[seg // 4]]
-    if np.dot(np.cross(q[1] - q[0], q[2] - q[0]), sum(q) / 4 - (sum(R[0]) + sum(R[1])) / (2 * seg)) < 0:
+    if inside_out(V, F):
         F, uv, px = [f[::-1] for f in F], [f[::-1] for f in uv], [f[::-1] for f in px]
     ws = [weights(i / (n - 1)) for i in range(n) for _ in range(seg)] + [weights(0), weights(1)] if weights else bone
     M.add(V, F, uv, mat, ws, W, mirror, ((can, can), px) if can is not None else None)

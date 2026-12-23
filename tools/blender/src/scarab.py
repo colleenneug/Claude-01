@@ -197,8 +197,8 @@ def deck(M, S):
         t = -.012 + .064 * k
         plate(M, B, (t, t + .058), (103, 128), .0075, .0105, ("shell", "deep")[k % 2], BD, mirror=True, bev=.0030, step=.0180, lip=.007, T0=[(0, t + .016), (1, t - .004)], T1=[(0, t + .060), (1, t + .040)], h=lambda a, b: .0095 * a * (1 - .5 * b), seed=30 + k % 3, art=art_shell(.0044, .0024))
     for k in range(3):                                                    # tail segments past the wing cases
-        t = .548 + .036 * k
-        plate(M, B, (t, t + .058), (-100 + 6 * k, 100 - 6 * k), .0100 - .0022 * k, .0095, ("shell", "deep")[k % 2], BD, eb=(.5,), bev=.0030, step=.0200, lip=.007, T1=[(0, t + .040), (.5, t + .066), (1, t + .040)], h=ridge(.008, .3), art=art_shell(.0046, .0024))
+        t = .515 + .034 * k
+        plate(M, B, (t, t + .058), (-100 + 6 * k, 100 - 6 * k), .0100 - .0022 * k, .0095, ("shell", "deep")[k % 2], BD, eb=(.5,), bev=.0030, step=.0200, lip=.007, T1=[(0, t + .040), (.5, t + .064), (1, t + .040)], h=ridge(.008, .3), back=True, art=art_shell(.0046, .0024))
     # tail vent: slatted, with the engine burning behind it
     o, f = vec(0, .600, .462), vec(0, 1, -.10)
     sq = dict(scale=(1.0, .52), ref=(1, 0, 0))

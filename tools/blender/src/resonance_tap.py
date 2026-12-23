@@ -80,7 +80,7 @@ def core(M, S):
     I = Spire(.80)
     for k in range(N_):
         for s in (-1, 1):
-            cable(M, [I.P(t, 72 * k + 36 + s * (13 + 3 * math.sin(5 * t + k))) for t in np.linspace(.02, 2.52, 22)], lambda f: .0170 - .0070 * f, "hose", BD, 7, .0085, 1.2, light=.35 if (k + s) % 3 == 0 else 0.0, gap=.0340)
+            cable(M, [I.P(t, 72 * k + 36 + s * (13 + 3 * math.sin(5 * t + k))) for t in np.linspace(.02, 2.52, 22)], lambda f: .0170 - .0070 * f, "hose", BD, 7, .0130, 1.2, light=.35 if (k + s) % 3 == 0 else 0.0, gap=.0340)
 
 
 def blades(M, S):
@@ -93,9 +93,10 @@ def blades(M, S):
             L, big = t1 - t0, i % 2 == 0
             song_ = dict(pts=[(-.46, -.80), (-.36, -.10), (-.52, .62)], lines=4, gap=.0068, notes=8, lit=2, fan=.7)
             crk = {(0, 1): [((.1, -.1), 74, .20, .0030, 10)], (0, 3): [((.4, .3), 230, .13, .0026, 7)], (2, 2): [((-.2, -.5), 80, .17, .0028, 9)], (3, 0): [((.2, .2), 262, .14, .0026, 8)], (4, 4): [((0, -.2), 96, .16, .0026, 8)], (1, 5): [((.2, -.6), 88, .15, .0026, 8)], (3, 6): [((-.1, 0), 70, .10, .0022, 6)]}.get((k, i), ())
-            plate(M, S, (t0, t1), (u - w, u + w), .0080 + .0060 * (1 - i / 8), .0220 - .0085 * i / 8, "shell" if big else "deep", BD, bev=.0055 - .0018 * i / 8, step=.0420, lip=.014, eb=(.5,), seed=10 * k + i,
+            plate(M, S, (t0, t1), (u - w, u + w), .0080 + .0060 * (1 - i / 8), .0220 - .0085 * i / 8, "shell" if big else "deep", BD, bev=.0055 - .0018 * i / 8, step=.0640, lip=.014, eb=(.5,), seed=10 * k + i,
                   T0=[(0, t0 + .060), (.5, t0), (1, t0 + .060)], T1=[(0, t1 - .090), (.28, t1 - .030), (.5, t1 + .030), (.72, t1 - .030), (1, t1 - .090)], U0=[(0, u - w * .72), (.30, u - w), (.75, u - w * .92), (1, u - w * .62)], U1=[(0, u + w * .72), (.30, u + w), (.75, u + w * .92), (1, u + w * .62)],
-                  h=lambda a, b, i=i: (.034 - .018 * i / 8) * max(0.0, 1 - abs(2 * b - 1) / .55) * (.35 + .65 * a), art=art_shell(.0090 - .003 * i / 8, .0038, songs=[song_] if big else (), grooves=[] if big else [[(-.5, -.7), (-.42, .55)], [(.5, -.7), (.42, .55)]], cracks=crk))
+                  h=lambda a, b, i=i: (.034 - .018 * i / 8) * max(0.0, 1 - abs(2 * b - 1) / .55) * (.35 + .65 * a), art=art_shell(.0090 - .003 * i / 8, .0038, .0190 if big else 0, songs=[song_, {**song_, "pts": [(-x_, y_) for x_, y_ in song_["pts"]], "lit": 1}] if big else (), inlay=[[(-.10, -.75), (-.13, 0), (-.05, .60)], [(.10, -.75), (.13, 0), (.05, .60)]] if big else [],
+                                grooves=[] if big else [[(q, -.80 + .25 * abs(q)), (q * .92, .0), (q * .55, .66 - .3 * abs(q))] for q in (-.66, -.44, -.22, .22, .44, .66)], lit=[[(-.33, -.55), (-.31, .30)]] if not big and k % 2 else (), cracks=crk))
             # thorns where one leaf overlaps the next
             if (i + k) % 2 == 0 and i < 7:
                 p, n = S.P(t1 - .010, u), S.out(t1, u)
@@ -103,11 +104,11 @@ def blades(M, S):
                 horn(M, [(0, tuple(p + n * .012 - z * .040), .0110 * q, .026 * q, .030 * q), (.45, tuple(p + n * .058 * q + z * .020), .0085 * q, .018 * q, .021 * q), (1, tuple(p + n * .118 * q + z * .105 * q), .0008, .002, .002)], "steel", BD, 10, 7, front=tuple(n), sharp=1.45)
     # thin ribs spiralling the other way, tying the blades together
     for k in range(3):
-        path = [S.C(t) + vec(math.sin(a), -math.cos(a), 0) * (S.R(t) + .040 - .008 * t) for t, a in ((t, rad(120 * k - 150 * t)) for t in np.linspace(.10, 2.42, 26))]
-        tube(M, path, lambda f: .0140 - .0060 * f, "deep", BD, 7, 72)
+        path = [S.C(t) + vec(math.sin(a), -math.cos(a), 0) * (S.R(t) + .068 - .012 * t) for t, a in ((t, rad(120 * k - 235 * t)) for t in np.linspace(.10, 2.42, 26))]
+        tube(M, path, lambda f: .0140 - .0060 * f, "deep", BD, 7, 56)
         for j in range(2, 24, 3):
             p, n = path[j], unit(path[j] - S.C(path[j][2]))
-            lathe(M, [(.0090, -.016), (.0165, -.011), (.0165, .011), (.0090, .016)], p, path[j + 1] - path[j - 1], "steel", BD, 9, caps=(False, False))
+            lathe(M, [(.0090, -.016), (.0165, -.011), (.0165, .011), (.0090, .016)], p, path[j + 1] - path[j - 1], "deep", BD, 9, caps=(False, False))
 
 
 def crown(M, S):
@@ -154,7 +155,7 @@ def roots(M, S):
         far, w = g.uniform(.72, 1.12), g.uniform(-.12, .12)
         r = g.uniform(.0130, .0215)
         pts = [e * .26 + vec(0, 0, g.uniform(.20, .36)), e * .40 + s * w * .2 + vec(0, 0, g.uniform(.10, .17)), e * (.40 + (far - .40) * .35) + s * w + vec(0, 0, r * 1.1), e * (.40 + (far - .40) * .70) + s * w * .1 + vec(0, 0, r * .9), e * far - s * w * .9 + vec(0, 0, -.045)]
-        cable(M, pts, lambda f, r=r: r * (1 - .55 * f), "hose", BD, 7, .0085, 1.2, light=.45 if k % 4 == 0 else 0.0, gap=.0330)
+        cable(M, pts, lambda f, r=r: r * (1 - .55 * f), "hose", BD, 7, .0130, 1.2, light=.45 if k % 4 == 0 else 0.0, gap=.0330)
         if k % 2:                                                       # a finer root splits off
             q = pts[2]
             tube(M, [q, q + e * .10 + s * .07 * (-1) ** (k // 2) + vec(0, 0, -.002), q + e * .20 + s * .17 * (-1) ** (k // 2) + vec(0, 0, -.030)], lambda f, r=r: r * .55 * (1 - .7 * f), "deep", BD, 6, 9)
@@ -174,9 +175,9 @@ def rings(M, S):
                     shard(M, Q.C(t, 0) + Q.a * .012 * (-1) ** i, Q.along(t) + Q.dir(t) * .25 * (-1) ** i, .075 * sz, .017 * sz, 40 + i + 9 * j, "deep" if i % 2 else "crystal", b)
                 continue
             m = (a + e) / 2
-            plate(M, Q, (a, e), (-118, 118), 0, .0095 * sz, ("shell", "deep")[(k + j) % 2], b, bev=.0032 * sz, step=.0260, lip=.007, eb=(.5,), seed=50 + 10 * j + k, T0=[(0, a + 4), (.5, a - 1), (1, a + 4)], T1=[(0, e), (.5, e - 4), (1, e)], h=ridge(.0110 * sz, .55),
+            plate(M, Q, (a, e), (-118, 118), 0, .0095 * sz, ("shell", "deep")[(k + j) % 2], b, bev=.0032 * sz, step=.0420, lip=.007, eb=(.5,), seed=50 + 10 * j + k, T0=[(0, a + 4), (.5, a - 1), (1, a + 4)], T1=[(0, e), (.5, e - 4), (1, e)], h=ridge(.0110 * sz, .55),
                   art=art_shell(.0054, .0026, songs=[dict(pts=[(-.52, -.78), (-.44, 0), (-.52, .78)], lines=3, gap=.0054, notes=6, lit=2)] if k % 2 == 0 else (), cracks=[((.4, .2), -90, .070, .0019, 4)] if k == 0 else ()))
-            tube(M, [Q.C(t, 0) for t in np.linspace(a + 1, e - 1, 7)], .0115 * sz, "light", b, 7, 11)
+            tube(M, [Q.C(t, 0) for t in np.linspace(a + 1, e - 1, 7)], .0115 * sz, "light", b, 6, 9)
             p = lambda deg, o: tuple(Q.c + Q.dir(deg) * (R + .034 * sz + o))
             horn(M, [(0, p(m + 6, -.004), .0100 * sz, .019 * sz, .019 * sz), (.45, p(m, .030 * sz), .0075 * sz, .014 * sz, .014 * sz), (1, p(m - 8, .092 * sz), .0007, .0018, .0018)], "steel", b, 10, 7, front=tuple(Q.dir(m)), sharp=1.45)
 
@@ -186,7 +187,7 @@ VIOLET = (.105, .008, .430)
 
 
 def tap_materials():
-    M = cyber_materials(shell=((.013, .018, .046), (.040, .054, .112)), deep=((.0075, .0095, .018), (.021, .026, .044)), steel=((.082, .088, .118), (.190, .200, .250)), bronze=((.060, .040, .110), (.140, .100, .230)), shine=(.40, .43, .56),
+    M = cyber_materials(shell=((.016, .024, .062), (.055, .076, .158)), deep=((.0085, .0105, .022), (.027, .033, .058)), steel=((.082, .088, .118), (.190, .200, .250)), bronze=((.085, .050, .170), (.200, .135, .350)), shine=(.40, .43, .56),
                         oil=(.075, .018, .130), burnt=(.020, .010, .036), dust=(.080, .076, .080), dusty=.55, cable=((.0070, .0072, .0100), (.020, .021, .030), (.070, .072, .095)), glow=VIOLET, core=(.62, .30, 1.0))
 
     def crystal(N):
@@ -195,7 +196,7 @@ def tap_materials():
         vein = N.math("POWER", N.sub(1, N.math("ABSOLUTE", N.mul(N.sub(N.noise(7, 4, .55, dist=1.1), .5), 2))), 44)
         edge = N.attr("wear")
         col = N.mix(n1, (.006, .009, .030), (.024, .034, .100))
-        col = N.mix(N.mul(edge, N.step(.35, .60, n2)), col, (.22, .24, .42))
+        col = N.mix(N.mul(edge, N.step(.35, .60, n2)), col, (.055, .070, .170))
         em = N.mix(N.math("MULTIPLY", vein, .42, clamp=True), (0, 0, 0), VIOLET)
         return dict(color=col, metal=.10, rough=N.add(.07, N.mul(n2, .16)), height=N.mul(n2, .0004), emit=em, power=5.0, round=.0010)
 

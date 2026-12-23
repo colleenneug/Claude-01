@@ -457,7 +457,7 @@ class Canvases:
 
     def finish(self, objects, mats):
         """Pack all canvases into one sheet and point every corner at its spot."""
-        W = 4096
+        W = max([4096] + [-(-it[0].shape[1] // 4) * 4 for it in self.items])
         order = sorted(range(len(self.items)), key=lambda i: -self.items[i][0].shape[0])
         x, y, row, pos = 16, 0, 16, {}
         for i in order:

@@ -1250,10 +1250,9 @@ def cull_hidden(rig, obs, swing=(), rays=56, grow=1, whole=()):
             if ln < 1e-12:
                 continue
             n, c = n / ln, q.mean(0)
-            dirs = [Vector(d) for d in D[D @ n > .04]]
-            for p in [c, *(c + (q - c) * .75)]:
-                o = Vector(p + n * 4e-4)
-                if any(T.ray_cast(o, d, 5)[0] is None for d in dirs):
+            for n in (n, -n):                                 # thin sheets can be seen from behind too
+                dirs = [Vector(d) for d in D[D @ n > .04]]
+                if any(T.ray_cast(Vector(p + n * 4e-4), d, 5)[0] is None for p in [c, *(c + (q - c) * .75)] for d in dirs):
                     seen[i] = True
                     break
     start = 0
