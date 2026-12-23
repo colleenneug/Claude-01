@@ -469,6 +469,10 @@ struct WorldSnapshot {
     std::string enemyId;  // reinforcements and the boss arrive mid-mission
     glm::vec3 pos{0.0f};
     f32 yaw = 0.0f, hp = 0.0f, maxHp = 0.0f, deathT = 0.0f, bob = 0.0f, singT = 0.0f;
+    // The attack, posed (Hostile's fields of the same names).
+    f32 cooldown = 0.0f, aimRaise = 0.0f, sinceAttack = 99.0f, crouch = 0.0f, lean = 0.0f, lungeT = -1.0f;
+    glm::vec3 aimPoint{0.0f}, lungeDir{0.0f, 0.0f, 1.0f};
+    bool climbing = false;
     HostileState state = HostileState::Idle;
     bool asleep = false;
     bool boss = false;

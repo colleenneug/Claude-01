@@ -10,6 +10,11 @@
 //     the gun and both hands where they rest, a magazine leaves and a new
 //     one is seated, shells go in one at a time, kicks settle, and the
 //     swap, sprint and dry click start and end in place;
+//   - the Marauder's and Scarab's attacks: the Marauder raises its cannon
+//     and holds it before it fires, hides behind a crate (crouched, its hit
+//     spheres down) and comes up to shoot; the Scarab coils, darts in,
+//     bites, springs back and misses a target that stepped away, climbs
+//     over a crate in its way rather than round it, and calls its swarm;
 //   - co-op: a client's replica predicting its own movement exactly as the
 //     server moves it, and turning the server's snapshots into events.
 
@@ -49,6 +54,8 @@ const ContentLibrary& library() {
 }
 
 const EnemyType& scarab() { return *library().enemy("scarab"); }
+const EnemyType& marauder() { return *library().enemy("marauder"); }
+const EnemyType& thrall() { return *library().enemy("thrall"); }
 
 // A gun with round numbers: no spread, 10 a round, x2 to the head.
 WeaponDef testGun() {
@@ -219,16 +226,170 @@ TEST_CASE("a launcher's round flies, falls, and bursts: full on what it struck, 
 // ---------------------------------------------------------------- the Cyber
 
 TEST_CASE("a Cyber: chases from 40 m, attacks in range on its timer, sidesteps nothing in the open") {
-  Hostile h = standingAt({0.0f, 0.0f, 30.0f});
+  Hostile h;
+  h.spawn(thrall(), {0.0f, 0.0f, 30.0f});  // a plain swing (the Scarab lunges: below)
   const glm::vec3 you{0.0f};
   h.update(kDt, you, {}, 0.0f);
   CHECK(h.state == HostileState::Chase);
   int attacks = 0;
   for (int i = 0; i < static_cast<int>(20.0f / kDt); ++i) attacks += h.update(kDt, you, {}, 0.0f) ? 1 : 0;
   CHECK(h.state == HostileState::Attack);
-  CHECK(glm::length(h.pos) < scarab().attackRange);
+  CHECK(glm::length(h.pos) < thrall().attackRange);
   CHECK(attacks >= 5);
   CHECK(h.stuckT == doctest::Approx(0.0f));
+}
+
+// ------------------------------------------- the Marauder's and Scarab's attacks
+
+TEST_CASE("the Marauder: raises its cannon and holds it levelled before the first shot, kicks on the shot") {
+  REQUIRE(marauder().attack == AttackStyle::Aim);
+  Hostile h;
+  h.spawn(marauder(), {0.0f, 0.0f, 15.0f});
+  h.cooldown = 0.0f;  // ready the moment it is in range
+  const glm::vec3 you{0.0f};
+  f32 firedAt = -1.0f, levelledAt = -1.0f;
+  for (int i = 0; i < static_cast<int>(4.0f / kDt) && firedAt < 0.0f; ++i) {
+    const f32 now = static_cast<f32>(i) * kDt;
+    if (h.update(kDt, you, {}, 0.0f)) firedAt = now;
+    if (levelledAt < 0.0f && h.aimRaise >= 1.0f) levelledAt = now;
+  }
+  REQUIRE(firedAt > 0.0f);
+  REQUIRE(levelledAt >= 0.0f);
+  CHECK(h.state == HostileState::Attack);
+  // Up from the hip, then the charge: never a snap shot.
+  CHECK(levelledAt >= kCyber.aimRaiseSeconds - 2.0f * kDt);
+  CHECK(firedAt - levelledAt >= kCyber.aimHold - 2.0f * kDt);
+  CHECK(h.sinceAttack == doctest::Approx(0.0f));
+  CHECK(glm::length(h.aimPoint - glm::vec3(0.0f, 1.2f, 0.0f)) < 1e-3f);
+  // Out of range, it lowers the cannon again.
+  for (int i = 0; i < static_cast<int>(1.0f / kDt); ++i) h.update(kDt, {0.0f, 0.0f, 60.0f}, {}, 0.0f);
+  CHECK(h.state == HostileState::Chase);
+  CHECK(h.aimRaise == doctest::Approx(0.0f));
+}
+
+TEST_CASE("the Marauder: ducks behind a crate (hit spheres down, out of sight), comes up to fire, ducks again") {
+  REQUIRE(marauder().takesCover);
+  // A chest-high crate 2 m in front of where it stops, between it and you.
+  const std::vector<Collider> crate{{.min = {-1.0f, 0.0f, 11.0f}, .max = {1.0f, 1.4f, 12.0f}}};
+  Hostile h;
+  h.spawn(marauder(), {0.0f, 0.0f, 16.0f});
+  const glm::vec3 you{0.0f};
+  bool hid = false, peeked = false, hidAgain = false;
+  int shots = 0;
+  f32 lowest = 1e9f;
+  for (int i = 0; i < static_cast<int>(12.0f / kDt); ++i) {
+    if (h.update(kDt, you, crate, 0.0f)) {
+      ++shots;
+      // It only ever fires up out of cover, where you can see it.
+      CHECK(h.crouch < 0.1f);
+      CHECK(clearLine({0.0f, 1.55f, 0.0f}, h.headCentre(), crate));
+    }
+    if (h.cover == CoverPhase::Hidden && h.crouch >= 1.0f) {
+      if (shots == 0) hid = true;
+      else hidAgain = true;
+      lowest = std::min(lowest, h.headCentre().y);
+      // Down behind it, you cannot see its head.
+      CHECK_FALSE(clearLine({0.0f, 1.55f, 0.0f}, h.headCentre(), crate));
+    }
+    peeked = peeked || h.cover == CoverPhase::Peeking;
+  }
+  CHECK(hid);
+  CHECK(peeked);
+  CHECK(hidAgain);
+  CHECK(shots >= 2);
+  CHECK(h.lowCover);
+  CHECK(h.pos.z > 12.0f);  // on the far side of the crate from you
+  CHECK(lowest < marauder().height * 0.93f - marauder().height * kCyber.duck + 1e-3f);
+}
+
+TEST_CASE("the Marauder: behind a tall pillar it stands hidden and steps out past the edge to fire") {
+  const std::vector<Collider> pillar{{.min = {-0.8f, 0.0f, 10.5f}, .max = {0.8f, 3.2f, 11.5f}}};
+  Hostile h;
+  h.spawn(marauder(), {0.0f, 0.0f, 15.0f});
+  const glm::vec3 you{0.0f};
+  int shots = 0;
+  bool hidden = false;
+  for (int i = 0; i < static_cast<int>(12.0f / kDt); ++i) {
+    if (h.update(kDt, you, pillar, 0.0f)) {
+      ++shots;
+      CHECK(std::abs(h.pos.x) > 0.8f);  // out past the edge
+    }
+    if (h.cover == CoverPhase::Hidden && glm::length(h.pos - h.hideSpot) < 0.1f) {
+      hidden = true;
+      CHECK_FALSE(clearLine({0.0f, 1.55f, 0.0f}, h.headCentre(), pillar));
+      CHECK(h.crouch == doctest::Approx(0.0f));
+    }
+  }
+  CHECK_FALSE(h.lowCover);
+  CHECK(hidden);
+  CHECK(shots >= 2);
+}
+
+TEST_CASE("the Scarab: coils, darts in, bites, springs back; a target that steps away is missed") {
+  REQUIRE(scarab().attack == AttackStyle::Lunge);
+  // Alert, in range and ready: it starts to lunge within a few steps.
+  auto ready = [](Hostile& c, glm::vec3 at) {
+    c.cooldown = 0.0f;
+    for (int i = 0; i < 4 && !c.lunging(); ++i) c.update(kDt, at, {}, 0.0f);
+  };
+  Hostile h = standingAt({0.0f, 0.0f, 1.8f});
+  const glm::vec3 you{0.0f};
+  ready(h, you);
+  REQUIRE(h.lunging());
+  const f32 start = h.pos.z;
+  f32 nearest = start;
+  bool landed = false;
+  f32 landedAt = -1.0f;
+  for (int i = 0; i < static_cast<int>(1.5f / kDt) && h.lunging(); ++i) {
+    if (h.update(kDt, you, {}, 0.0f)) {
+      landed = true;
+      landedAt = h.lungeT;
+    }
+    nearest = std::min(nearest, h.pos.z);
+  }
+  CHECK(landed);
+  CHECK(landedAt == doctest::Approx(kCyber.coilSeconds + kCyber.dartSeconds).epsilon(0.05));
+  CHECK(nearest < start - 0.5f);                                // it darted in
+  CHECK(nearest > scarab().radius + 0.3f);                      // to you, not through you
+  CHECK(h.pos.z > nearest + kCyber.springBack - 0.1f);          // and sprang back out
+  CHECK_FALSE(h.lunging());
+
+  // Again, but you step back 3 m while it coils: the jaws close on air.
+  Hostile miss = standingAt({0.0f, 0.0f, 1.8f});
+  ready(miss, you);
+  REQUIRE(miss.lunging());
+  bool bitYou = false;
+  for (int i = 0; i < static_cast<int>(0.6f / kDt); ++i) bitYou = miss.update(kDt, {0.0f, 0.0f, -3.0f}, {}, 0.0f) || bitYou;
+  CHECK_FALSE(bitYou);
+  CHECK_FALSE(miss.bit);
+}
+
+TEST_CASE("the Scarab: climbs up and over a crate in its way instead of going round it") {
+  REQUIRE(scarab().climbs);
+  // A long low wall across its path, too wide to walk round in the time.
+  const std::vector<Collider> wall{{.min = {-12.0f, 0.0f, 9.0f}, .max = {12.0f, 1.6f, 10.0f}}};
+  Hostile h = standingAt({0.0f, 0.0f, 16.0f});
+  const glm::vec3 you{0.0f};
+  bool climbed = false;
+  f32 highest = 0.0f;
+  for (int i = 0; i < static_cast<int>(6.0f / kDt) && h.pos.z > 4.0f; ++i) {
+    h.update(kDt, you, wall, 0.0f);
+    climbed = climbed || h.climbing;
+    highest = std::max(highest, h.pos.y);
+  }
+  CHECK(climbed);
+  CHECK(highest == doctest::Approx(1.6f).epsilon(0.02));  // up on top...
+  CHECK(h.pos.z < 9.0f);                                   // ...and over
+  CHECK(h.pos.y == doctest::Approx(0.0f));                 // down the far side
+  CHECK(std::abs(h.pos.x) < 2.0f);                         // straight over, not round
+  // Nothing taller than climbMaxTop: an arena's wall is not a way out.
+  const std::vector<Collider> tall{{.min = {-12.0f, 0.0f, 9.0f}, .max = {12.0f, 6.0f, 10.0f}}};
+  Hostile stuck = standingAt({0.0f, 0.0f, 16.0f});
+  for (int i = 0; i < static_cast<int>(3.0f / kDt); ++i) {
+    stuck.update(kDt, you, tall, 0.0f);
+    CHECK_FALSE(stuck.climbing);
+  }
+  CHECK(stuck.pos.y == doctest::Approx(0.0f));
 }
 
 TEST_CASE("asleep is a stun with no end; being shot wakes it; killed, it is gone 1.4 s later") {

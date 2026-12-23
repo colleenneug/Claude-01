@@ -123,12 +123,207 @@ void Hostile::spawn(const EnemyType& enemy, glm::vec3 at, bool boss, f32 hpMult)
   avoidSide = std::fmod(std::abs(at.x * 12.9898f + at.z * 78.233f), 1.0f) < 0.5f ? 1.0f : -1.0f;
 }
 
-glm::vec3 Hostile::headCentre() const noexcept { return pos + glm::vec3(0.0f, type->height * 0.93f, 0.0f); }
-glm::vec3 Hostile::bodyCentre() const noexcept { return pos + glm::vec3(0.0f, type->height * 0.55f, 0.0f); }
+glm::vec3 Hostile::headCentre() const noexcept {
+  return pos + glm::vec3(0.0f, type->height * 0.93f - duckDrop(), 0.0f);
+}
+glm::vec3 Hostile::bodyCentre() const noexcept {
+  return pos + glm::vec3(0.0f, type->height * 0.55f - duckDrop(), 0.0f);
+}
+f32 Hostile::duckDrop() const noexcept { return crouch * type->height * kCyber.duck; }
+
+namespace {
+f32 approach(f32 value, f32 goal, f32 step) noexcept {
+  return value < goal ? std::min(goal, value + step) : std::max(goal, value - step);
+}
+glm::vec3 flat(glm::vec3 v) noexcept { return {v.x, 0.0f, v.z}; }
+glm::vec3 flatDir(glm::vec3 v, glm::vec3 fallback) noexcept {
+  v.y = 0.0f;
+  const f32 l = glm::length(v);
+  return l > 1e-4f ? v / l : fallback;
+}
+// Where a player's head is, for whether cover hides a Cyber from them.
+glm::vec3 playerHead(glm::vec3 feet) noexcept { return feet + glm::vec3(0.0f, 1.55f, 0.0f); }
+}  // namespace
+
+void Hostile::walk(f32 dt, glm::vec3 heading, f32 speed, std::span<const Collider> boxes, f32 floorY) {
+  if (climbing) {
+    // Up the face, pressed against it: the push out of the box keeps it on
+    // the face until its feet are within a step of the top, and then the
+    // top is floor and the next step forward puts it up there.
+    vel = heading * 0.6f + glm::vec3(0.0f, kCyber.climbSpeed, 0.0f);
+    pos += vel * dt;
+    resolveBody(boxes, floorY, pos, type->radius, type->height);
+    if (pos.y >= climbTop - kStepHeight + 0.02f) {
+      climbing = false;
+      fallV = 0.0f;
+    }
+    stuckT = 0.0f;
+    return;
+  }
+  glm::vec3 steer = heading;
+  if (stuckT > 0.25f) steer = glm::normalize(heading + glm::vec3(-heading.z, 0.0f, heading.x) * (avoidSide * 1.3f));
+  vel.x = steer.x * speed;
+  vel.z = steer.z * speed;
+  vel.y = 0.0f;
+  const glm::vec3 before = pos;
+  pos += glm::vec3(vel.x, 0.0f, vel.z) * dt;
+  bool grounded = resolveBody(boxes, floorY, pos, type->radius, type->height);
+  const f32 moved = glm::length(glm::vec2(pos.x - before.x, pos.z - before.z));
+  stuckT = moved < speed * dt * 0.35f ? stuckT + dt : std::max(0.0f, stuckT - dt * 2.0f);
+  if (!type->climbs) return;
+
+  // Blocked by something it can get up: a box just ahead, taller than a
+  // step and no taller than climbMaxTop. Up it goes, rather than round.
+  if (grounded && moved < speed * dt * 0.6f) {
+    const glm::vec3 probe = pos + heading * (type->radius + 0.2f);
+    for (const Collider& c : boxes) {
+      const f32 rise = c.max.y - pos.y;
+      if (rise <= kStepHeight || rise > kCyber.climbMaxTop || c.min.y > pos.y + 0.3f) continue;
+      if (probe.x < c.min.x || probe.x > c.max.x || probe.z < c.min.z || probe.z > c.max.z) continue;
+      climbing = true;
+      climbTop = c.max.y;
+      stuckT = 0.0f;
+      return;
+    }
+  }
+  // Off an edge: it falls (only climbers ever end up above the floor).
+  if (!grounded) {
+    fallV -= kCyber.gravity * dt;
+    pos.y += fallV * dt;
+    if (resolveBody(boxes, floorY, pos, type->radius, type->height)) fallV = 0.0f;
+  } else {
+    fallV = 0.0f;
+  }
+}
+
+bool Hostile::findCover(glm::vec3 target, std::span<const Collider> boxes, f32 floorY) {
+  const f32 r = type->radius, hgt = type->height;
+  const glm::vec3 eye = playerHead(target);
+  const f32 standHead = hgt * 0.93f, crouchHead = hgt * (0.93f - kCyber.duck);
+  // A spot it can stand on: nothing pushes it out, and it is level with it.
+  auto free = [&](glm::vec3 spot) {
+    glm::vec3 p = spot;
+    resolveBody(boxes, floorY, p, r, hgt);
+    return glm::length(p - spot) < 0.05f;
+  };
+  auto inRange = [&](glm::vec3 spot) { return glm::length(flat(spot - target)) <= type->attackRange * 0.92f; };
+  auto sees = [&](glm::vec3 spot, f32 head) {
+    return clearLine(eye, spot + glm::vec3(0.0f, head, 0.0f), boxes);
+  };
+
+  f32 best = 1e9f;
+  bool found = false;
+  for (const Collider& c : boxes) {
+    const f32 top = c.max.y - pos.y;
+    if (top < kCyber.coverMinTop || top > kCyber.coverMaxTop || c.min.y > pos.y + 0.3f) continue;
+    const glm::vec3 half = (c.max - c.min) * 0.5f;
+    if (half.x < 0.3f || half.z < 0.3f || half.x > 5.0f || half.z > 5.0f) continue;
+    const glm::vec3 centre(c.min.x + half.x, pos.y, c.min.z + half.z);
+    if (glm::length(flat(centre - pos)) > kCyber.coverSearch + std::max(half.x, half.z)) continue;
+    const glm::vec3 away = flatDir(centre - target, glm::vec3(0.0f, 0.0f, 1.0f));
+    const glm::vec3 across(-away.z, 0.0f, away.x);
+    const f32 alongAway = std::abs(away.x) * half.x + std::abs(away.z) * half.z;
+    const f32 alongAcross = std::abs(across.x) * half.x + std::abs(across.z) * half.z;
+    const glm::vec3 behind = centre + away * (alongAway + r + 0.3f);
+
+    if (top < kCyber.coverLowTop) {
+      // Low: crouched, the box hides it; standing, it can shoot over.
+      if (!inRange(behind) || !free(behind) || sees(behind, crouchHead) || !sees(behind, standHead)) continue;
+      const f32 d = glm::length(flat(behind - pos));
+      if (d < best) {
+        best = d;
+        found = true;
+        lowCover = true;
+        hideSpot = peekSpot = behind;
+      }
+      continue;
+    }
+    // Tall: hidden near one edge, it steps out past that edge to shoot.
+    if (alongAcross < r + 0.2f) continue;
+    for (f32 side : {1.0f, -1.0f}) {
+      const glm::vec3 hide = behind + across * (side * (alongAcross - r - 0.15f));
+      const glm::vec3 peek = behind + across * (side * (alongAcross + r + 0.45f));
+      if (!inRange(peek) || !free(hide) || !free(peek) || sees(hide, standHead) || !sees(peek, standHead)) continue;
+      const f32 d = glm::length(flat(hide - pos));
+      if (d < best) {
+        best = d;
+        found = true;
+        lowCover = false;
+        hideSpot = hide;
+        peekSpot = peek;
+      }
+    }
+  }
+  return found;
+}
+
+void Hostile::stepCover(f32 dt, glm::vec3 target, std::span<const Collider> boxes, f32 floorY) {
+  coverRetry -= dt;
+  coverClock += dt;
+  auto goTo = [&](glm::vec3 spot, f32 speed) {
+    const glm::vec3 to = flat(spot - pos);
+    const f32 d = glm::length(to);
+    if (d < 0.08f) {
+      vel = glm::vec3(0.0f);
+      return true;
+    }
+    walk(dt, to / d, std::min(speed, d / std::max(dt, 1e-4f)), boxes, floorY);
+    return false;
+  };
+  switch (cover) {
+    case CoverPhase::None:
+      vel = glm::vec3(0.0f);
+      if (coverRetry <= 0.0f) {
+        coverRetry = kCyber.coverRetry;
+        if (findCover(target, boxes, floorY)) {
+          cover = CoverPhase::Moving;
+          returning = false;
+          coverClock = 0.0f;
+        }
+      }
+      break;
+    case CoverPhase::Moving:
+      if (goTo(hideSpot, type->speed)) {
+        cover = returning ? CoverPhase::None : CoverPhase::Hidden;
+        returning = false;
+        coverClock = 0.0f;
+      } else if (coverClock > kCyber.coverMoveTimeout || stuckT > 0.6f) {
+        cover = CoverPhase::None;  // could not get there: fights in the open for a while
+        returning = false;
+      }
+      break;
+    case CoverPhase::Hidden:
+      goTo(hideSpot, type->speed * 0.8f);
+      // Flanked (the box no longer hides it): off to find better.
+      if (coverClock > 0.5f) {
+        coverClock = 0.0f;
+        const f32 head = type->height * (lowCover ? 0.93f - kCyber.duck : 0.93f);
+        if (clearLine(playerHead(target), hideSpot + glm::vec3(0.0f, head, 0.0f), boxes)) {
+          cover = CoverPhase::None;
+          coverRetry = 0.0f;
+          break;
+        }
+      }
+      if (cooldown <= kCyber.peekLead) {
+        cover = CoverPhase::Peeking;
+        peekFired = false;
+        coverClock = 0.0f;
+      }
+      break;
+    case CoverPhase::Peeking:
+      goTo(peekSpot, 2.4f);
+      if (peekFired && sinceAttack > kCyber.peekStay) {
+        cover = CoverPhase::Hidden;
+        coverClock = 0.0f;
+      }
+      break;
+  }
+}
 
 bool Hostile::update(f32 dt, glm::vec3 target, std::span<const Collider> boxes, f32 floorY) {
   hitFlash = std::max(0.0f, hitFlash - dt * 4.0f);
   singT = std::max(0.0f, singT - dt);
+  sinceAttack += dt;
   if (state == HostileState::Gone) return false;
 
   // A structure stands where it was built and never attacks.
@@ -139,7 +334,22 @@ bool Hostile::update(f32 dt, glm::vec3 target, std::span<const Collider> boxes, 
     if (state == HostileState::Dying && (deathT += dt) > kDyingSeconds) state = HostileState::Gone;
     return false;
   }
+  // Whatever it was doing stops: off a wall it was climbing, out of a lunge.
+  auto interrupt = [&] {
+    lungeT = -1.0f;
+    climbing = false;
+    cover = CoverPhase::None;
+    returning = false;
+    aimHeld = 0.0f;
+    if (pos.y > floorY + 1e-3f && type->climbs) {
+      fallV -= kCyber.gravity * dt;
+      pos.y += fallV * dt;
+      if (resolveBody(boxes, floorY, pos, type->radius, type->height)) fallV = 0.0f;
+    }
+  };
   if (state == HostileState::Dying) {
+    interrupt();
+    crouch = approach(crouch, 0.0f, dt * 2.0f);
     if ((deathT += dt) > kDyingSeconds) state = HostileState::Gone;
     return false;
   }
@@ -150,6 +360,8 @@ bool Hostile::update(f32 dt, glm::vec3 target, std::span<const Collider> boxes, 
     cooldown = std::max(cooldown, 0.35f);
     vel = glm::vec3(0.0f);
     bob += dt * 0.6f;
+    interrupt();
+    aimRaise = approach(aimRaise, 0.0f, dt * 2.0f);
     return false;
   }
 
@@ -158,60 +370,147 @@ bool Hostile::update(f32 dt, glm::vec3 target, std::span<const Collider> boxes, 
   const f32 dist = glm::length(toTarget);
   const glm::vec3 dir = dist > 1e-4f ? toTarget / dist : glm::vec3(0.0f, 0.0f, 1.0f);
   const bool attackReady = cooldown <= 0.0f;
+  const bool aims = type->attack == AttackStyle::Aim;
+  const bool lunges = type->attack == AttackStyle::Lunge;
+  aimPoint = target + glm::vec3(0.0f, 1.2f, 0.0f);
   // A ranged Cyber has to see you to shoot you. (The original let it shoot
   // through walls; that is a change here on purpose, or a Marauder parked
   // behind a house kills a player who took cover and can never be found.)
-  const bool inSight =
-      !type->ranged || clearLine(headCentre(), target + glm::vec3(0.0f, 1.2f, 0.0f), boxes);
-
-  // Walks along `dir` at `speed`, sidestepping once stuck; tracks progress.
-  auto walk = [&](f32 speed) {
-    glm::vec3 steer = dir;
-    if (stuckT > 0.25f) steer = glm::normalize(dir + glm::vec3(-dir.z, 0.0f, dir.x) * (avoidSide * 1.3f));
-    vel.x = steer.x * speed;
-    vel.z = steer.z * speed;
-    const glm::vec3 before = pos;
-    pos += vel * dt;
-    resolveBody(boxes, floorY, pos, type->radius, type->height);
-    const f32 moved = glm::length(glm::vec2(pos.x - before.x, pos.z - before.z));
-    stuckT = moved < speed * dt * 0.35f ? stuckT + dt : std::max(0.0f, stuckT - dt * 2.0f);
-  };
+  // In cover (or on the way to it), it is where it would peek from that
+  // counts: it does not give up because the crate it is walking behind
+  // hides you for a moment.
+  const bool inCover = cover != CoverPhase::None;
+  const glm::vec3 shootFrom = (inCover ? peekSpot : pos) + glm::vec3(0.0f, type->height * 0.93f, 0.0f);
+  const bool inSight = !type->ranged || clearLine(shootFrom, target + glm::vec3(0.0f, 1.2f, 0.0f), boxes);
+  bool landed = false;
 
   switch (state) {
     case HostileState::Idle:
       if (dist < kAlertRadius) state = HostileState::Chase;
       break;
     case HostileState::Chase:
-      if (dist <= type->attackRange && inSight) {
+      if (dist <= type->attackRange && inSight && !climbing) {
         state = HostileState::Attack;
+        coverRetry = 0.0f;  // looks for cover as soon as it is in range
+        anchor = pos;
         break;
       }
-      walk(type->speed);
+      walk(dt, dir, type->speed, boxes, floorY);
       yaw = std::atan2(dir.x, dir.z);
       break;
-    case HostileState::Attack:
+    case HostileState::Attack: {
+      if (lunges && lunging()) {
+        // Coil, dart, bite, spring back: nothing else until it is done.
+        const f32 before = lungeT;
+        lungeT += dt;
+        const f32 dartAt = kCyber.coilSeconds, biteAt = dartAt + kCyber.dartSeconds;
+        const f32 springEnd = biteAt + kCyber.springSeconds;
+        yaw = std::atan2(lungeDir.x, lungeDir.z);
+        if (lungeT > dartAt && before < biteAt) {
+          const f32 t = std::min(lungeT, biteAt) - std::max(before, dartAt);
+          const glm::vec3 p0 = pos;
+          pos += lungeDir * (lungeReach / kCyber.dartSeconds * t);
+          resolveBody(boxes, floorY, pos, type->radius, type->height);
+          vel = (pos - p0) / std::max(dt, 1e-4f);
+        } else if (lungeT > biteAt && lungeT <= springEnd) {
+          const glm::vec3 p0 = pos;
+          pos -= lungeDir * (kCyber.springBack / kCyber.springSeconds * dt);
+          resolveBody(boxes, floorY, pos, type->radius, type->height);
+          vel = (pos - p0) / std::max(dt, 1e-4f);
+        } else {
+          vel = glm::vec3(0.0f);
+        }
+        if (before < biteAt && lungeT >= biteAt) {
+          // The jaws close where it is now: a target that stepped away is missed.
+          bit = glm::length(flat(target - pos)) <= type->attackRange * kCyber.biteReach;
+          landed = bit;
+          sinceAttack = 0.0f;
+          cooldown = type->attackRate;
+        }
+        if (lungeT > springEnd) lungeT = -1.0f;
+        break;
+      }
       yaw = std::atan2(dir.x, dir.z);
-      if (dist > type->attackRange * 1.15f || !inSight) {
+      // In cover and you moved where it cannot see you from there: back to
+      // where it last could, rather than straight at you into the crate.
+      if (inCover && !returning && !inSight && dist <= type->attackRange * 1.15f) {
+        cover = CoverPhase::Moving;
+        returning = true;
+        hideSpot = peekSpot = anchor;
+        lowCover = true;
+        coverClock = 0.0f;
+        coverRetry = kCyber.coverRetry;
+        stepCover(dt, target, boxes, floorY);
+        break;
+      }
+      if (dist > type->attackRange * 1.15f || (!inSight && !(returning && cover == CoverPhase::Moving))) {
         state = HostileState::Chase;
+        returning = false;
+        cover = CoverPhase::None;
+        aimHeld = 0.0f;
         break;
       }
-      // A melee type keeps closing so the swing lands; a ranged one stands.
-      if (!type->ranged && dist > type->radius + 0.6f) walk(type->speed * 0.6f);
-      else vel = glm::vec3(0.0f);
+      if (lunges) {
+        // Edges in until it is close enough to spring.
+        if (dist > type->attackRange * 0.75f) walk(dt, dir, type->speed * 0.5f, boxes, floorY);
+        else vel = glm::vec3(0.0f);
+      } else if (type->ranged && type->takesCover) {
+        stepCover(dt, target, boxes, floorY);
+      } else if (!type->ranged && dist > type->radius + 0.6f) {
+        // A melee type keeps closing so the swing lands; a ranged one stands.
+        walk(dt, dir, type->speed * 0.6f, boxes, floorY);
+      } else {
+        vel = glm::vec3(0.0f);
+      }
       break;
+    }
     default:
       break;
   }
 
-  bob += dt * (1.4f + glm::length(glm::vec2(vel.x, vel.z)) * 1.6f);
-  if (state == HostileState::Attack) {
+  // Up over low cover or out past tall cover's edge (the hit spheres follow).
+  const bool up = cover == CoverPhase::Peeking || cover == CoverPhase::None || cover == CoverPhase::Moving ||
+                  state != HostileState::Attack;
+  crouch = approach(crouch, (lowCover && !up) ? 1.0f : 0.0f, dt / kCyber.crouchSeconds);
+  const f32 leanGoal = (!lowCover && cover == CoverPhase::Peeking)
+                           ? (glm::dot(peekSpot - hideSpot, glm::vec3(std::cos(yaw), 0.0f, -std::sin(yaw))) > 0.0f ? 1.0f : -1.0f)
+                           : 0.0f;
+  lean = approach(lean, leanGoal, dt / 0.3f);
+  if (aims) {
+    f32 raiseGoal = 0.0f;
+    if (state == HostileState::Attack) {
+      raiseGoal = cover == CoverPhase::Hidden ? 0.45f : cover == CoverPhase::Moving ? 0.3f : 1.0f;
+    }
+    aimRaise = approach(aimRaise, raiseGoal, dt / kCyber.aimRaiseSeconds);
+  }
+
+  bob += dt * (1.4f + glm::length(glm::vec2(vel.x, vel.z)) * 1.6f + (climbing ? kCyber.climbSpeed * 1.6f : 0.0f));
+  if (state == HostileState::Attack && !lunges) {
     cooldown -= dt;
+    if (aims) {
+      // Levelled and out in the open (or up out of cover), it holds while the
+      // muzzle charges; anything else and the charge starts again.
+      const bool exposed = cover == CoverPhase::None ||
+                           (cover == CoverPhase::Peeking && (lowCover ? crouch < 0.1f : glm::length(flat(peekSpot - pos)) < 0.12f));
+      aimHeld = (aimRaise >= 1.0f && exposed) ? aimHeld + dt : 0.0f;
+      if (aimHeld < kCyber.aimHold) cooldown = std::max(cooldown, kCyber.aimHold - aimHeld);
+    }
     if (attackReady && cooldown <= 0.0f) {
       cooldown = type->attackRate;
+      sinceAttack = 0.0f;
+      if (cover == CoverPhase::Peeking) peekFired = true;
       return true;
     }
+  } else if (state == HostileState::Attack && lunges && !lunging()) {
+    cooldown -= dt;
+    if (attackReady && cooldown <= 0.0f && !climbing && fallV == 0.0f) {
+      lungeT = 0.0f;
+      lungeDir = dir;
+      // Darts to just short of the target: its front at their body.
+      lungeReach = std::max(0.0f, dist - (type->radius + 0.45f));
+    }
   }
-  return false;
+  return landed;
 }
 
 bool Hostile::takeDamage(f32 amount) {

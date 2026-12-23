@@ -166,6 +166,12 @@ struct WeaponDef {
 };
 
 // content/enemies/<id>.cfg — a hostile's numbers and its look.
+// How a Cyber attacks (`attack = aim | lunge` in content/enemies/<id>.cfg).
+//   plain  the original: a ranged one stands and shoots, a melee one closes and swings
+//   aim    raises its weapon, holds it levelled while the muzzle charges, fires (the Marauder)
+//   lunge  coils, darts in, bites, springs back (the Scarab)
+enum class AttackStyle : u8 { Plain, Aim, Lunge };
+
 struct EnemyType {
   std::string id, name;
   f32 hp = 60.0f, speed = 3.0f, damage = 10.0f;
@@ -177,6 +183,9 @@ struct EnemyType {
   bool flying = false;     // hovers; a different body
   bool elite = false;      // the heavier build
   bool structure = false;  // a thing to shoot (a tap, a mast): never moves or attacks
+  AttackStyle attack = AttackStyle::Plain;
+  bool takesCover = false;  // in range, it hides behind a crate and peeks out to shoot
+  bool climbs = false;      // goes up and over cover and low walls rather than round them
   f32 xp = 20.0f;
 };
 

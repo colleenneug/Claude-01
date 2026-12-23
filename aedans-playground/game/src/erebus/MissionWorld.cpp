@@ -1189,11 +1189,38 @@ void MissionWorld::updateHostiles(f32 dt) {
       }
     }
     const glm::vec3 aimAt = target < players_.size() ? players_[target].feet : players_.front().feet;
+    const HostileState was = h.state;
     const bool attacked = h.update(dt, aimAt, colliders_, site_.floorY);
+    // A swarm moves together: one climber giving chase brings the idle ones
+    // round it (not the sleepers: their room's trigger wakes them).
+    if (h.type->climbs && was == HostileState::Idle && h.state == HostileState::Chase) {
+      for (Hostile& o : hostiles_) {
+        if (&o == &h || !o.alive() || o.type != h.type || o.state != HostileState::Idle || o.asleep()) continue;
+        if (glm::length(o.pos - h.pos) < kCyber.swarmCall) o.state = HostileState::Chase;
+      }
+    }
     if (!attacked || target >= players_.size()) continue;
     emit({.kind = MissionEvent::Kind::HostileAttack, .text = h.type->ranged ? "ranged" : "melee", .at = h.bodyCentre()});
     if (cutscenePlaying() || complete_ || failed_) continue;
     hurtPlayer(target, h.type->damage, h.pos);
+  }
+  // ...and spreads out as it pours in, rather than stacking up in one spot.
+  for (usize a = 0; a < hostiles_.size(); ++a) {
+    Hostile& ha = hostiles_[a];
+    if (!ha.blocksShots() || ha.type == nullptr || !ha.type->climbs || ha.climbing || ha.lunging()) continue;
+    for (usize b = a + 1; b < hostiles_.size(); ++b) {
+      Hostile& hb = hostiles_[b];
+      if (!hb.blocksShots() || hb.type != ha.type || hb.climbing || hb.lunging()) continue;
+      glm::vec3 d = ha.pos - hb.pos;
+      d.y = 0.0f;
+      const f32 l = glm::length(d);
+      if (l >= kCyber.swarmSpacing || l < 1e-4f) continue;
+      const glm::vec3 push = d / l * ((kCyber.swarmSpacing - l) * 0.5f * std::min(1.0f, dt * 8.0f));
+      ha.pos += push;
+      hb.pos -= push;
+      resolveBody(colliders_, site_.floorY, ha.pos, ha.type->radius, ha.type->height);
+      resolveBody(colliders_, site_.floorY, hb.pos, hb.type->radius, hb.type->height);
+    }
   }
 }
 
@@ -1794,6 +1821,15 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
                              .deathT = h.deathT,
                              .bob = h.bob,
                              .singT = h.singT,
+                             .cooldown = h.cooldown,
+                             .aimRaise = h.aimRaise,
+                             .sinceAttack = h.sinceAttack,
+                             .crouch = h.crouch,
+                             .lean = h.lean,
+                             .lungeT = h.lungeT,
+                             .aimPoint = h.aimPoint,
+                             .lungeDir = h.lungeDir,
+                             .climbing = h.climbing,
                              .state = h.state,
                              .asleep = h.asleep(),
                              .boss = h.isBoss});
@@ -1980,6 +2016,15 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     h.bob = f.bob;
     h.state = f.state;
     h.stunT = f.asleep ? Hostile::kAsleep : 0.0f;
+    h.cooldown = f.cooldown;
+    h.aimRaise = f.aimRaise;
+    h.sinceAttack = f.sinceAttack;
+    h.crouch = f.crouch;
+    h.lean = f.lean;
+    h.lungeT = f.lungeT;
+    h.aimPoint = f.aimPoint;
+    h.lungeDir = f.lungeDir;
+    h.climbing = f.climbing;
   }
   supplies_.clear();
   for (const WorldSnapshot::Supply& s : snap.supplies) supplies_.push_back({.pos = s.pos, .health = s.health});
