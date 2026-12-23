@@ -2070,8 +2070,38 @@ def art_knurl(pitch=.0045):
 
 
 # ------------------------------------------------------------ body + gloves ---
+def arm_run(Q):
+    """Distance along the bent left arm, and how far off its bones, for many points."""
+    best, run = np.full(len(Q), 9.0), np.zeros(len(Q))
+    for a, b, s0, L in ((SH, EL, 0.0, L_UP), (EL, WR, L_UP, L_FO)):
+        k = ((Q - a) @ (b - a)) / L ** 2
+        k = np.clip(k, -9 if s0 == 0 else 0, 1 if s0 == 0 else 9)
+        d = np.linalg.norm(Q - a - k[:, None] * (b - a), axis=1)
+        m = d < best
+        best[m], run[m] = d[m], s0 + k[m] * L
+    return run, best
+
+
 def limb_coords(S, P):
     """For suit patterns: cos/sin around the nearest limb, distance along it, limb id."""
+    if FINGERS:
+        P = np.asarray(P, float)
+        Q = P * vec(1, 1, 1)
+        Q[:, 0] = np.abs(Q[:, 0])
+        t, off = arm_run(Q)
+        arm = (Q[:, 0] > SH[0] + .004) & (t > 0) & (off < .105 * S["k"]) & (Q[:, 2] > .80)
+        leg = ~arm & (P[:, 2] < .94)
+        out = np.zeros((len(P), 4), np.float32)
+        for m, limb, run, z in ((arm, "arm", t, 1), (leg, "leg", P[:, 2], 2), (~arm & ~leg, "torso", P[:, 2], 0)):
+            L = S[limb]
+            t0, t1 = L.ts[0], L.ts[-1]
+            fr = [L.frame(t0 + (t1 - t0) * i / 199) for i in range(200)]
+            k = np.clip(np.rint((run[m] - t0) / (t1 - t0) * 199).astype(int), 0, 199)
+            c, F, R = (np.array([f[j][:3] for f in fr])[k] for j in (0, 2, 3))
+            a, b = np.sum((Q[m] - c) * F, 1), np.sum((Q[m] - c) * R, 1)
+            n = np.hypot(a, b) + 1e-9
+            out[m] = np.stack([a / n, b / n, run[m], np.full(m.sum(), z)], 1)
+        return out
     out = np.zeros((len(P), 4), np.float32)
     arm0, axis = SH, unit(WR - SH)
     for i, p in enumerate(P):
@@ -2098,17 +2128,17 @@ def limb_coords(S, P):
     return out
 
 
-def undersuit(S, mats, voxel=.0165, spans=None, mat="suit", name="Undersuit", grow=.13, folds=(-.006, .0065), slide=.010, follow=.45, frames=22, bend=.06, inner=.0035, tight_at=None, dress=None, crisp=0, sculpt=None):
+def undersuit(S, mats, voxel=.0165, spans=None, mat="suit", name="Undersuit", grow=.13, folds=(-.006, .0065), slide=.010, follow=.45, frames=22, bend=.06, inner=.0035, tight_at=None, dress=None, crisp=0, sculpt=None, base=None):
     """Flexible suit. A cloth simulation wrinkles a detailed copy, which is baked down.
     spans: (surface, from, to, rings, segments, mirrored) of every tube that makes it up.
     sculpt(coordinates, points): designed folds in metres, laid over the solved ones.
     crisp: smoothing steps used to take out ballooning, so that only real folds are left.
     grow: spare cloth, folds: how far folds may sink and rise, follow: how much of that the game mesh keeps."""
     M = Mesh()
-    for k_, a_, b_, n_, sg, mr in spans or (("torso", .885, 1.66, 40, 40, False), ("leg", .955, .085, 48, 28, True), ("arm", -.05, L_ARM + .008, 40, 24, True),
+    for k_, a_, b_, n_, sg, mr in () if base else spans or (("torso", .885, 1.66, 40, 40, False), ("leg", .955, .085, 48, 28, True), ("arm", -.05, L_ARM + .008, 40, 24, True),
                                             ("lat", 0, .14, 10, 24, True), ("glute", 0, .13, 10, 20, True)):
         grid_tube(M, loft(S[k_], a_, b_, n_, sg), mat, "x", mirror=mr)
-    low = fuse(M, mats, voxel, 7)
+    low = base or fuse(M, mats, voxel, 7)
     low.name = name
     unwrap(low, 75)
     select(low)
@@ -2198,8 +2228,13 @@ def undersuit(S, mats, voxel=.0165, spans=None, mat="suit", name="Undersuit", gr
     return low, hi
 
 
+FINGERS = None                                # set for people, whose real hands decide where the joints are
+
+
 def fingers():
     """(name, joints[4]) for each finger of the left hand, lightly curled."""
+    if FINGERS:
+        return FINGERS
     out = []
     for nm, y, l, back, spread in (("f_index", -.035, .088, .092, -.11), ("f_middle", -.011, .097, .097, -.02),
                                    ("f_ring", .013, .090, .093, .06), ("f_pinky", .035, .072, .083, .15)):
@@ -3189,6 +3224,12 @@ def finish(R, out_dir, tex):
     rig, obs = R["rig"], []
     if R.get("cull"):
         cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()))
+    for name, (ob, mat) in R.get("ready", {}).items():                   # arrives with its own finished texture
+        ob.name = ob.data.name = name
+        ob.data.materials.clear()
+        ob.data.materials.append(mat(out_dir))
+        bind(ob, rig)
+        obs.append(ob)
     for name, parts in R["sets"].items():
         pack_uvs([o for o, _ in parts], .0018)
         cutout = name.endswith(("cape", "tabard", "cloth"))
@@ -4809,7 +4850,7 @@ def build_conductor():
     CANVASES.finish(every, mats.values())
     fit = {"spine": ((0, .012, .95), (0, .006, 1.05)), "spine.001": ((0, .006, 1.05), (0, .002, 1.14)), "spine.002": ((0, .002, 1.14), (0, .002, 1.25)), "spine.003": ((0, .002, 1.25), (0, .012, 1.53)), "spine.004": ((0, .012, 1.53), (0, .006, 1.58)),
            "spine.005": ((0, .006, 1.58), (0, .000, 1.650)), "spine.006": ((0, .000, 1.650), (0, .000, 1.900)), "shoulder_L": ((.022, -.006, 1.490), (.168, .010, 1.506)),
-           "foot_L": ((.126, .013, .106), (.128, -.115, .034)), "toe_L": ((.128, -.115, .034), (.128, -.235, .030)), "heel.02_L": ((.088, .080, 0), (.168, .080, 0))}
+           "shin_L": ((.115, -.006, .505), (.126, .013, .106)), "foot_L": ((.126, .013, .106), (.128, -.115, .034)), "toe_L": ((.128, -.115, .034), (.128, -.235, .030)), "heel.02_L": ((.088, .080, 0), (.168, .080, 0))}
     chain = []
     for nm, s in (("l", 1), ("c", 0), ("r", -1)):
         pts = [(s * x, y, z) for x, y, z in ((.130, .120, 1.545), (.200, .190, 1.180), (.280, .270, .810), (.360, .345, .440), (.430, .410, .060))]

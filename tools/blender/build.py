@@ -5,9 +5,15 @@ read = lambda n: (here / "src" / n).read_text()
 kit = read("kit.py") + "\n\n" + read("canvas.py") + "\n\n" + read("soldier.py")
 CYBERS = ("marauder", "thrall", "warden", "drone", "scarab", "colossus", "executor_1", "conductor", "resonance_tap")      # these share cyber.py too
 MACHINES = ("drone", "scarab", "target_drone", "resonance_tap", "relay_mast")  # simple skeletons, no Rigify
+PEOPLE = ("crew", "marcheva", "ondo", "bright", "hale", "teal", "voss", "kaur", "mercer", "odil", "rook", "shaw")
+HEADS = ()                                                                                                   # armour sets that show a face
+wrap = lambda t: t.split("\n", 1)[0] + "\n" + "\n".join(t.split("\n", 1)[1][i:i + 160] for i in range(0, len(t.split("\n", 1)[1]), 160))
+person = lambda n: "\n\n".join('%s = r"""%s"""' % (k, wrap((here / "people" / (f + ".b85")).read_text())) for k, f in (("HUMAN_BASE", "base"), ("HUMAN_MASKS", "masks"), ("HUMAN_SHAPE", n)))
 for f in sorted((here / "src").glob("*.py")):
-    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py", "machine.py"):
+    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py", "machine.py", "human.py", "outfit.py"):
         shared = kit + ("\n\n" + read("cyber.py") if f.stem in CYBERS else "") + ("\n\n" + read("machine.py") if f.stem in MACHINES else "")
+        if f.stem in PEOPLE or f.stem in HEADS:
+            shared += "\n\n" + read("human.py") + "\n\n" + read("outfit.py") + "\n\n" + person(f.stem)
         (here / f.name).write_text(
             "# %s - run in Blender 4.2 or newer: Scripting tab > Open > Run Script.\n"
             "# Builds in a new scene; results are saved in <home>/strider_models/<id>/.\n"
