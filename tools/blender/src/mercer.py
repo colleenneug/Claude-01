@@ -95,7 +95,7 @@ def build_mercer():
     T2 = snug(D.S["torso"], over, .90, 1.10, calm=2.0)
     belt(D.K, T2, .985, .046, .0050, .0050, bone="DEF-spine", tilt=.012)
     goggles(D, el=33, mat="brass")
-    gloves_on(D, "glove", t0=L_ARM - .062, swell=.0175, thick=.0042)
+    gloves_on(D, "glove", t0=L_ARM - .062, swell=.0125, thick=.0042)
     for t0, t1, w in ((L_ARM - .056, L_ARM - .038, .0030), (L_ARM + .004, L_ARM + .017, .0036)):
         A2 = snug(D.S["arm"], tree_of([g[0] for g in D.garments]), L_ARM - .075, L_ARM + .03)
         cuff_band(X, A2, t0, t1, "leather", off=.0006, th=w)

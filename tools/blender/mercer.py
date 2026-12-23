@@ -5150,6 +5150,10 @@ def skin_parts(person, spec, masks, keep, neck=1.46, shoulders=None):
     out = [ob]
     lc = limb_coords({**person.S, "k": 1.0}, cp)
     rest = np.flatnonzero((pt != 0).any(1) & (cp[:, 2] > .55) & keep(lc[:, 3], lc[:, 2], cp))
+    if (np.abs(cp[rest, 0]) > .45).any():                                # bare hands are bare to the last fingertip
+        digit = np.array([any(k in n for k in ("thumb", "f_", "palm")) for n in person.bones])
+        lead = person.who[person.much.argmax(0), np.arange(person.who.shape[1])]
+        rest = np.union1d(rest, np.flatnonzero(digit[lead][person.F].any(1) & (cp[:, 2] > .55)))
     if shoulders:
         rest = np.union1d(rest, np.flatnonzero((np.abs(zc[:, 0]) >= shoulders) & (cp[:, 2] > 1.23) & ~head & ~lost))
     n = int(2048 * k)
@@ -10358,7 +10362,7 @@ def build_mercer():
     T2 = snug(D.S["torso"], over, .90, 1.10, calm=2.0)
     belt(D.K, T2, .985, .046, .0050, .0050, bone="DEF-spine", tilt=.012)
     goggles(D, el=33, mat="brass")
-    gloves_on(D, "glove", t0=L_ARM - .062, swell=.0175, thick=.0042)
+    gloves_on(D, "glove", t0=L_ARM - .062, swell=.0125, thick=.0042)
     for t0, t1, w in ((L_ARM - .056, L_ARM - .038, .0030), (L_ARM + .004, L_ARM + .017, .0036)):
         A2 = snug(D.S["arm"], tree_of([g[0] for g in D.garments]), L_ARM - .075, L_ARM + .03)
         cuff_band(X, A2, t0, t1, "leather", off=.0006, th=w)
