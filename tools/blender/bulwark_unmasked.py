@@ -3242,15 +3242,19 @@ def posed(rig, obs, pose):
     return out
 
 
-def cull_hidden(rig, obs, swing=(), rays=56, grow=1, whole=()):
+def cull_hidden(rig, obs, swing=(), rays=56, grow=1, whole=(), near=None):
     """Delete faces that nobody can ever see, in any test pose. swing: names of loose
-    cloth, which is never trimmed and never counts as cover. whole: covers, but stays whole."""
+    cloth, which is never trimmed and never counts as cover. whole: covers, but stays whole. near: (point, radius) where people
+    look down into an opening: everything stays."""
     from mathutils.bvhtree import BVHTree
     import bmesh
     obs = [o for o in obs if not any(k in o.name for k in swing)]
     first = np.cumsum([0] + [len(o.data.vertices) for o in obs])
     F = [[int(first[i]) + v for v in p.vertices] for i, o in enumerate(obs) for p in o.data.polygons]
     seen = np.zeros(len(F), bool)
+    if near:
+        mid = np.array([tuple(o.matrix_world @ p.center) for o in obs for p in o.data.polygons])
+        seen |= np.linalg.norm(mid - np.asarray(near[0], float), axis=1) < near[1]
     rng = np.random.default_rng(3)
     D = rng.normal(size=(rays, 3))
     D /= np.linalg.norm(D, axis=1)[:, None]
@@ -3297,7 +3301,7 @@ def finish(R, out_dir, tex):
     os.makedirs(out_dir, exist_ok=True)
     rig, obs = R["rig"], []
     if R.get("cull"):
-        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()))
+        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()), near=R.get("open"))
         for name, ps in list(R["sets"].items()):                         # e.g. eyes behind dark goggles: nothing of them is left
             R["sets"][name] = [(o, h) for o, h in ps if len(o.data.polygons)]
             if not R["sets"][name]:
@@ -4464,6 +4468,16 @@ def hair_bun(L, G, n, r=.030, seed=4, flat=.72, bone="DEF-spine.006", col=(1, 2,
                 P.append(c + d * r * rr * g.uniform(.985, 1.015))
                 N.append(unit((a * math.cos(t) + b * math.sin(t)) * math.cos(f) + n * math.sin(f) / flat))
             L.card(P, N, r * .62, r * .42, int(g.choice(cols)), arch=.10, soft=.75, flip=g.random() < .5, bone=bone, tilt=g.normal(0, .12), v1=.85)
+
+    for i in range(5):                                                    # the end tucked in over the middle closes the coil
+        t0, w = i * 2.4 + g.uniform(0, .5), g.uniform(48, 60)
+        P, N = [], []
+        for q in np.linspace(-1, 1, 7):
+            f, t = rad(90 - w * abs(q)), t0 + .55 * q + (math.pi if q > 0 else 0)
+            h = a * math.cos(t) + b * math.sin(t)
+            P.append(c + (h * math.cos(f) + n * math.sin(f) * flat) * r * (.955 + .012 * i))
+            N.append(unit(h * math.cos(f) + n * math.sin(f) / flat))
+        L.card(P, N, r * .60, r * .44, int(g.choice(col)), arch=.08, soft=.75, flip=i % 2 == 0, bone=bone, v1=.85)
 
 
 def hair_braid(L, path, r=.017, turns=5.5, seed=6, bone="DEF-spine.006", out=(0, 0, 1), tail=.05, col=(1, 2, 3), start=.75):
@@ -11038,9 +11052,9 @@ def build_strider_bulwark():
 class HeadOn:
     """Keeps one person's head between the steps of the armour's own recipe."""
 
-    def __init__(self, look, iris, style, size=1.0, lift=0.0, neck=(0, .008, 1.568), collar=None, brim=None, neck_plug=False):
+    def __init__(self, look, iris, style, size=1.0, lift=0.0, neck=(0, .008, 1.568), collar=None, brim=None, neck_plug=False, opening=.13, wide=False):
         self.look, self.iris, self.style, self.size, self.lift, self.at, self.collar, self.brim = look, iris, style, size, lift, neck, collar, brim
-        self.mats, self.own, self.neck_plug, self.plug = None, [], neck_plug, None
+        self.mats, self.own, self.neck_plug, self.plug, self.opening, self.wide = None, [], neck_plug, None, opening, wide
 
     def read(self):
         """This person's head, moved onto the neck of the suit. The suit's own arms and hands stay as they are."""
@@ -11185,6 +11199,13 @@ def take_helmet_off(H, build):
             if o is not None and max(v.co[2] for v in o.data.vertices) > z:
                 if H.neck_plug and o is two[0]:                           # what is draped later must not fall down the open neck
                     H.plug = bmesh_copy(o)
+                if H.wide:                                                # broad flat shoulders: the cloth runs level under the ring and ends inside it
+                    for v in o.data.vertices:
+                        r = math.hypot(v.co[0], v.co[1] - H.at[1])
+                        if r < .125 and v.co[2] > z - .004:
+                            v.co[2] = z - .004 + min(v.co[2] - z + .004, .030) * float(smooth(.085, .125, r))
+                    cut_mesh(o, lambda c: (np.hypot(c[:, 0], c[:, 1] - H.at[1]) > .046) | (c[:, 2] < z - .03))
+                    continue
                 cut_mesh(o, lambda c: c[:, 2] < z)
                 level_rim(o, [((0, .01, z), (0, 0, 1), .2)], .02)
         return two
@@ -11251,6 +11272,7 @@ def take_helmet_off(H, build):
     R["sets"][who + "_skin"] = [(o, None) for o in H.own]
     R["ready"] = {**R.get("ready", {}), who + "_hair": (H.hair, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", H.sheet, out)))}
     R["parts"] += H.own + [H.hair]
+    R["open"] = (np.asarray(H.at, float) * k, H.opening * k)
     if R.get("cull"):
         R["whole"] = tuple(R.get("whole", ())) + ("Head", "Eyes")
     return R
@@ -11262,7 +11284,7 @@ def take_helmet_off(H, build):
 ID = "bulwark_unmasked"
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 LOOK = dict(tone=(.360, .200, .125), warm=(.40, .105, .068), cool=(.185, .100, .082), lip=(.34, .115, .092), age=.52, pores=1.35, hair=(.0150, .0115, .0100), brow=1.15, brow_width=1.05, brow_arch=.45, lips=.40, blush=.75,
-            stubble=.75, scalp=.55, beard=.9, beard_line=-.55, hairline=8.6, peak=.3, dirt=.28, shine=.4,
+            stubble=.75, scalp=.85, beard=.9, beard_line=-.55, hairline=8.6, peak=.3, dirt=.28, shine=.4,
             scars=(([(-1.4, -.6), (.2, -.9), (1.5, -.5)], .10, .26), ([(2.4, 4.6), (3.1, 2.6), (3.4, 1.9)], .11, .26), ([(3.6, -.8), (4.3, -2.4)], .09, .22)))
 IRIS = ((.030, .020, .010), (.150, .090, .036))
 
@@ -11272,12 +11294,13 @@ def hair(L, s):
     top = lambda c: c[2] > 5.0 and abs(c[0]) < 5.2 + .18 * c[2]
     G, n = hair_tied(L, s, (0, 5.0, 9.5), volume=.0062, loose=.05, wisps=5, only=top)
     hair_bun(L, G, n, .027, seed=5)
-    hair_crop(L, s, ln=.0048, gap=.0044, wide=.0046, curl=.25, stand=.55, only=lambda c: not top(c))
+    side = lambda c: not (c[2] > 5.6 and abs(c[0]) < 4.6 + .18 * c[2])                # runs on a little under the long hair
+    hair_crop(L, s, ln=.0046, gap=.0033, wide=.0030, curl=.18, stand=.75, only=side)
     hair_beard(L, s, ln=.020, gap=.0050, wide=.0100, mess=.12)
 
 
 def build_bulwark_unmasked():
-    return take_helmet_off(HeadOn(LOOK, IRIS, hair, size=.95, neck=(0, .006, 1.532)), build_strider_bulwark)
+    return take_helmet_off(HeadOn(LOOK, IRIS, hair, size=.95, neck=(0, .006, 1.532), opening=.22, wide=True), build_strider_bulwark)
 
 
 if __name__ == "__main__":

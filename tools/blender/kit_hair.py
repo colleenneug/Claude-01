@@ -3242,15 +3242,19 @@ def posed(rig, obs, pose):
     return out
 
 
-def cull_hidden(rig, obs, swing=(), rays=56, grow=1, whole=()):
+def cull_hidden(rig, obs, swing=(), rays=56, grow=1, whole=(), near=None):
     """Delete faces that nobody can ever see, in any test pose. swing: names of loose
-    cloth, which is never trimmed and never counts as cover. whole: covers, but stays whole."""
+    cloth, which is never trimmed and never counts as cover. whole: covers, but stays whole. near: (point, radius) where people
+    look down into an opening: everything stays."""
     from mathutils.bvhtree import BVHTree
     import bmesh
     obs = [o for o in obs if not any(k in o.name for k in swing)]
     first = np.cumsum([0] + [len(o.data.vertices) for o in obs])
     F = [[int(first[i]) + v for v in p.vertices] for i, o in enumerate(obs) for p in o.data.polygons]
     seen = np.zeros(len(F), bool)
+    if near:
+        mid = np.array([tuple(o.matrix_world @ p.center) for o in obs for p in o.data.polygons])
+        seen |= np.linalg.norm(mid - np.asarray(near[0], float), axis=1) < near[1]
     rng = np.random.default_rng(3)
     D = rng.normal(size=(rays, 3))
     D /= np.linalg.norm(D, axis=1)[:, None]
@@ -3297,7 +3301,7 @@ def finish(R, out_dir, tex):
     os.makedirs(out_dir, exist_ok=True)
     rig, obs = R["rig"], []
     if R.get("cull"):
-        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()))
+        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()), near=R.get("open"))
         for name, ps in list(R["sets"].items()):                         # e.g. eyes behind dark goggles: nothing of them is left
             R["sets"][name] = [(o, h) for o, h in ps if len(o.data.polygons)]
             if not R["sets"][name]:
@@ -4464,6 +4468,16 @@ def hair_bun(L, G, n, r=.030, seed=4, flat=.72, bone="DEF-spine.006", col=(1, 2,
                 P.append(c + d * r * rr * g.uniform(.985, 1.015))
                 N.append(unit((a * math.cos(t) + b * math.sin(t)) * math.cos(f) + n * math.sin(f) / flat))
             L.card(P, N, r * .62, r * .42, int(g.choice(cols)), arch=.10, soft=.75, flip=g.random() < .5, bone=bone, tilt=g.normal(0, .12), v1=.85)
+
+    for i in range(5):                                                    # the end tucked in over the middle closes the coil
+        t0, w = i * 2.4 + g.uniform(0, .5), g.uniform(48, 60)
+        P, N = [], []
+        for q in np.linspace(-1, 1, 7):
+            f, t = rad(90 - w * abs(q)), t0 + .55 * q + (math.pi if q > 0 else 0)
+            h = a * math.cos(t) + b * math.sin(t)
+            P.append(c + (h * math.cos(f) + n * math.sin(f) * flat) * r * (.955 + .012 * i))
+            N.append(unit(h * math.cos(f) + n * math.sin(f) / flat))
+        L.card(P, N, r * .60, r * .44, int(g.choice(col)), arch=.08, soft=.75, flip=i % 2 == 0, bone=bone, v1=.85)
 
 
 def hair_braid(L, path, r=.017, turns=5.5, seed=6, bone="DEF-spine.006", out=(0, 0, 1), tail=.05, col=(1, 2, 3), start=.75):

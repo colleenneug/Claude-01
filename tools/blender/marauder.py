@@ -3242,15 +3242,19 @@ def posed(rig, obs, pose):
     return out
 
 
-def cull_hidden(rig, obs, swing=(), rays=56, grow=1, whole=()):
+def cull_hidden(rig, obs, swing=(), rays=56, grow=1, whole=(), near=None):
     """Delete faces that nobody can ever see, in any test pose. swing: names of loose
-    cloth, which is never trimmed and never counts as cover. whole: covers, but stays whole."""
+    cloth, which is never trimmed and never counts as cover. whole: covers, but stays whole. near: (point, radius) where people
+    look down into an opening: everything stays."""
     from mathutils.bvhtree import BVHTree
     import bmesh
     obs = [o for o in obs if not any(k in o.name for k in swing)]
     first = np.cumsum([0] + [len(o.data.vertices) for o in obs])
     F = [[int(first[i]) + v for v in p.vertices] for i, o in enumerate(obs) for p in o.data.polygons]
     seen = np.zeros(len(F), bool)
+    if near:
+        mid = np.array([tuple(o.matrix_world @ p.center) for o in obs for p in o.data.polygons])
+        seen |= np.linalg.norm(mid - np.asarray(near[0], float), axis=1) < near[1]
     rng = np.random.default_rng(3)
     D = rng.normal(size=(rays, 3))
     D /= np.linalg.norm(D, axis=1)[:, None]
@@ -3297,7 +3301,7 @@ def finish(R, out_dir, tex):
     os.makedirs(out_dir, exist_ok=True)
     rig, obs = R["rig"], []
     if R.get("cull"):
-        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()))
+        cull_hidden(rig, [o for ps in R["sets"].values() for o, _ in ps], R["cull"], whole=R.get("whole", ()), near=R.get("open"))
         for name, ps in list(R["sets"].items()):                         # e.g. eyes behind dark goggles: nothing of them is left
             R["sets"][name] = [(o, h) for o, h in ps if len(o.data.polygons)]
             if not R["sets"][name]:

@@ -6,9 +6,9 @@
 class HeadOn:
     """Keeps one person's head between the steps of the armour's own recipe."""
 
-    def __init__(self, look, iris, style, size=1.0, lift=0.0, neck=(0, .008, 1.568), collar=None, brim=None, neck_plug=False):
+    def __init__(self, look, iris, style, size=1.0, lift=0.0, neck=(0, .008, 1.568), collar=None, brim=None, neck_plug=False, opening=.13, wide=False):
         self.look, self.iris, self.style, self.size, self.lift, self.at, self.collar, self.brim = look, iris, style, size, lift, neck, collar, brim
-        self.mats, self.own, self.neck_plug, self.plug = None, [], neck_plug, None
+        self.mats, self.own, self.neck_plug, self.plug, self.opening, self.wide = None, [], neck_plug, None, opening, wide
 
     def read(self):
         """This person's head, moved onto the neck of the suit. The suit's own arms and hands stay as they are."""
@@ -153,6 +153,13 @@ def take_helmet_off(H, build):
             if o is not None and max(v.co[2] for v in o.data.vertices) > z:
                 if H.neck_plug and o is two[0]:                           # what is draped later must not fall down the open neck
                     H.plug = bmesh_copy(o)
+                if H.wide:                                                # broad flat shoulders: the cloth runs level under the ring and ends inside it
+                    for v in o.data.vertices:
+                        r = math.hypot(v.co[0], v.co[1] - H.at[1])
+                        if r < .125 and v.co[2] > z - .004:
+                            v.co[2] = z - .004 + min(v.co[2] - z + .004, .030) * float(smooth(.085, .125, r))
+                    cut_mesh(o, lambda c: (np.hypot(c[:, 0], c[:, 1] - H.at[1]) > .046) | (c[:, 2] < z - .03))
+                    continue
                 cut_mesh(o, lambda c: c[:, 2] < z)
                 level_rim(o, [((0, .01, z), (0, 0, 1), .2)], .02)
         return two
@@ -219,6 +226,7 @@ def take_helmet_off(H, build):
     R["sets"][who + "_skin"] = [(o, None) for o in H.own]
     R["ready"] = {**R.get("ready", {}), who + "_hair": (H.hair, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", H.sheet, out)))}
     R["parts"] += H.own + [H.hair]
+    R["open"] = (np.asarray(H.at, float) * k, H.opening * k)
     if R.get("cull"):
         R["whole"] = tuple(R.get("whole", ())) + ("Head", "Eyes")
     return R

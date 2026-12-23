@@ -1123,6 +1123,16 @@ def hair_bun(L, G, n, r=.030, seed=4, flat=.72, bone="DEF-spine.006", col=(1, 2,
                 N.append(unit((a * math.cos(t) + b * math.sin(t)) * math.cos(f) + n * math.sin(f) / flat))
             L.card(P, N, r * .62, r * .42, int(g.choice(cols)), arch=.10, soft=.75, flip=g.random() < .5, bone=bone, tilt=g.normal(0, .12), v1=.85)
 
+    for i in range(5):                                                    # the end tucked in over the middle closes the coil
+        t0, w = i * 2.4 + g.uniform(0, .5), g.uniform(48, 60)
+        P, N = [], []
+        for q in np.linspace(-1, 1, 7):
+            f, t = rad(90 - w * abs(q)), t0 + .55 * q + (math.pi if q > 0 else 0)
+            h = a * math.cos(t) + b * math.sin(t)
+            P.append(c + (h * math.cos(f) + n * math.sin(f) * flat) * r * (.955 + .012 * i))
+            N.append(unit(h * math.cos(f) + n * math.sin(f) / flat))
+        L.card(P, N, r * .60, r * .44, int(g.choice(col)), arch=.08, soft=.75, flip=i % 2 == 0, bone=bone, v1=.85)
+
 
 def hair_braid(L, path, r=.017, turns=5.5, seed=6, bone="DEF-spine.006", out=(0, 0, 1), tail=.05, col=(1, 2, 3), start=.75):
     """Three-strand plait along a path. -> (end point, direction) for the hair tie."""
