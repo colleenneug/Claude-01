@@ -37,7 +37,14 @@ PEOPLE = {
     "shaw": dict(male=.50, age=.58, muscle=.50, weight=.40, race=(.35, .30, .35),
                  face={"head-diamond": .20, "cheek-bones-incr": .40, "cheek-volume-decr": .2, "nose-point-width-decr": .2, "chin-prominent-incr": .15, "eye-corner2-up": .18, "eye-scale-incr": .05},
                  unit={"eye-#-closure": .13, "mouth-corner-puller": .16, "eyebrows-right-up": .25}),
+    "patrol_vest": dict(male=.62, age=.55, muscle=.66, weight=.48, race=(.30, .10, .60),
+                        face={"head-square": .15, "cheek-bones-incr": .20, "chin-prominent-incr": .15, "nose-hump-incr": .10, "neck-scale-horiz-incr": .15},
+                        unit={"eyebrows-#-down": .16, "eye-#-closure": .10, "mouth-compression": .06}),
+    "scout_rig": dict(male=.34, age=.56, muscle=.58, weight=.38, race=(.10, .45, .45),
+                      face={"head-oval": .25, "cheek-bones-incr": .35, "cheek-volume-decr": .20, "chin-prominent-incr": .10, "nose-point-width-decr": .15},
+                      unit={"eyebrows-#-down": .20, "eye-#-closure": .10, "mouth-compression": .06}),
+    "ranger_weave": dict(male=.55, age=.55, muscle=.60, weight=.46, race=(.33, .33, .34), face={}, unit={}),
 }
 for _n, _p in PEOPLE.items():                                              # make every face a little more its own
-    if _n not in ("crew", "voss", "bright"):
+    if _n not in ("crew", "voss", "bright", "patrol_vest", "scout_rig"):
         _p["face"] = {k: v * 1.35 for k, v in _p["face"].items()}

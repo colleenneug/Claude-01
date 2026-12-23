@@ -15,7 +15,7 @@ CAP = dict(base=((.50, .51, .53), (.62, .63, .65)), thread=(.30, .31, .34), soil
 
 def hair(L, s):
     """Dark hair pinned up in a low bun under the cap."""
-    G, n = hair_tied(L, s, (0, 9.0, -2.5), volume=.0040, loose=.03, wisps=4, part=0)
+    G, n = hair_tied(L, s, (0, 9.0, -2.5), volume=.0040, loose=.03, wisps=0, part=0)
     hair_bun(L, G, n + vec(0, 0, -.1), .031)
 
 

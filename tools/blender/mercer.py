@@ -3612,7 +3612,9 @@ def paint_face(F, lips, spec):
     if s["dirt"]:
         d = np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"]
         col = mixc(col, d * (1 - .7 * lip) * .62, (.040, .032, .027))
-    rough = .47 + .10 * (n1 - .5) - .09 * f.blob(0, -1.5, 1.6, 3.0) - .06 * f.blob(0, 4.5, 3.4, 2.2) - .13 * lip - .05 * s["shine"] + .20 * scalp * min(1, s["scalp"]) + .10 * brow
+    # the wet inner edge of the lips lies in shade: no hard glint there
+    seam = lip * np.exp(-(((f.z + 6.42) / .24) ** 2))
+    rough = .47 + .30 * seam + .10 * (n1 - .5) - .09 * f.blob(0, -1.5, 1.6, 3.0) - .06 * f.blob(0, 4.5, 3.4, 2.2) - .13 * lip - .05 * s["shine"] + .20 * scalp * min(1, s["scalp"]) + .10 * brow
     rough = rough + .06 * jaw * min(1, s["stubble"])
     return np.clip(col, 0, 1), f.h, np.clip(rough, .2, .9), dict(scalp=scalp)
 
@@ -3779,7 +3781,7 @@ def paint_eye(iris=((.050, .100, .120), (.16, .24, .22)), size=768, R=.0157, ri=
     g = np.random.default_rng(seed)
     mixc = lambda c, k, t: c + (np.asarray(t) - c) * np.clip(k, 0, 1)[..., None]
     wave = lambda k, n, amp: sum(g.uniform(.4, 1) * np.sin(a * int(g.integers(*k)) + g.uniform(0, 7) + amp * np.sin(r * g.uniform(.7, 2) + g.uniform(0, 7))) for _ in range(n)) / n ** .5
-    col = np.broadcast_to(np.array((.66, .61 - .02 * yellow, .57 - .12 * yellow)), x.shape + (3,)).copy()
+    col = np.broadcast_to(np.array((.58, .53 - .02 * yellow, .49 - .11 * yellow)), x.shape + (3,)).copy()
     # sclera: pinker towards the corners, thin crooked veins
     side = np.clip((np.abs(x) * span * R * 1000 - 7) / 8, 0, 1)
     col = mixc(col, side * (.32 + .3 * red), (.52, .20, .17))
@@ -3801,7 +3803,7 @@ def paint_eye(iris=((.050, .100, .120), (.16, .24, .22)), size=768, R=.0157, ri=
     m = np.clip((i + .22 - r + .10 * wave((14, 40), 5, .1)) / .55, 0, 1)
     col = mixc(col, m, ic)
     col = mixc(col, np.clip((2.05 + .04 * wave((9, 30), 4, .1) - r) / .16, 0, 1), (.004, .004, .005))
-    lid = np.clip((z * span * R * 1000 - 1.6) / 4.2, 0, 1)
+    lid = np.clip((z * span * R * 1000 - .7) / 4.0, 0, 1)
     col *= (1 - .62 * lid - .22 * np.clip((-z * span * R * 1000 - 3.6) / 3.5, 0, 1))[..., None]
     rough = np.where(r < i + .6, .05, .16)
     return np.clip(col, 0, 1), rough
@@ -3858,11 +3860,14 @@ def strand_sheet(root, mid, tip, seed=5, lash=(.012, .009, .008), brow=None, gre
     root, mid, tip = (np.array(c, float) for c in (root, mid, tip))
     k = size / 2048
 
-    def strand(cx, w0, w1, y0, y1, c0, c1, c2, lum, lo, hi_):
-        """cx(v): centre in pixels at 0-1 from root to tip. Rows run downwards from the root."""
-        rows = np.arange(int(y1), int(y0))
+    def strand(cx, w0, w1, y0, y1, c0, c1, c2, lum, lo, hi_, late=0.0):
+        """cx(v): centre in pixels at 0-1 from root to tip. Rows run downwards from the root.
+        late: pixels before the hair leaves the skin, so that a hairline is never a straight cut."""
+        rows = np.arange(int(y1), int(y0 - late))
         v = (y0 - rows) / (y0 - y1)
         x, w = cx(v), (w0 + (w1 - w0) * v ** 1.6) / 2
+        if late:
+            w = w * (.22 + .78 * np.clip((y0 - late - rows) / (70 * k), 0, 1) ** .8)
         n = int(math.ceil(w0 / 2 + 1))
         off = np.arange(-n, n + 1)
         X = np.floor(x)[:, None] + off
@@ -3891,7 +3896,7 @@ def strand_sheet(root, mid, tip, seed=5, lash=(.012, .009, .008), brow=None, gre
             gr = np.array((.42, .41, .40)) if g.random() < grey else None
             c0, c1, c2 = (root, mid, tip) if gr is None else (gr * .6, gr, gr * 1.15)
             f = lambda v, p=p, to=to, pull=pull, wa=wa, wf=wf, ph=ph, e=end: x0 + W * np.clip(p + (to - p) * pull * (v * e) ** 1.5 + wa * np.sin(v * e * wf + ph) * (v * e + .1), .015, .985)
-            strand(f, g.uniform(9, 15) * k if under else g.uniform(3.2, 7) * k, 1.2 * k, size - 1, size - 1 - (long_ - 6 * k) * end, c0, c1, c2, lum, x0 + 1, x0 + W - 1)
+            strand(f, g.uniform(9, 15) * k if under else g.uniform(3.2, 7) * k, 1.2 * k, size - 1, size - 1 - (long_ - 6 * k) * end, c0, c1, c2, lum, x0 + 1, x0 + W - 1, (4 + 70 * g.random() ** 1.5 if under else 4 + 150 * g.random() ** 1.7) * k)
     w, top = 128 * k, 500 * k
     brow = np.array(brow if brow is not None else mid, float)
     lash = np.array(lash, float)
@@ -3950,6 +3955,13 @@ class Locks:
         loc, n, _, d = self.T.find_nearest(Vector(p))
         return np.array(loc), np.array(n)
 
+    def canon_at(self, p):
+        """Where the closest bit of skin sits on the average head, in cm."""
+        loc, _, i, _ = self.T.find_nearest(Vector(p))
+        q = self.F[i]
+        w = 1 / (np.linalg.norm(self.co[q] - np.array(loc), axis=1) + 1e-6) ** 2
+        return (w / w.sum()) @ self.canon[q]
+
     def front(self, x, z):
         """The point of this face that sits at (x, z) cm on the average face."""
         loc, n, i, d = self.Tc.ray_cast(Vector((x, -40, z)), Vector((0, 1, 0)))
@@ -3988,18 +4000,28 @@ class Locks:
                 break
         return out
 
-    def grow(self, p, d, length, steps, keep, bend=None, fall=0.0, stiff=.7, hug=.6):
-        """Walk out from the scalp. keep(s): distance to hold from the skin at 0-1 along the lock; bend(p, s): direction wanted there."""
+    def grow(self, p, d, length, steps, keep, bend=None, fall=0.0, stiff=.7, hug=.6, ears=False):
+        """Walk out from the scalp. keep(s): distance to hold from the skin at 0-1 along the lock; bend(p, s): direction wanted there.
+        ears: hair from the temple goes over the ear instead of through it (and may come back too short to use)."""
         p, d = np.array(p, float), unit(d)
         q, n = self.skin(p)
         out, ns = [p + n * .0006], [n]
         st = length / steps
+        fore = ears and self.canon_at(p)[1] < -7.0
         for k in range(steps):
             s = (k + 1) / steps
             want = bend(p, s) if bend is not None else d
+            if fore:
+                c = self.canon_at(p)
+                if abs(c[0]) > 5.0 and c[2] < 2.5 and c[1] < -1.5:           # combed up in front of the ear, then back over it
+                    want = unit(want) * .45 + vec(0, -.10, 1) * float(smooth(2.5, 1.5, c[2]))
             d = unit(d * stiff + unit(want) * (1 - stiff) + vec(0, 0, -1) * fall * s)
             p = p + d * st
             q, n = self.skin(p)
+            if fore:
+                c = self.canon_at(p)
+                if abs(c[0]) > 6.9 and -6.0 < c[2] < 1.3 and c[1] > -7.9:
+                    break
             h = float((p - q) @ n)
             near = np.linalg.norm(p - q)
             if near < .06 or h < 0:
@@ -4064,6 +4086,29 @@ class Locks:
         return ob
 
 
+def lid_edge(L, p, e, up):
+    """The visible edge of the lid above or below p. (The open rim of the head mesh lies hidden behind it.)"""
+    def skin(z):
+        h = L.T.ray_cast(Vector((p[0], e[1] - .06, z)), Vector((0, 1, 0)), .06)
+        return None if h[0] is None or h[0][1] > e[1] - .001 else np.array(h[0])
+
+    # start in the opening, then close in on the first height that has skin in front of the eye
+    mid = next((z for z in np.linspace(p[2] - (.0012 if up else -.0012), e[2] + (-.004 if up else .004), 14) if skin(z) is None), None)
+    if mid is None:
+        return p
+    a, b = mid, mid + (.012 if up else -.012)
+    for z in np.linspace(a, b, 25)[1:]:
+        if skin(z) is not None:
+            b = z
+            break
+        a = z
+    for _ in range(10):
+        m = (a + b) / 2
+        a, b = (a, m) if skin(m) is not None else (m, b)
+    q = skin(b)
+    return p if q is None else q + vec(0, .0002, .0002 if up else -.0002)
+
+
 def lashes(L, person, long=1.0, seed=4):
     """Upper and lower lashes along the rims of the lids."""
     g = np.random.default_rng(seed)
@@ -4102,6 +4147,7 @@ def lashes(L, person, long=1.0, seed=4):
             for t in np.linspace(.10 if up else .22, .985, n):
                 t = t + g.normal(0, .008)
                 p = np.array([np.interp(t, s, Q[:, k]) for k in range(3)])
+                p = lid_edge(L, p, e, up)
                 out = unit(p - e)
                 fan = vec(sd, 0, 0) * (.95 * (t - .42))
                 ln = (.0052 + .0034 * math.sin(math.pi * min(1, t * .80 + .12))) * long * g.uniform(.85, 1.12) if up else .0045 * long * g.uniform(.7, 1.1)
@@ -4207,7 +4253,9 @@ def hair_tied(L, s, to=(0, 9.5, 2.0), gap=.0078, volume=.0050, wide=.0165, seed=
         th = volume * g.uniform(.25, 1.15)
         keep = lambda t, k=th: .0012 + k * math.sin(min(1, .1 + t * 1.1) * math.pi * .6)
         k = 5 if ln < .06 else 7 if ln < .13 else 9
-        pts, ns = L.grow(p, d0, ln, k, keep, aim, fall=.0, stiff=.45, hug=.9)
+        pts, ns = L.grow(p, d0, ln, k, keep, aim, fall=.0, stiff=.45, hug=.9, ears=True)
+        if len(pts) < 3:
+            continue
         edge = e < .7
         w = wide * g.uniform(.8, 1.2) * (.72 if edge else 1)
         L.card(pts, ns, w, w * .75, int(g.choice((2, 3, 4, 5))) if edge else int(g.choice((0, 1, 1, 2, 2, 3))), flip=g.random() < .5, soft=.70, tilt=g.normal(0, .10), v1=g.uniform(.72, .9), pinch=.75 if edge else 0)
@@ -5372,6 +5420,8 @@ def outfit_materials(cloths, **colours):
     M = soldier_materials(**colours)
     K = {k: M[k] for k in ("leather", "boot", "glove", "rubber", "brass", "dark", "enamel", "gun", "light", "visor")}
     K["steel"] = M["gun"]
+    if colours.get("armour"):                                            # armour sets use the soldiers' paints and cloth too
+        K.update({k: M[k] for k in ("blue", "hose", "cloth") if k in M})
 
     def cord(N):
         n1 = N.noise(60, 4)
@@ -5434,7 +5484,7 @@ def ready_person(who, scale, person, spec, skins, builds, garments, mats, fit, e
         R["ready"] = {who + "_hair": (ob, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", tex, out)))}
         R["parts"].append(ob)
     if lenses:
-        R.setdefault("ready", {})[who + "_glass"] = (lenses, lambda out: lenses.data.materials[0])
+        R.setdefault("ready", {})[who + "_glass"] = (lenses, lambda out, m=lenses.data.materials[0]: m)
         R["parts"].append(lenses)
     return R
 

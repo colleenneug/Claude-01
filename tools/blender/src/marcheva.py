@@ -15,7 +15,7 @@ HEM, BELT = .560, 1.075
 
 def hair(L, s):
     """Grey hair combed into a tight bun."""
-    G, n = hair_tied(L, s, (0, 8.6, 3.2), volume=.0040, loose=.03, wisps=3)
+    G, n = hair_tied(L, s, (0, 8.6, 3.2), volume=.0040, loose=.03, wisps=0)
     hair_bun(L, G, n + vec(0, 0, .15), .034)
 
 

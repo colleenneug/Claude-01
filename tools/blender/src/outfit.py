@@ -577,6 +577,8 @@ def outfit_materials(cloths, **colours):
     M = soldier_materials(**colours)
     K = {k: M[k] for k in ("leather", "boot", "glove", "rubber", "brass", "dark", "enamel", "gun", "light", "visor")}
     K["steel"] = M["gun"]
+    if colours.get("armour"):                                            # armour sets use the soldiers' paints and cloth too
+        K.update({k: M[k] for k in ("blue", "hose", "cloth") if k in M})
 
     def cord(N):
         n1 = N.noise(60, 4)
@@ -639,7 +641,7 @@ def ready_person(who, scale, person, spec, skins, builds, garments, mats, fit, e
         R["ready"] = {who + "_hair": (ob, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", tex, out)))}
         R["parts"].append(ob)
     if lenses:
-        R.setdefault("ready", {})[who + "_glass"] = (lenses, lambda out: lenses.data.materials[0])
+        R.setdefault("ready", {})[who + "_glass"] = (lenses, lambda out, m=lenses.data.materials[0]: m)
         R["parts"].append(lenses)
     return R
 
