@@ -14,7 +14,7 @@
 //    stage <kind> [target] [n] | <text>      one leg of an expedition
 //    comms <trigger> <delay> <SPEAKER> | <line>
 //    scene <id> <seconds> | x,y,z | x,y,z | <caption>   a cutscene shot
-//    region <style> <NAME>   wave <enemy> <count> [radius]   boss <id> [hp]
+//    region <style> <NAME>   wave <enemy> <count> [radius] [marsh]   boss <id> [hp]
 //
 //  LENIENT, LIKE THE ORIGINAL: a bad line never stops a load. It is skipped
 //  (or its value ignored, keeping the default) exactly where Erebus Cradle
@@ -76,6 +76,9 @@ struct WaveSpawn {
   std::string enemyId;
   i32 count = 1;
   f32 radius = 20.0f;
+  // `marsh`: they wait under the floor (the salt marsh) and come up out of
+  // it in threes when somebody comes near (THE CAUSEWAY).
+  bool marsh = false;
 };
 
 struct MissionDef {
@@ -166,11 +169,19 @@ struct WeaponDef {
 };
 
 // content/enemies/<id>.cfg — a hostile's numbers and its look.
-// How a Cyber attacks (`attack = aim | lunge` in content/enemies/<id>.cfg).
-//   plain  the original: a ranged one stands and shoots, a melee one closes and swings
-//   aim    raises its weapon, holds it levelled while the muzzle charges, fires (the Marauder)
-//   lunge  coils, darts in, bites, springs back (the Scarab)
-enum class AttackStyle : u8 { Plain, Aim, Lunge };
+// How a Cyber attacks (`attack = ...` in content/enemies/<id>.cfg).
+//   plain   the original: a ranged one stands and shoots, a melee one closes and swings
+//   aim     raises its weapon, holds it levelled while the muzzle charges, fires (the Marauder)
+//   lunge   coils, darts in, bites, springs back (the Scarab)
+//   swing   hauls its arm back, steps in and brings it down; a target that
+//           backed off in the wind-up is missed (the Thrall)
+//   dive    climbs, swoops down at you and pulls back up; a target that
+//           stepped aside is missed (the Drone)
+//   track   a targeting beam follows you, lagging behind; it fires where the
+//           beam is, so a target that keeps moving is missed (the Warden)
+//   cannon  braces, swings the shoulder cannon round and fires a heavy shell
+//           (the Colossus; `slams` adds the ground slam up close)
+enum class AttackStyle : u8 { Plain, Aim, Lunge, Swing, Dive, Track, Cannon };
 
 struct EnemyType {
   std::string id, name;
@@ -186,6 +197,7 @@ struct EnemyType {
   AttackStyle attack = AttackStyle::Plain;
   bool takesCover = false;  // in range, it hides behind a crate and peeks out to shoot
   bool climbs = false;      // goes up and over cover and low walls rather than round them
+  bool slams = false;       // up close, raises both arms and smashes the ground: a shockwave
   f32 xp = 20.0f;
 };
 

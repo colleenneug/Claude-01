@@ -26,7 +26,10 @@
 //  it can see (a change from the original, where it shot through walls). If walking straight
 //  at you stops making progress (a crate in the way), it sidesteps, always
 //  to the same side, until it is moving again. Shot dead: Dying for 1.4 s,
-//  then Gone.
+//  then Gone. How each type attacks is its AttackStyle (Content.h), with
+//  the timings in CyberMoves below. A sleeper woken gets up before it can
+//  move or attack; a reinforcement drops off a landing ship first; a marsh
+//  wave waits under the floor, out of reach, until it comes up.
 //
 //  Bodies move with resolveBody (Level::resolve): pushed out of the solid
 //  boxes along the shortest way, stepping up anything up to kStepHeight.
@@ -104,6 +107,54 @@ struct CyberMoves {
   f32 gravity = 18.0f;
   f32 swarmSpacing = 1.0f;      // climbers keep this far apart
   f32 swarmCall = 14.0f;        // one climber that gives chase brings the idle ones this near
+  // the swing (the Thrall): wind-up, the blow, the follow-through
+  f32 windupSeconds = 0.55f;    // the arm hauled back over the shoulder: the tell
+  f32 strikeSeconds = 0.16f;    // down and across; the blow lands at the end of it
+  f32 followSeconds = 0.50f;    // the arm carries through low, the body over its front foot
+  f32 swingStep = 0.55f;        // metres it steps in with the blow
+  f32 swingReach = 1.25f;       // x attackRange: further than this when the blow lands, it misses
+  // the dive (the Drone)
+  f32 diveStart = 7.0f;         // metres: it starts a dive from this close
+  f32 riseSeconds = 0.45f;      // climbs and backs off, nose up
+  f32 swoopSeconds = 0.30f;     // down at where you were when it committed
+  f32 pullSeconds = 0.55f;      // through and back up
+  f32 diveHeight = 1.5f;        // metres it climbs before the swoop
+  f32 diveLow = 0.35f;          // metres below its hover at the bottom of the swoop
+  f32 diveBackOff = 0.8f;       // metres it backs away while climbing
+  f32 diveOvershoot = 2.2f;     // metres it carries on past after the swoop
+  f32 diveReach = 1.2f;         // x attackRange: further than this at the bottom, it misses
+  f32 circleSpeed = 0.55f;      // x speed: circling you between dives
+  // the targeting beam (the Warden)
+  f32 trackHold = 1.0f;         // the beam on you, out of cover, this long before it fires
+  f32 trackSpeed = 2.6f;        // metres a second the beam's point can follow you
+  f32 trackHit = 0.9f;          // the beam this near your chest when it fires: a hit
+  f32 trackDeploySeconds = 0.5f;
+  // the shoulder cannon (the Colossus)
+  f32 cannonSwingSeconds = 0.8f;  // the cannon swings round off its back onto you
+  f32 cannonHold = 0.7f;          // braced and levelled this long before the shell
+  f32 cannonRecoilSeconds = 0.7f;
+  // the ground slam (the Colossus)
+  f32 slamRange = 6.0f;         // metres: it slams instead of shooting when you are this close
+  f32 slamRaise = 0.75f;        // both arms up over its head, rearing back
+  f32 slamDrop = 0.14f;         // down onto the ground: the slam lands at the end of it
+  f32 slamRecover = 0.8f;       // fists in the dirt, then up again
+  f32 slamRadius = 7.0f;        // the shockwave's reach; full damage at the fists, half at the edge
+  f32 slamWave = 0.55f;         // seconds the shockwave takes to roll out to slamRadius
+  f32 slamEvery = 5.0f;         // seconds between slams
+  // waking up (every Cyber asleep until its room's trigger)
+  f32 wakeSeconds = 1.6f;       // optics flicker on, head comes up, up off its knee, a shake
+  f32 wakeShot = 0.55f;         // shot awake, it skips the flicker: starts this far in
+  // arriving (reinforcements): a landing ship comes in, hovers, drops it on a line
+  f32 shipInSeconds = 1.0f;     // the ship comes in to hover over the spot
+  f32 dropSeconds = 0.6f;       // the Cyber falls from the bay
+  f32 landSeconds = 0.75f;      // down in a crouch, then up: free to act after this
+  f32 shipOutSeconds = 1.1f;    // the ship climbs away (from the moment it lands)
+  f32 shipHeight = 9.0f;        // metres the ship hovers over the spot
+  // out of the marsh (wave ... marsh): up through the floor, in threes
+  f32 marshNotice = 18.0f;      // metres: somebody this near and it comes up
+  f32 marshCall = 12.0f;        // the two nearest under the marsh within this come up with it
+  f32 marshRiseSeconds = 1.5f;  // from under the surface to standing
+  f32 marshStagger = 1.4f;      // its encounter woken, each three comes up this long after the last
 };
 inline constexpr CyberMoves kCyber{};
 
@@ -148,6 +199,34 @@ struct Hostile {
   bool bit = false;              // the last bite landed
   bool climbing = false;
   f32 climbTop = 0.0f, fallV = 0.0f;
+  // swing: the clock from the wind-up (-1 when not swinging), and whether
+  // the blow landed. dive: the clock from the climb, where it started and
+  // the point it swoops at. lift: metres above (+) or below its usual
+  // height, drawn and in the hit spheres (a diving Drone, one falling from a
+  // landing ship, one coming up out of the marsh).
+  f32 swingT = -1.0f;
+  bool swingHit = false;
+  f32 diveT = -1.0f;
+  glm::vec3 diveFrom{0.0f}, diveAt{0.0f};
+  f32 lift = 0.0f;
+  // track: where the Warden's beam is (it follows aimPoint, lagging).
+  glm::vec3 trackPoint{0.0f};
+  bool trackHit = false;         // the last shot was on target
+  // slam: the clock from the arms going up (-1 when not slamming), the
+  // seconds to the next one allowed, and the impact (true on the step it
+  // lands, for the caller: everyone within slamRadius is hurt, not only the target).
+  f32 slamT = -1.0f;
+  f32 slamCooldown = 0.0f;
+  bool slammed = false;
+  f32 sinceSlam = 99.0f;         // seconds since the fists hit the ground (the shockwave)
+  // Waking up: the clock from the moment it woke (-1 once it is up, or
+  // asleep). arriving: the clock from the landing ship coming in (-1 none);
+  // it keeps running till the ship has gone. marsh: under the floor until
+  // somebody comes near (asleep the while), then up out of it.
+  f32 wakeT = -1.0f;
+  f32 arriveT = -1.0f;
+  bool buried = false;
+  f32 riseT = -1.0f;
   std::string wakeOn;     // the trigger that wakes it ("": awake from the start)
   std::string group;      // its encounter (Site::Spawn::group), for objectives that clear one
 
@@ -162,6 +241,13 @@ struct Hostile {
   bool update(f32 dt, glm::vec3 target, std::span<const Collider> boxes, f32 floorY);
   // Returns true if this killed it. Wakes a sleeper; getting shot alerts.
   bool takeDamage(f32 amount);
+  // Asleep until now (its room's trigger): it wakes up (CyberMoves::wakeSeconds).
+  void wake();
+  // Off a landing ship at its spot: the ship comes in, it drops (arriveT).
+  void arrive();
+  // Under the marsh: asleep, out of sight under the floor, till comeUp().
+  void bury();
+  void comeUp();
 
   [[nodiscard]] bool alive() const noexcept { return state != HostileState::Gone; }
   [[nodiscard]] bool blocksShots() const noexcept { return alive() && state != HostileState::Dying; }
@@ -171,6 +257,19 @@ struct Hostile {
   // How far the hit spheres drop crouched (CyberMoves::duck).
   [[nodiscard]] f32 duckDrop() const noexcept;
   [[nodiscard]] bool lunging() const noexcept { return lungeT >= 0.0f; }
+  [[nodiscard]] bool swinging() const noexcept { return swingT >= 0.0f; }
+  [[nodiscard]] bool diving() const noexcept { return diveT >= 0.0f; }
+  [[nodiscard]] bool slamming() const noexcept { return slamT >= 0.0f; }
+  // Getting up, dropping in or coming up out of the marsh: it cannot move or attack yet.
+  [[nodiscard]] bool waking() const noexcept;
+  // Can a round strike it (not while it is under the marsh, or still mostly under it).
+  [[nodiscard]] bool shootable() const noexcept;
+  // 0 standing .. 1 slumped on its knees (asleep; waking; landed off a ship).
+  [[nodiscard]] f32 slump() const noexcept;
+  // How long a shot is held levelled before it goes (aim, track, cannon).
+  [[nodiscard]] f32 holdSeconds() const noexcept;
+  // Seconds from the start of the waking to standing (longer for a heavy).
+  [[nodiscard]] f32 wakeLength() const noexcept;
 
  private:
   // The Marauder's cover: one step of it, and the look for a crate.

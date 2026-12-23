@@ -285,7 +285,7 @@ TEST_CASE("lag compensation: a shot meets the Cyber where the player saw it, not
       plain->step(1.0f / 120.0f, PlayerCommand{});
     }
     std::vector<glm::vec3> before;
-    for (const Hostile& h : lagged->hostiles()) before.push_back(h.pos);
+    for (const Hostile& h : lagged->hostiles()) before.push_back(h.pos + glm::vec3(0.0f, h.lift, 0.0f));  // where it was drawn
     for (int t = 0; t < 36; ++t) {
       lagged->step(1.0f / 120.0f, PlayerCommand{});
       plain->step(1.0f / 120.0f, PlayerCommand{});

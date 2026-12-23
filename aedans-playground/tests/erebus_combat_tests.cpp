@@ -15,6 +15,15 @@
 //     spheres down) and comes up to shoot; the Scarab coils, darts in,
 //     bites, springs back and misses a target that stepped away, climbs
 //     over a crate in its way rather than round it, and calls its swarm;
+//   - the Thrall's, Drone's, Warden's and Colossus's attacks: the Thrall
+//     winds up before its blow and misses a target that backed off; the
+//     Drone climbs, swoops at where you were and misses a target that
+//     stepped aside; the Warden's beam lags a moving target and its shot
+//     goes down the beam; the Colossus swings its cannon round and holds
+//     before the shell, and up close smashes the ground;
+//   - waking up (on its knees, then up before it can move) and arriving
+//     (dropped off a landing ship), and THE CAUSEWAY's Marauders coming up
+//     out of the marsh in threes;
 //   - co-op: a client's replica predicting its own movement exactly as the
 //     server moves it, and turning the server's snapshots into events.
 
@@ -56,6 +65,9 @@ const ContentLibrary& library() {
 const EnemyType& scarab() { return *library().enemy("scarab"); }
 const EnemyType& marauder() { return *library().enemy("marauder"); }
 const EnemyType& thrall() { return *library().enemy("thrall"); }
+const EnemyType& drone() { return *library().enemy("drone"); }
+const EnemyType& warden() { return *library().enemy("warden"); }
+const EnemyType& colossus() { return *library().enemy("colossus"); }
 
 // A gun with round numbers: no spread, 10 a round, x2 to the head.
 WeaponDef testGun() {
@@ -227,7 +239,7 @@ TEST_CASE("a launcher's round flies, falls, and bursts: full on what it struck, 
 
 TEST_CASE("a Cyber: chases from 40 m, attacks in range on its timer, sidesteps nothing in the open") {
   Hostile h;
-  h.spawn(thrall(), {0.0f, 0.0f, 30.0f});  // a plain swing (the Scarab lunges: below)
+  h.spawn(thrall(), {0.0f, 0.0f, 30.0f});  // a swing (the Scarab lunges: below)
   const glm::vec3 you{0.0f};
   h.update(kDt, you, {}, 0.0f);
   CHECK(h.state == HostileState::Chase);
@@ -390,6 +402,295 @@ TEST_CASE("the Scarab: climbs up and over a crate in its way instead of going ro
     CHECK_FALSE(stuck.climbing);
   }
   CHECK(stuck.pos.y == doctest::Approx(0.0f));
+}
+
+// --------------------------- the Thrall's, Drone's, Warden's and Colossus's attacks
+
+TEST_CASE("the Thrall: winds up before the blow lands; back off in the wind-up and it misses") {
+  REQUIRE(thrall().attack == AttackStyle::Swing);
+  auto ready = [](Hostile& c, glm::vec3 at) {
+    c.cooldown = 0.0f;
+    for (int i = 0; i < 6 && !c.swinging(); ++i) c.update(kDt, at, {}, 0.0f);
+  };
+  const glm::vec3 you{0.0f};
+  Hostile h;
+  h.spawn(thrall(), {0.0f, 0.0f, 1.8f});
+  ready(h, you);
+  REQUIRE(h.swinging());
+  const f32 start = h.pos.z;
+  f32 landedAt = -1.0f;
+  for (int i = 0; i < static_cast<int>(2.0f / kDt) && h.swinging(); ++i) {
+    if (h.update(kDt, you, {}, 0.0f) && landedAt < 0.0f) landedAt = h.swingT;
+  }
+  // The tell first: the blow comes only after the whole wind-up.
+  CHECK(landedAt == doctest::Approx(kCyber.windupSeconds + kCyber.strikeSeconds).epsilon(0.05));
+  CHECK(h.swingHit);
+  CHECK(h.pos.z < start);                       // it stepped in with the blow
+  CHECK(h.pos.z > thrall().radius + 0.3f);      // to you, not through you
+  CHECK(h.sinceAttack > kCyber.followSeconds - 2.0f * kDt);
+
+  // You back off 3 m the moment it starts winding up: the blow cuts air.
+  Hostile miss;
+  miss.spawn(thrall(), {0.0f, 0.0f, 1.8f});
+  ready(miss, you);
+  REQUIRE(miss.swinging());
+  bool hit = false;
+  for (int i = 0; i < static_cast<int>(1.3f / kDt); ++i) hit = miss.update(kDt, {0.0f, 0.0f, -3.0f}, {}, 0.0f) || hit;
+  CHECK_FALSE(hit);
+  CHECK_FALSE(miss.swingHit);
+}
+
+TEST_CASE("the Drone: climbs, swoops down at where you were and pulls up; step aside and it misses") {
+  REQUIRE(drone().attack == AttackStyle::Dive);
+  auto ready = [](Hostile& c, glm::vec3 at) {
+    c.cooldown = 0.0f;
+    for (int i = 0; i < 6 && !c.diving(); ++i) c.update(kDt, at, {}, 0.0f);
+  };
+  const glm::vec3 you{0.0f};
+  Hostile h;
+  h.spawn(drone(), {0.0f, 0.0f, 5.0f});
+  ready(h, you);  // from 5 m: a dive needs no closer than diveStart
+  REQUIRE(h.diving());
+  bool landed = false;
+  f32 highest = 0.0f, lowest = 0.0f, landedAt = -1.0f, nearest = 99.0f;
+  for (int i = 0; i < static_cast<int>(2.0f / kDt) && h.diving(); ++i) {
+    if (h.update(kDt, you, {}, 0.0f)) {
+      landed = true;
+      landedAt = h.diveT;
+    }
+    highest = std::max(highest, h.lift);
+    lowest = std::min(lowest, h.lift);
+    nearest = std::min(nearest, glm::length(h.pos));
+  }
+  CHECK(landed);
+  CHECK(landedAt == doctest::Approx(kCyber.riseSeconds + kCyber.swoopSeconds).epsilon(0.05));
+  CHECK(highest > kCyber.diveHeight * 0.95f);   // up it went...
+  CHECK(lowest < -kCyber.diveLow * 0.9f);       // ...and down at you
+  CHECK(nearest < 1.5f);
+  CHECK(h.lift > 0.5f);                          // pulling back up as the dive ends
+  CHECK(h.bodyCentre().y > drone().height * 0.55f + 0.5f);  // the hit spheres go with it
+
+  // You step 3.5 m aside the moment it commits: the swoop finds nobody.
+  Hostile miss;
+  miss.spawn(drone(), {0.0f, 0.0f, 5.0f});
+  ready(miss, you);
+  REQUIRE(miss.diving());
+  bool hit = false;
+  for (int i = 0; i < static_cast<int>(1.4f / kDt) && miss.diving(); ++i) {
+    const glm::vec3 at = miss.diveT > kCyber.riseSeconds + 0.02f ? glm::vec3(3.5f, 0.0f, 0.0f) : you;
+    hit = miss.update(kDt, at, {}, 0.0f) || hit;
+  }
+  CHECK_FALSE(hit);
+  CHECK_FALSE(miss.bit);
+}
+
+TEST_CASE("the Warden: its beam follows you but lags; it fires down the beam, so keep moving and it misses") {
+  REQUIRE(warden().attack == AttackStyle::Track);
+  REQUIRE(warden().takesCover);
+  const glm::vec3 you{0.0f};
+  Hostile h;
+  h.spawn(warden(), {0.0f, 0.0f, 15.0f});
+  h.cooldown = 0.0f;
+  f32 levelledAt = -1.0f, firedAt = -1.0f;
+  bool hit = false;
+  for (int i = 0; i < static_cast<int>(6.0f / kDt) && firedAt < 0.0f; ++i) {
+    const f32 now = static_cast<f32>(i) * kDt;
+    const bool landed = h.update(kDt, you, {}, 0.0f);
+    if (h.sinceAttack == 0.0f) {
+      firedAt = now;
+      hit = landed;
+    }
+    if (levelledAt < 0.0f && h.aimRaise >= 1.0f) levelledAt = now;
+  }
+  REQUIRE(firedAt > 0.0f);
+  // Standing still, the beam settles on you and the shot lands, after the
+  // whole hold: patient, never a snap shot.
+  CHECK(hit);
+  CHECK(h.trackHit);
+  CHECK(firedAt - levelledAt >= kCyber.trackHold - 2.0f * kDt);
+  CHECK(glm::length(h.trackPoint - h.aimPoint) < 0.05f);
+
+  // Running across its front at 5 m/s, faster than the beam can follow:
+  // it fires, and every shot goes where you were.
+  Hostile m;
+  m.spawn(warden(), {0.0f, 0.0f, 15.0f});
+  m.cooldown = 0.0f;
+  int shots = 0, hits = 0;
+  for (int i = 0; i < static_cast<int>(4.0f / kDt); ++i) {
+    const glm::vec3 running{-8.0f + 5.0f * static_cast<f32>(i) * kDt, 0.0f, 0.0f};
+    hits += m.update(kDt, running, {}, 0.0f) ? 1 : 0;
+    shots += m.sinceAttack == 0.0f ? 1 : 0;
+  }
+  CHECK(shots >= 1);
+  CHECK(hits == 0);
+  CHECK_FALSE(m.trackHit);
+}
+
+TEST_CASE("the Warden: behind a crate it comes up in time to hold its beam on you, and fires from there") {
+  const std::vector<Collider> crate{{.min = {-1.2f, 0.0f, 12.6f}, .max = {1.2f, 1.45f, 13.6f}}};
+  Hostile h;
+  h.spawn(warden(), {0.5f, 0.0f, 17.0f});
+  const glm::vec3 you{0.0f};
+  bool hid = false;
+  int shots = 0;
+  for (int i = 0; i < static_cast<int>(10.0f / kDt); ++i) {
+    h.update(kDt, you, crate, 0.0f);
+    if (h.cover == CoverPhase::Hidden && h.crouch >= 1.0f) hid = true;
+    if (h.sinceAttack == 0.0f) {
+      ++shots;
+      CHECK(h.crouch < 0.1f);  // up out of cover for the shot
+    }
+  }
+  CHECK(hid);
+  CHECK(shots >= 2);
+}
+
+TEST_CASE("the Colossus: swings its cannon round and braces before the shell; up close it smashes the ground") {
+  REQUIRE(colossus().attack == AttackStyle::Cannon);
+  REQUIRE(colossus().slams);
+  const glm::vec3 you{0.0f};
+  Hostile h;
+  h.spawn(colossus(), {0.0f, 0.0f, 15.0f});
+  h.cooldown = 0.0f;
+  f32 levelledAt = -1.0f, firedAt = -1.0f;
+  for (int i = 0; i < static_cast<int>(6.0f / kDt) && firedAt < 0.0f; ++i) {
+    const f32 now = static_cast<f32>(i) * kDt;
+    if (h.update(kDt, you, {}, 0.0f)) firedAt = now;
+    if (levelledAt < 0.0f && h.aimRaise >= 1.0f) levelledAt = now;
+  }
+  REQUIRE(firedAt > 0.0f);
+  CHECK(levelledAt >= kCyber.cannonSwingSeconds - 2.0f * kDt);   // the swing round off its back
+  CHECK(firedAt - levelledAt >= kCyber.cannonHold - 2.0f * kDt);  // braced, then the shell
+  CHECK_FALSE(h.slammed);
+  CHECK_FALSE(h.slamming());  // 15 m off: it shoots
+
+  // 4 m off: both arms up, then down onto the ground, the slam flagged for
+  // the caller (who hurts everyone within slamRadius).
+  Hostile s;
+  s.spawn(colossus(), {0.0f, 0.0f, 4.0f});
+  f32 slamAt = -1.0f;
+  for (int i = 0; i < static_cast<int>(3.0f / kDt) && slamAt < 0.0f; ++i) {
+    if (s.update(kDt, you, {}, 0.0f) && s.slammed) slamAt = s.slamT;
+  }
+  CHECK(slamAt == doctest::Approx(kCyber.slamRaise + kCyber.slamDrop).epsilon(0.05));
+  CHECK(s.sinceSlam == doctest::Approx(0.0f));
+  // ...and not again until slamEvery has gone by.
+  int again = 0;
+  for (int i = 0; i < static_cast<int>((kCyber.slamEvery - 0.5f) / kDt); ++i) {
+    s.update(kDt, you, {}, 0.0f);
+    again += s.slammed ? 1 : 0;
+  }
+  CHECK(again == 0);
+}
+
+// ------------------------------------------------- waking up and arriving
+
+TEST_CASE("waking up: on its knees asleep; woken, it gets up before it can move or hit; shot awake, quicker") {
+  const glm::vec3 you{0.0f};
+  Hostile h;
+  h.spawn(thrall(), {0.0f, 0.0f, 1.5f});
+  h.stunT = Hostile::kAsleep;
+  CHECK(h.slump() == doctest::Approx(1.0f));
+  CHECK(h.headCentre().y < thrall().height * 0.93f - 0.5f);  // slumped: its head is down
+  h.wake();
+  CHECK_FALSE(h.asleep());
+  REQUIRE(h.waking());
+  f32 upAfter = 0.0f;
+  while (h.waking() && upAfter < 5.0f) {
+    CHECK_FALSE(h.update(kDt, you, {}, 0.0f));
+    CHECK(h.pos.z == doctest::Approx(1.5f));
+    upAfter += kDt;
+  }
+  CHECK(upAfter == doctest::Approx(h.wakeLength()).epsilon(0.02));
+  CHECK(h.slump() == doctest::Approx(0.0f));
+  // Up, it comes for you.
+  bool hit = false;
+  for (int i = 0; i < static_cast<int>(3.0f / kDt); ++i) hit = h.update(kDt, you, {}, 0.0f) || hit;
+  CHECK(hit);
+
+  // Shot in its sleep it is jolted awake, and up sooner.
+  Hostile s;
+  s.spawn(thrall(), {0.0f, 0.0f, 1.5f});
+  s.stunT = Hostile::kAsleep;
+  CHECK_FALSE(s.takeDamage(1.0f));
+  REQUIRE(s.waking());
+  f32 shotUp = 0.0f;
+  while (s.waking() && shotUp < 5.0f) {
+    s.update(kDt, you, {}, 0.0f);
+    shotUp += kDt;
+  }
+  CHECK(shotUp == doctest::Approx(s.wakeLength() - kCyber.wakeShot).epsilon(0.03));
+}
+
+TEST_CASE("arriving: off a landing ship it drops from the bay, lands, gets up, then comes for you") {
+  const glm::vec3 you{0.0f};
+  Hostile h;
+  h.spawn(thrall(), {0.0f, 0.0f, 10.0f});
+  h.arrive();
+  CHECK(h.lift > kCyber.shipHeight * 0.8f);  // in the ship's bay
+  const f32 landAt = kCyber.shipInSeconds + kCyber.dropSeconds;
+  f32 t = 0.0f, freeAt = -1.0f, liftAtHalfDrop = -1.0f;
+  for (int i = 0; i < static_cast<int>(4.0f / kDt) && freeAt < 0.0f; ++i) {
+    h.update(kDt, you, {}, 0.0f);
+    t += kDt;
+    if (liftAtHalfDrop < 0.0f && t >= kCyber.shipInSeconds + kCyber.dropSeconds * 0.5f) liftAtHalfDrop = h.lift;
+    if (t < landAt + kCyber.landSeconds - kDt) CHECK(h.pos.z == doctest::Approx(10.0f));  // can't move yet
+    if (!h.waking()) freeAt = t;
+  }
+  CHECK(liftAtHalfDrop > 0.5f);
+  CHECK(liftAtHalfDrop < kCyber.shipHeight - 1.0f);
+  CHECK(h.lift == doctest::Approx(0.0f));
+  CHECK(freeAt == doctest::Approx(landAt + kCyber.landSeconds).epsilon(0.02));
+  CHECK(h.state == HostileState::Chase);
+  for (int i = 0; i < static_cast<int>(1.0f / kDt); ++i) h.update(kDt, you, {}, 0.0f);
+  CHECK(h.pos.z < 9.0f);  // on its way
+  // The ship's clock runs till it has climbed away.
+  for (int i = 0; i < static_cast<int>(2.0f / kDt); ++i) h.update(kDt, you, {}, 0.0f);
+  CHECK(h.arriveT < 0.0f);
+}
+
+TEST_CASE("THE CAUSEWAY: Marauders wait under the marsh out of reach, and come up in threes when you come near") {
+  MissionDef def = *library().mission("earth_causeway");
+  REQUIRE(std::any_of(def.waves.begin(), def.waves.end(), [](const WaveSpawn& w) { return w.marsh; }));
+  auto made = MissionWorld::create(def, library(), nullptr, {});
+  REQUIRE(made.has_value());
+  MissionWorld& world = **made;
+  std::vector<usize> marsh;
+  for (usize i = 0; i < world.hostiles().size(); ++i) {
+    if (world.hostiles()[i].buried) marsh.push_back(i);
+  }
+  REQUIRE_FALSE(marsh.empty());
+  for (usize i : marsh) {
+    const Hostile& h = world.hostiles()[i];
+    CHECK(h.type->id == "marauder");
+    CHECK(h.asleep());
+    CHECK_FALSE(h.shootable());
+    CHECK(h.headCentre().y < 0.0f);  // under the floor
+  }
+  for (usize i : marsh) {
+    const f32 hp = world.hostiles()[i].hp;
+    world.hurtHostile(i, 1.0e6f);
+    CHECK(world.hostiles()[i].hp == doctest::Approx(hp));  // nothing reaches it down there
+  }
+  // Walk up to one: it comes up, and the ones waiting with it (its three).
+  const usize first = marsh.front();
+  const glm::vec3 at = world.hostiles()[first].pos;
+  std::vector<usize> three;
+  for (usize i : marsh) {
+    if (glm::length(world.hostiles()[i].pos - at) <= kCyber.marshCall) three.push_back(i);
+  }
+  CHECK(three.size() <= 3);
+  world.teleport(at + glm::vec3(kCyber.marshNotice * 0.6f, 0.0f, 0.0f));
+  world.step(kDt, PlayerCommand{});
+  for (usize i : three) {
+    CHECK_FALSE(world.hostiles()[i].buried);
+    CHECK(world.hostiles()[i].riseT >= 0.0f);
+  }
+  for (int i = 0; i < static_cast<int>((kCyber.marshRiseSeconds + 0.1f) / kDt); ++i) world.step(kDt, PlayerCommand{});
+  for (usize i : three) {
+    CHECK(world.hostiles()[i].shootable());
+    CHECK(world.hostiles()[i].lift == doctest::Approx(0.0f));
+  }
 }
 
 TEST_CASE("asleep is a stun with no end; being shot wakes it; killed, it is gone 1.4 s later") {
