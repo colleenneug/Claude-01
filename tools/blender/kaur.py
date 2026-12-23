@@ -3493,7 +3493,7 @@ def paint_face(F, lips, spec):
     pore, cell, crackle = f.v[..., 0], f.v[..., 1], f.v[..., 2]
     age, tone, warm, cool = s["age"], np.array(s["tone"]), np.array(s["warm"]), np.array(s["cool"])
     mixc = lambda c, k, t: c + (np.asarray(t, np.float32) - c) * np.clip(k, 0, 1)[..., None].astype(np.float32)
-    ear = np.clip((f.a - 7.15) / .5, 0, 1) * np.clip((f.y + 9.5) / 1.5, 0, 1) * (np.abs(f.z + 1.2) < 5)
+    ear = np.clip((f.a - 7.15) / .5, 0, 1) * np.clip((f.y + 9.5) / 1.5, 0, 1) * (f.z > -6.2) * np.clip((3.1 - f.z) / .6, 0, 1)
     lip = np.clip((lips - .28) / .40, 0, 1)
     face = f.front
     # ---- colour, from deep to shallow
@@ -3800,6 +3800,7 @@ def paint_eye(iris=((.050, .100, .120), (.16, .24, .22)), size=768, R=.0157, ri=
     ic = mixc(ic, np.exp(-((t - .20 - .04 * wave((9, 20), 4, .2)) / .13) ** 2) * .55, hi_ * (1.35, 1.12, .75))
     ic = mixc(ic, crypt * .8, lo * .45)
     ic = ic * (1 - .62 * np.clip((t - .72) / .28, 0, 1) ** 1.4)[..., None] * (1.05 - .55 * np.clip(z * span * R * 1000 / i, -.6, 1))[..., None]
+    ic = ic * .74 + ic.mean(-1, keepdims=True) * .26                      # real irises are never pure colour
     m = np.clip((i + .22 - r + .10 * wave((14, 40), 5, .1)) / .55, 0, 1)
     col = mixc(col, m, ic)
     col = mixc(col, np.clip((2.05 + .04 * wave((9, 30), 4, .1) - r) / .16, 0, 1), (.004, .004, .005))
@@ -3908,7 +3909,7 @@ def strand_sheet(root, mid, tip, seed=5, lash=(.012, .009, .008), brow=None, gre
             to = p + (.5 - p) * (g.uniform(.1, .6) if c < 11 else g.uniform(.3, .75))
             f = lambda v, p=p, to=to, b=bow_: x0 + w * np.clip(p + (to - p) * v ** 1.3 + b * np.sin(v * math.pi), .02, .98)
             c0, c1, c2 = (root, mid, tip) if c < 6 else (brow, brow, brow) if c < 11 else (lash, lash, lash)
-            strand(f, wd * k, 1.0 * k, top, top - (top - 8 * k) * g.uniform(.62, 1), c0, c1, c2, g.uniform(1 - spread, 1 + spread) if c < 11 else 1, x0 + 1, x0 + w - 1)
+            strand(f, wd * k, 1.0 * k, top, top - (top - 8 * k) * g.uniform(.62, 1), c0, c1, c2, g.uniform(1 - spread, 1 + spread) if c < 11 else 1, x0 + 1, x0 + w - 1, (3 + 90 * g.random() ** 1.5) * k if c < 6 else 0.0)
     # colour bleeds outwards so that mipmaps do not pick up black
     ok = a > .5
     for ch in (col, ):
@@ -4187,6 +4188,7 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     R = [q for q in L.roots(inside, gap, seed) if q[2][2] > .6 or q[2][1] > -4.2 or q[2][2] > s.get("sideburn", 1.2)]      # no loose tufts in front of the ears
+    R = [q for q in R if not (abs(q[2][0]) > 6.6 and -7.6 < q[2][1] < -2.8 and q[2][2] < 3.5)]           # nor any squashed on top of them
     R += [q for q in L.roots(inside, gap * .55, seed + 1) if abs(q[2][0] - part) < 1.1 and q[2][2] > 4]
     if only:                                                             # e.g. just what shows below a cap
         R = [q for q in R if only(q[2])]
@@ -4347,7 +4349,7 @@ def beard_edge(c, s):
     """How far (cm) inside the beard a place on the average face is."""
     x, y, z = np.abs(c[:, 0]), c[:, 1], c[:, 2]
     line = -4.7 + .72 * np.clip(x - 2.4, 0, 9) + s.get("beard_line", 0)
-    chin = np.minimum(np.minimum(line - z, z + 12.6), (-4.6 - y))
+    chin = np.minimum(np.minimum(line - z, z + 12.6), np.minimum(-4.6 - y, np.where((x > 6.5) & (z > -6.5), -8.1 - y, 9)))      # not on the ears
     lip = 1 - np.hypot(x / 2.6, (z + 6.15) / 1.05)                       # mouth stays free
     chin = np.where(z > -8.1, np.minimum(chin, -lip * 1.6), chin)
     tash = np.minimum(np.minimum(z + 5.5 + .25 * x, -3.62 - .28 * x - z), 3.3 - x) * 2.0
@@ -4358,18 +4360,20 @@ def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55,
     """Full beard and moustache."""
     g = np.random.default_rng(seed)
     R = [q for q in L.roots(lambda c: beard_edge(c, s), gap, seed) if q[2][1] < -4.6 and q[1][1] < .75]
+    soft = [q for q in L.roots(lambda c: beard_edge(c, s) + .45, gap * .62, seed + 5) if q[2][1] < -4.6 and q[1][1] < .75 and float(beard_edge(q[2][None], s)[0]) < .55]
+    R = R + soft                                                         # the edge thins out into single hairs
     R.sort(key=lambda q: q[2][2])
     for p, n, c in R:
         x, y, z = c
         e = float(beard_edge(c[None], s)[0])
         up = z > -5.7 and abs(x) < 3.4
-        q = (.020 * tash if up else ln * (.55 + .45 * float(smooth(-5.5, -9.5, z)) + .35 * float(smooth(3.5, 0, abs(x))) * float(smooth(-7.6, -9.2, z)))) * g.uniform(.75, 1.15) * min(1, .45 + .5 * e)
+        q = (.020 * tash if up else ln * (.55 + .45 * float(smooth(-5.5, -9.5, z)) + .35 * float(smooth(3.5, 0, abs(x))) * float(smooth(-7.6, -9.2, z)))) * g.uniform(.75, 1.15) * min(1, max(.22, .40 + .5 * e))
         d = vec(.75 * np.sign(x) * min(1, abs(x) / .7), -.12, -.85) if up else vec(-.10 * np.sign(x) * min(1, abs(x) / 2), -.10, -1)
         d = unit(unit(d) + g.normal(0, mess, 3))
         th = (.0035 if up else .0075) * g.uniform(.3, 1.2)
         pts, ns = L.grow(p, unit(d + n * lift), q, 4 if up else 6, lambda t, k=th: .0010 + k * math.sin(min(1, t * 1.4) * math.pi / 2), lambda a, t, d=d: d, fall=.25, stiff=.5, hug=.30)
         w = wide * g.uniform(.75, 1.2) * (.7 if up else 1)
-        L.card(pts, ns, w, w * .6, int(g.choice((3, 4, 5, 6))) if e < .6 or up else int(g.choice((1, 2, 3, 4, 5))), soft=.72, flip=g.random() < .5, tilt=g.normal(0, .18))
+        L.card(pts, ns, w, w * .6, int(g.choice((6, 7, 7))) if e < .25 else int(g.choice((5, 6, 6, 7))) if e < .7 else int(g.choice((3, 4, 5, 6))) if up or e < 1.1 else int(g.choice((1, 2, 3, 4, 5))), soft=.72, flip=g.random() < .5, tilt=g.normal(0, .18))
     log("beard: %d locks" % len(R))
 
 
