@@ -5166,7 +5166,7 @@ def skin_parts(person, spec, masks, keep, neck=1.46, shoulders=None):
     q = (np.arange(n) + .5) / n
     UU, VV = np.meshgrid(q, q)
     c, h, ro, *more = paint_body(F, look_up(masks["nails"], UU, VV) if "nails" in masks else np.zeros((n, n)), spec)
-    mouth = (UU > .75) & (VV < .14)                                       # the mouth is dark inside, so parted lips read as a line
+    mouth = (UU > .75) & (VV < .14) & (np.abs(F["canon"][..., 0] - 1) < .20)       # the mouth is dark inside, so parted lips read as a line (a fingertip shares this corner of the layout)
     c[mouth] = (.012, .0035, .0030)
     ro[mouth] = .95
     m2 = skin_material("SkinBody", c, h, ro, *more, (0, 0, 1, 1))
@@ -6017,6 +6017,37 @@ def cuff_band(M, A, t0, t1, mat, off=.0012, th=.0042, art=None, mirror=True):
     plate(M, A, (t0, t1), (-180, 180), off, th, mat, "x", bev=.0018, step=.014, lip=.004, mirror=mirror, back=True, art=art or own)
 
 
+def open_fingers(ob):
+    """Cut a glove straight across every finger, just past the first joint. Returns the middles of the ten openings."""
+    J = [(n, sg, [np.asarray(q, float) * vec(sg, 1, 1) for q in j]) for sg in (1, -1) for n, j in fingers()]
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    tag = bm.faces.layers.int.new("digit")
+    c = np.array([f.calc_center_median() for f in bm.faces])
+    line = [np.array([a + (b - a) * s for a, b in zip(j, j[1:]) for s in np.linspace(0, 1, 7)] + [j[3] + (j[3] - j[2]) * s for s in (.4, .8, 1.2)]) for _, _, j in J]
+    d = np.array([np.linalg.norm(c[:, None] - q[None], axis=2).min(1) for q in line])
+    who = d.argmin(0)
+    reach = np.array([.024 if n == "thumb" else .0165 for n, _, _ in J])
+    for f, w, m in zip(bm.faces, who, d.min(0)):
+        f[tag] = int(w) + 1 if m < reach[w] else 0
+    mids = []
+    for i, (n, _, j) in enumerate(J):
+        ax = unit(j[2] - j[1])
+        o = j[1] + ax * (.004 if n == "thumb" else -.004)
+        F = [f for f in bm.faces if f[tag] == i + 1]
+        E = {e for f in F for e in f.edges}
+        bmesh.ops.bisect_plane(bm, geom=[*F, *E, *{v for e in E for v in e.verts}], dist=1e-5, plane_co=Vector(o), plane_no=Vector(ax))
+        gone = [f for f in bm.faces if f[tag] == i + 1 and (np.array(f.calc_center_median()) - o) @ ax > 0]
+        bmesh.ops.delete(bm, geom=gone, context="FACES")
+        mids.append(o)
+    bm.faces.layers.int.remove(tag)
+    bm.normal_update()
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+    return mids
+
+
 def gloves_on(D, mat, t0=None, thick=.0021, half=False, name="Gloves", swell=0.0, over=False):
     """Close-fitting gloves made from the hands themselves. half: fingers stay bare. over: the cuff is worn over the sleeve and closes on it."""
     P = D.P
@@ -6025,14 +6056,8 @@ def gloves_on(D, mat, t0=None, thick=.0021, half=False, name="Gloves", swell=0.0
     Q[:, 0] = np.abs(Q[:, 0])
     t, off = arm_run(Q)
     k = (t > (L_ARM - .035 if t0 is None else t0)) & (c[:, 2] > .55) & (np.abs(c[:, 0]) > .30)
-    if half:
-        for n, j in fingers():
-            j = [np.asarray(q, float) for q in j]
-            ax = unit(j[2] - j[1]) if n != "thumb" else unit(j[2] - j[1])
-            cut = j[1] - ax * .006
-            near = np.min([np.linalg.norm(Q - (j[1] + (j[3] - j[1]) * s), axis=1) for s in np.linspace(-.2, 1.1, 12)], 0) < .0145
-            k &= ~(((Q - cut) @ ax > 0) & near)
     ob = body_part(P, np.flatnonzero(k), name, 0)
+    ends = open_fingers(ob) if half else []
     V, N = np.array([v.co for v in ob.data.vertices]), np.array([v.normal for v in ob.data.vertices])
     run, _ = arm_run(np.abs(V) * vec(1, 0, 0) + V * vec(0, 1, 1))
     W = V + N * (thick + swell * smooth(L_ARM + .02, L_ARM - .03, run))[:, None]
@@ -6055,6 +6080,9 @@ def gloves_on(D, mat, t0=None, thick=.0021, half=False, name="Gloves", swell=0.0
     ob.data.update()
     ob["own"] = 1
     D.garments.append((ob, None))
+    if ends:                                              # a narrow sewn hem round every opening
+        hem_band(D.X, ob, mat, w=.0046, th=.0016, step=.0050, even=2, which=lambda q: min(np.linalg.norm(q - e) for e in ends) < .012,
+                 art=lambda d: d.stitch(np.abs(d.x + d.w * .5 - d.w * .70), d.y, pitch=.0034, r=.00032))
     return ob
 
 
