@@ -5372,6 +5372,8 @@ def outfit_materials(cloths, **colours):
     M = soldier_materials(**colours)
     K = {k: M[k] for k in ("leather", "boot", "glove", "rubber", "brass", "dark", "enamel", "gun", "light", "visor")}
     K["steel"] = M["gun"]
+    if colours.get("armour"):                                            # armour sets use the soldiers' paints and cloth too
+        K.update({k: M[k] for k in ("blue", "hose", "cloth") if k in M})
 
     def cord(N):
         n1 = N.noise(60, 4)
@@ -10089,7 +10091,8 @@ def build_hale():
     headset(D, False, -1, neck=(pts, nr, cup), r=.031)
     c = vec(.292, -.004, 1.000)
     chin = flight_helmet(X, c, vec(.25, -1, -.12), vec(.42, .10, 1), "DEF-helmet")
-    D.extra.append(("DEF-helmet", "DEF-spine", tuple(c + vec(0, 0, .10)), tuple(c)))
+    EXTRA_BONES["DEF-helmet"] = "DEF-spine"
+    D.extra.append(("helmet", "spine", tuple(c + vec(0, 0, .10)), tuple(c)))
     fr = on_belt(T, .985, 74, .034, 0)
     strap(X, [chin, chin * .5 + (fr[0] + fr[3] * .004) * .5 - vec(0, 0, .02), fr[0]], [vec(0, -1, .1), vec(.2, -1, .2), vec(.3, -1, .3)], .016, .0028, "leather", "DEF-helmet", 14)
     lathe(X, [(.010, -.002), (.0125, 0), (.010, .002)], fr[0] + fr[3] * .004, fr[3], "steel", "DEF-helmet", 16, caps=(False, False))
