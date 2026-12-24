@@ -690,6 +690,26 @@ def surf_strap(M, s, tus, off, width, th, mat, bone, n=None, mirror=False, weigh
     strap(M, [s.P(*q) + s.N(*q) * of(i / (k - 1)) for i, q in enumerate(tt)], [s.N(*q) for q in tt], width, th, mat, bone, n or k, mirror, weights, art)
 
 
+def lift_cloth(P, tree, gap, reach=.030, rounds=3, skip=None):
+    """Move a grid of cloth points clear of what lies under it. gap: metres, or a function of the point. skip(j, i): leave this one."""
+    for turn in range(rounds):
+        M_ = np.zeros_like(P)
+        for j in range(1, P.shape[0]):
+            for i in range(P.shape[1]):
+                h = tree.find_nearest(Vector(P[j, i]), reach)
+                if h[0] is None or (skip and skip(j, i)):
+                    continue
+                want = gap(P[j, i]) if callable(gap) else gap
+                q, n = P[j, i] - np.array(h[0]), np.array(h[1])
+                g = float(np.linalg.norm(q)) * (1 if float(q @ n) > 0 else -1)
+                if g < want:
+                    M_[j, i] = (q / g if abs(g) > 1e-4 else n) * (want - g)
+        S_ = M_.copy()
+        S_[1:-1, 1:-1] = (M_[:-2, 1:-1] + M_[2:, 1:-1] + M_[1:-1, :-2] + M_[1:-1, 2:]) / 4
+        P = P + np.where((np.abs(M_).sum(2) > 0)[..., None], M_, S_)
+    return P
+
+
 def drape(ob, frames):
     """Run the cloth solver and freeze the last frame."""
     sc = bpy.context.scene
@@ -10872,16 +10892,19 @@ def cape(body_parts, mats):
     log("cape draped")
     arm_dir = unit(EL - SH)
     chain = ["DEF-spine.003", "DEF-cape.01", "DEF-cape.02", "DEF-cape.03", "DEF-cape.04"]
-    pad = []                                                            # the armour on the left upper arm, which turns with it
+    pad, trunk = [], []                                                 # the armour on the left upper arm, which turns with it; the rest of the torso
     for o in body_parts:
-        g = o.vertex_groups.get("DEF-upper_arm.L")
+        g, t = o.vertex_groups.get("DEF-upper_arm.L"), [k.index for k in o.vertex_groups if "spine" in k.name]
         pad += [tuple(o.matrix_world @ q.co) for q in o.data.vertices if g and any(e.group == g.index and e.weight > .5 for e in q.groups)]
+        trunk += [tuple(o.matrix_world @ q.co) for q in o.data.vertices if sum(e.weight for e in q.groups if e.group in t) > .8]
     from mathutils.kdtree import KDTree
-    tree = KDTree(len(pad))
-    for i, q in enumerate(pad):
-        tree.insert(q, i)
-    tree.balance()
+    tree, torso = KDTree(len(pad)), KDTree(len(trunk))
+    for k, pts in ((tree, pad), (torso, trunk)):
+        for i, q in enumerate(pts):
+            k.insert(q, i)
+        k.balance()
     log("cape rides on", len(pad), "points of the left arm")
+    P = lift_cloth(P, tree_of(body_parts), lambda p: .008 + .013 * float(smooth(.045, .015, tree.find(Vector(p))[2])) * float(smooth(-.02, .04, p[1])), .030)
 
     def weights(p, v, x):
         # cloth resting on the arm moves with the arm, so the elbow cannot push through
@@ -10891,6 +10914,8 @@ def cape(body_parts, mats):
         k = .88 * float(smooth(.24, .10, np.linalg.norm(q - arm_dir * run))) * float(smooth(-.06, .07, q @ arm_dir))
         if len(pad):                                                    # and cloth lying on the shoulder guard moves with the guard
             k = max(k, .94 * float(smooth(.085, .035, tree.find(Vector(p))[2])) * float(smooth(.02, .16, v)))
+        if len(pad) and len(trunk):                                     # cloth lying on the back stays with the back
+            k *= float(smooth(-.075, .030, torso.find(Vector(p))[2] - tree.find(Vector(p))[2]))
         return {"DEF-upper_arm.L": k, chain[lo]: (1 - k) * (1 - f + lo), chain[lo + 1]: (1 - k) * (f - lo)}
 
     Ms = Mesh(), Mesh()

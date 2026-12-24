@@ -690,6 +690,26 @@ def surf_strap(M, s, tus, off, width, th, mat, bone, n=None, mirror=False, weigh
     strap(M, [s.P(*q) + s.N(*q) * of(i / (k - 1)) for i, q in enumerate(tt)], [s.N(*q) for q in tt], width, th, mat, bone, n or k, mirror, weights, art)
 
 
+def lift_cloth(P, tree, gap, reach=.030, rounds=3, skip=None):
+    """Move a grid of cloth points clear of what lies under it. gap: metres, or a function of the point. skip(j, i): leave this one."""
+    for turn in range(rounds):
+        M_ = np.zeros_like(P)
+        for j in range(1, P.shape[0]):
+            for i in range(P.shape[1]):
+                h = tree.find_nearest(Vector(P[j, i]), reach)
+                if h[0] is None or (skip and skip(j, i)):
+                    continue
+                want = gap(P[j, i]) if callable(gap) else gap
+                q, n = P[j, i] - np.array(h[0]), np.array(h[1])
+                g = float(np.linalg.norm(q)) * (1 if float(q @ n) > 0 else -1)
+                if g < want:
+                    M_[j, i] = (q / g if abs(g) > 1e-4 else n) * (want - g)
+        S_ = M_.copy()
+        S_[1:-1, 1:-1] = (M_[:-2, 1:-1] + M_[2:, 1:-1] + M_[1:-1, :-2] + M_[1:-1, 2:]) / 4
+        P = P + np.where((np.abs(M_).sum(2) > 0)[..., None], M_, S_)
+    return P
+
+
 def drape(ob, frames):
     """Run the cloth solver and freeze the last frame."""
     sc = bpy.context.scene
@@ -7502,7 +7522,7 @@ def shoulder_cape(D, parts, lens=(.13, .18, .26, .34, .42, .47, .48, .46, .40), 
                     want = .007 + .004 * math.sin(e[i] * 60 + 2 * v[j, 0])
                     if g < want:
                         P[j, i] += n * (want - g) * wf[j, i, 0]
-    log("cape draped")
+    P = lift_cloth(P, tr, .0095, skip=lambda j, i: wf[j, i, 0] > .5)     # keep the whole sheet clear of thick sleeves and pouches
     arm_dir = unit(EL - SH)
     H = float(max(lens)) * .95
     chain = [CH_] + ["DEF-cape.0%d" % (k + 1) for k in range(bones)]
@@ -11384,8 +11404,22 @@ def build_ranger_weave():
     way = lambda t, u: ruff.P(min(t + .06, 1), u) - ruff.P(min(t, .94), u) if t > .20 else (ruff.P(0, u) - ruff.P(.1, u))
     under = lambda p: p[1] < -.02 and any(min(.4 * x, 1.35 * x) - .015 < p[0] < max(.4 * x, 1.35 * x) + .015 for x, _, _ in tails)
     sp = [q for q in spots_on(ruff, np.linspace(.04, .98, 14), np.arange(-180, 180, 4.0), .0070, way, (.03, 1.6), 13) if not under(q[0])]
-    FURS.append((sp, dict(ln=.034, wide=.0165, bone=body_weights(D), lift=.50, droop=.35, seed=13)))
+    from mathutils.bvhtree import BVHTree
+    before = len(X.v), len(X.f)
     scarf(D, X, hole, tree, "scarf", w=.031, th=.0170, tails=tails, fringe="ochre", seed=4, up=.046, stripes=((25, 26, "coat"), (27, 30, "indigo"), (31, 32, "coat"), (35, 36, "ochre"), (37, 40, "indigo"), (41, 42, "ochre")))
+    wool = BVHTree.FromPolygons([Vector(v) for v in X.v[before[0]:]], [[q - before[0] for q in f] for f in X.f[before[1]:]])
+
+    def free(p, n, d):                                                    # no fur through the scarf, or between it and the neck
+        n, d = unit(n), unit(d)
+        tip = p + d * .036 + n * .003
+        for q in (p + d * .008, p + d * .016 + n * .007, p + d * .026 + n * .006, tip):
+            h = wool.find_nearest(Vector(q), .05)
+            if h[0] is not None and (float((q - np.array(h[0])) @ np.array(h[1])) < .002 or h[3] < .003):
+                return False
+        out = unit(p * vec(1, 1, 0) - hole.o * vec(1, 1, 0))
+        return all(wool.ray_cast(Vector(q), Vector(w), .07)[0] is None for q, w in ((tip, n), (tip, out), (p + n * .001, out)))
+    sp = [q for q in sp if free(*q)]
+    FURS.append((sp, dict(ln=.034, wide=.0165, bone=body_weights(D), lift=.50, droop=.35, seed=13)))
     work_boots(D.B, D.S, D.mats, top=.225)
     return D.done(1.80, hair, more=D.built)
 

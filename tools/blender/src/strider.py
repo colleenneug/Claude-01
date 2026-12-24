@@ -477,16 +477,19 @@ def cape(body_parts, mats):
     log("cape draped")
     arm_dir = unit(EL - SH)
     chain = ["DEF-spine.003", "DEF-cape.01", "DEF-cape.02", "DEF-cape.03", "DEF-cape.04"]
-    pad = []                                                            # the armour on the left upper arm, which turns with it
+    pad, trunk = [], []                                                 # the armour on the left upper arm, which turns with it; the rest of the torso
     for o in body_parts:
-        g = o.vertex_groups.get("DEF-upper_arm.L")
+        g, t = o.vertex_groups.get("DEF-upper_arm.L"), [k.index for k in o.vertex_groups if "spine" in k.name]
         pad += [tuple(o.matrix_world @ q.co) for q in o.data.vertices if g and any(e.group == g.index and e.weight > .5 for e in q.groups)]
+        trunk += [tuple(o.matrix_world @ q.co) for q in o.data.vertices if sum(e.weight for e in q.groups if e.group in t) > .8]
     from mathutils.kdtree import KDTree
-    tree = KDTree(len(pad))
-    for i, q in enumerate(pad):
-        tree.insert(q, i)
-    tree.balance()
+    tree, torso = KDTree(len(pad)), KDTree(len(trunk))
+    for k, pts in ((tree, pad), (torso, trunk)):
+        for i, q in enumerate(pts):
+            k.insert(q, i)
+        k.balance()
     log("cape rides on", len(pad), "points of the left arm")
+    P = lift_cloth(P, tree_of(body_parts), lambda p: .008 + .013 * float(smooth(.045, .015, tree.find(Vector(p))[2])) * float(smooth(-.02, .04, p[1])), .030)
 
     def weights(p, v, x):
         # cloth resting on the arm moves with the arm, so the elbow cannot push through
@@ -496,6 +499,8 @@ def cape(body_parts, mats):
         k = .88 * float(smooth(.24, .10, np.linalg.norm(q - arm_dir * run))) * float(smooth(-.06, .07, q @ arm_dir))
         if len(pad):                                                    # and cloth lying on the shoulder guard moves with the guard
             k = max(k, .94 * float(smooth(.085, .035, tree.find(Vector(p))[2])) * float(smooth(.02, .16, v)))
+        if len(pad) and len(trunk):                                     # cloth lying on the back stays with the back
+            k *= float(smooth(-.075, .030, torso.find(Vector(p))[2] - tree.find(Vector(p))[2]))
         return {"DEF-upper_arm.L": k, chain[lo]: (1 - k) * (1 - f + lo), chain[lo + 1]: (1 - k) * (f - lo)}
 
     Ms = Mesh(), Mesh()

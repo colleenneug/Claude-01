@@ -172,8 +172,22 @@ def build_ranger_weave():
     way = lambda t, u: ruff.P(min(t + .06, 1), u) - ruff.P(min(t, .94), u) if t > .20 else (ruff.P(0, u) - ruff.P(.1, u))
     under = lambda p: p[1] < -.02 and any(min(.4 * x, 1.35 * x) - .015 < p[0] < max(.4 * x, 1.35 * x) + .015 for x, _, _ in tails)
     sp = [q for q in spots_on(ruff, np.linspace(.04, .98, 14), np.arange(-180, 180, 4.0), .0070, way, (.03, 1.6), 13) if not under(q[0])]
-    FURS.append((sp, dict(ln=.034, wide=.0165, bone=body_weights(D), lift=.50, droop=.35, seed=13)))
+    from mathutils.bvhtree import BVHTree
+    before = len(X.v), len(X.f)
     scarf(D, X, hole, tree, "scarf", w=.031, th=.0170, tails=tails, fringe="ochre", seed=4, up=.046, stripes=((25, 26, "coat"), (27, 30, "indigo"), (31, 32, "coat"), (35, 36, "ochre"), (37, 40, "indigo"), (41, 42, "ochre")))
+    wool = BVHTree.FromPolygons([Vector(v) for v in X.v[before[0]:]], [[q - before[0] for q in f] for f in X.f[before[1]:]])
+
+    def free(p, n, d):                                                    # no fur through the scarf, or between it and the neck
+        n, d = unit(n), unit(d)
+        tip = p + d * .036 + n * .003
+        for q in (p + d * .008, p + d * .016 + n * .007, p + d * .026 + n * .006, tip):
+            h = wool.find_nearest(Vector(q), .05)
+            if h[0] is not None and (float((q - np.array(h[0])) @ np.array(h[1])) < .002 or h[3] < .003):
+                return False
+        out = unit(p * vec(1, 1, 0) - hole.o * vec(1, 1, 0))
+        return all(wool.ray_cast(Vector(q), Vector(w), .07)[0] is None for q, w in ((tip, n), (tip, out), (p + n * .001, out)))
+    sp = [q for q in sp if free(*q)]
+    FURS.append((sp, dict(ln=.034, wide=.0165, bone=body_weights(D), lift=.50, droop=.35, seed=13)))
     work_boots(D.B, D.S, D.mats, top=.225)
     return D.done(1.80, hair, more=D.built)
 

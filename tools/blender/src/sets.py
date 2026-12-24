@@ -264,7 +264,7 @@ def shoulder_cape(D, parts, lens=(.13, .18, .26, .34, .42, .47, .48, .46, .40), 
                     want = .007 + .004 * math.sin(e[i] * 60 + 2 * v[j, 0])
                     if g < want:
                         P[j, i] += n * (want - g) * wf[j, i, 0]
-    log("cape draped")
+    P = lift_cloth(P, tr, .0095, skip=lambda j, i: wf[j, i, 0] > .5)     # keep the whole sheet clear of thick sleeves and pouches
     arm_dir = unit(EL - SH)
     H = float(max(lens)) * .95
     chain = [CH_] + ["DEF-cape.0%d" % (k + 1) for k in range(bones)]

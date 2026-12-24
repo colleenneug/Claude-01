@@ -690,6 +690,26 @@ def surf_strap(M, s, tus, off, width, th, mat, bone, n=None, mirror=False, weigh
     strap(M, [s.P(*q) + s.N(*q) * of(i / (k - 1)) for i, q in enumerate(tt)], [s.N(*q) for q in tt], width, th, mat, bone, n or k, mirror, weights, art)
 
 
+def lift_cloth(P, tree, gap, reach=.030, rounds=3, skip=None):
+    """Move a grid of cloth points clear of what lies under it. gap: metres, or a function of the point. skip(j, i): leave this one."""
+    for turn in range(rounds):
+        M_ = np.zeros_like(P)
+        for j in range(1, P.shape[0]):
+            for i in range(P.shape[1]):
+                h = tree.find_nearest(Vector(P[j, i]), reach)
+                if h[0] is None or (skip and skip(j, i)):
+                    continue
+                want = gap(P[j, i]) if callable(gap) else gap
+                q, n = P[j, i] - np.array(h[0]), np.array(h[1])
+                g = float(np.linalg.norm(q)) * (1 if float(q @ n) > 0 else -1)
+                if g < want:
+                    M_[j, i] = (q / g if abs(g) > 1e-4 else n) * (want - g)
+        S_ = M_.copy()
+        S_[1:-1, 1:-1] = (M_[:-2, 1:-1] + M_[2:, 1:-1] + M_[1:-1, :-2] + M_[1:-1, 2:]) / 4
+        P = P + np.where((np.abs(M_).sum(2) > 0)[..., None], M_, S_)
+    return P
+
+
 def drape(ob, frames):
     """Run the cloth solver and freeze the last frame."""
     sc = bpy.context.scene
