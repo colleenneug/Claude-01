@@ -84,7 +84,7 @@ def floor_(M, S):
             s = Disc(FLOOR, (cr, cf), g.normal(0, .028) - (.16 if lost else 0), g.normal(0, .006) + (.05 if lost else 0), g.normal(0, .006))
             ga = lambda r: math.degrees(gap / r)
             q = np.linspace(0, 1, 9)
-            plate(M, s, (r0, r1), (a0, a1), -.42 * K, .42 * K, "rock", RT, bev=.030 * K, step=.42 * K, lip=.05 * K, seed=100 * k + i, eb=q[1:-1],
+            plate(M, s, (r0, r1), (a0, a1), -.42 * K, .42 * K, "rock", RT, bev=.030 * K, step=.52 * K, lip=.05 * K, seed=100 * k + i, eb=q[1:-1],
                   T0=[(b, wob(r0, a0 + (a1 - a0) * b) + gap) for b in q], T1=[(b, wob(r1, a0 + (a1 - a0) * b) - gap) for b in q],
                   U0=[(b, a0 + s0 * b + ga(r0 + (r1 - r0) * b) + (0, 1.1, -.9, .5, 0)[j]) for j, b in enumerate((0, .3, .55, .8, 1))], U1=[(b, a1 + s1 * b - ga(r0 + (r1 - r0) * b) + (0, 1.1, -.9, .5, 0)[j]) for j, b in enumerate((0, .3, .55, .8, 1))],
                   h=lambda a, b, i=i, k=k: .022 * K * math.sin(a * 9 + i) * math.cos(b * 11 + k), art=split_rock(3 + (k == 2), 0, .45 if k < 2 else .2))
@@ -93,8 +93,8 @@ def floor_(M, S):
     # the rock it stands on
     L = 2 * math.pi * 9.7
     strata(M, lambda a, o, z: ((9.62 + o) * math.sin(a / 9.7), (9.62 + o) * math.cos(a / 9.7), z), L, [0, .24, .47, .72], "rock", lambda a, z: (.62 - .7 * z) + .35 * math.sin(a * .31) * math.sin(a * .77), 1.6, (.6, 2.0), .14, .06, .2, lambda a: 0, .10, 21, cell=.55, ends=False)
-    talus(M, 90, lambda g: (lambda a, r: on_disc(r, a, .10))(g.uniform(0, 360), g.uniform(9.9, 10.7)), (.08, .60), seed=9)
-    talus(M, 70, lambda g: (lambda a, r: on_disc(r, a, FLOOR + .05))(g.uniform(0, 360), g.uniform(4.2, 9.4)), (.03, .20), seed=10)
+    talus(M, 70, lambda g: (lambda a, r: on_disc(r, a, .10))(g.uniform(0, 360), g.uniform(9.9, 10.7)), (.08, .60), seed=9)
+    talus(M, 55, lambda g: (lambda a, r: on_disc(r, a, FLOOR + .05))(g.uniform(0, 360), g.uniform(4.2, 9.4)), (.03, .20), seed=10)
     for i, (a, r, s) in enumerate(((62, 9.0, 1.0), (201, 8.9, 1.25), (208, 8.0, .6), (338, 9.2, .8), (118, 9.3, .7), (285, 7.6, .55))):
         boulder(M, on_disc(r, a, FLOOR + s * .22), s, 60 + i)
 
@@ -127,7 +127,7 @@ def metal(M, S):
         for k, (b0, b1) in enumerate(zip(segs, segs[1:])):
             for s in (-1, 1):
                 fr = Flat((g3(*q(s * .245, (b0 + b1) / 2, .02)), q.X * s, q.F * s, Z_))
-                plate(M, fr, (-(b1 - b0) / 2 * K + .012 * K, (b1 - b0) / 2 * K - .012 * K), (-.115 * K, .125 * K), -.10 * K, .17 * K, "xsteel" if k % 2 else "shell", RT, bev=.014 * K, step=.35 * K, lip=.02 * K, seed=300 + i * 12 + k * 2 + s, h=lambda y, x: .035 * K * (1 - x), art=art_shell(.016, .006, slots=[(0, 0, .10, .16, 3, 0)] if k % 2 else (), lit=()))
+                plate(M, fr, (-(b1 - b0) / 2 * K + .012 * K, (b1 - b0) / 2 * K - .012 * K), (-.115 * K, .125 * K), -.10 * K, .17 * K, "xsteel" if k % 2 else "shell", RT, bev=.014 * K, step=.8 * K, lip=.02 * K, seed=300 + i * 12 + k * 2 + s, h=lambda y, x: .035 * K * (1 - x), art=art_shell(.016, .006, slots=[(0, 0, .10, .16, 3, 0)] if k % 2 else (), lit=()))
         broken = i == LOST
         grid_tube(M, rings_along([g3(*q(0, b, .015)) for b in np.linspace(3.2, 6.2 if broken else 8.0, 12)], lambda j: [(x * K, z * K) for x, z in ((-.125, 0), (0, .035), (.125, 0), (0, -.05))]), "plasma", RT)
     for i in range(7):                                                        # metal that crept over the rock from the dais
@@ -147,7 +147,7 @@ def pylon(M, a, seed, broken=False):
     pts = full if not broken else full[:3] + [(*(c + out * .37 + (0, 0, 2.15)), .43)]
     s = Strand(pts, front=tuple(out), flat=(.72, 1.0, .75), n=26 if not broken else 14)
     core_of(M, s, seg=18, n=30 if not broken else 14)
-    armour(M, s, .70, seed=seed, span=118, th=.050, lift=.075, ridge=.13, thorns=2, songs=.7, lit=.7, step=.30, t=(0, .97 if not broken else .86))
+    armour(M, s, .70, seed=seed, span=118, th=.050, lift=.075, ridge=.13, thorns=2, songs=.7, lit=.7, step=.36, t=(0, .97 if not broken else .86))
     n = 7 if not broken else 3                                                # ribs that close over the light on the inner side
     solid(M, s, .04, .90 if not broken else .80, 24, "plasma", RT, 8, u=(158, 202), off=.012 * K, ends=(False, False))
     for i in range(n):

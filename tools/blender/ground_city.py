@@ -566,7 +566,10 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             bf, bv = [f[::-1] for f in bf], [q[::-1] for q in bv]
     M.add(verts, F, V, mat, bone, wear, mirror, (can, D) if can else None)
     if back and bf:
+        k = M.density
+        M.density = k * float(back)                             # back=.5: the inside needs only half as many pixels each way
         M.add(own, bf, bv, mat, bone, None, mirror)
+        M.density = k
     return tu
 
 

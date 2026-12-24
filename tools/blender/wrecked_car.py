@@ -566,7 +566,10 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             bf, bv = [f[::-1] for f in bf], [q[::-1] for q in bv]
     M.add(verts, F, V, mat, bone, wear, mirror, (can, D) if can else None)
     if back and bf:
+        k = M.density
+        M.density = k * float(back)                             # back=.5: the inside needs only half as many pixels each way
         M.add(own, bf, bv, mat, bone, None, mirror)
+        M.density = k
     return tu
 
 
@@ -4900,6 +4903,25 @@ def cube(M, x, f, z, w, l, h, mat, bev=.008, seg=1, yaw=0, pitch=0, roll=0, bone
     box(M, (g3(x, f, z), *turn(yaw, pitch, roll)), (w * K, l * K, h * K), mat, bone, bev * K, seg, taper, puff * K, cuts, mirror)
 
 
+_loose_box = box
+
+
+def box(M, frame, size, mat, bone, bev=0.004, seg=2, taper=(1, 1), puff=0.0, cuts=0, mirror=False, shift=(0, 0)):
+    """Box in a local frame, as before; the big ones keep their wear on the edges instead of all over."""
+    a, b, c = sorted(size)
+    if puff or cuts or tuple(shift) != (0, 0) or c < .30 * K or b < bev * 8 or a < bev * 2.2:
+        return _loose_box(M, frame, size, mat, bone, bev, seg, taper, puff, cuts, mirror, shift)
+    o, X, Y, Z = (np.asarray(q, float) for q in frame)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        q = v.co
+        s, t = taper if q.z > 0 else (1, 1)
+        v.co = Vector(o + X * q.x * size[0] * s + Y * q.y * size[1] * t + Z * q.z * size[2])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    _cut_edges(M, bm, mat, bone, bev, seg, mirror, 20)
+
+
 def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=.006, step=.35, lip=.02, bone=RT, off=0.0, seed=None, mirror=False, tilt=0, yaw=0, spin=0):
     """Flat panel with a picture on it. look: front, back, left, right, up, down; tilt leans it back, yaw turns it."""
     r, u = dict(front=(X_, Z_), back=(-X_, Z_), right=(BACK, Z_), left=(MUZZLE, Z_), up=(X_, BACK), down=(X_, MUZZLE))[look]
@@ -6979,7 +7001,7 @@ class Dented:
         return _normal(self, t, u, .006, .006)
 
 
-def boxpaint(words=(), old=.30, seed=0, extra=None, patches=0):
+def boxpaint(words=(), old=.30, seed=0, extra=None, patches=0, fat=1.0):
     """Side of a container that has crossed the sea too often: faded, chalky, scraped, rust bleeding from every seam."""
     def art(d):
         g = d.rng.uniform
@@ -6988,7 +7010,7 @@ def boxpaint(words=(), old=.30, seed=0, extra=None, patches=0):
             d.text(t, x * K, y * K, h * K, rot, "decal", .17)
         flake(d, old, .34, streaks=int(7 * d.w / K))
         d.runs([(g(-.5, .5) * d.w, g(.30, .5) * d.t) for _ in range(int(6 * d.w / K))], (.2 * K, 1.5 * K), .028 * K, .85)
-        d.scrapes(int(5 * d.w / K), (.15 * K, 1.1 * K), (.002 * K, .007 * K))
+        d.scrapes(int(5 * d.w / K / fat), (.15 * K, 1.1 * K), (.0040 * fat * K, .0085 * fat * K))      # never thinner than a pixel
         q = (.10 + .07 * noise2(d, .5)) * K - (d.y + d.t * .5)              # rust creeping up from the bottom
         d.paint("run", -q, .9, .06 * K)
         for _ in range(patches):
@@ -6998,13 +7020,15 @@ def boxpaint(words=(), old=.30, seed=0, extra=None, patches=0):
     return art
 
 
-def container(M, S, p=(0, 0, 0), yaw=0, mat="enamel", code="EBCU 417 209 3", swing=(0, 0), L=6.058, W=2.438, H=2.591, seed=1, dents=(), bones=(RT, RT), old=.30, lite=False, bone=RT, name="22G1"):
-    """Steel box as used on ships; the doors are at its +x end. dents: (side, along, up, radius, depth). lite: for stacks, closed and without an inside."""
+def container(M, S, p=(0, 0, 0), yaw=0, mat="enamel", code="EBCU 417 209 3", swing=(0, 0), L=6.058, W=2.438, H=2.591, seed=1, dents=(), bones=(RT, RT), old=.30, lite=False, bone=RT, name="22G1", part=None):
+    """Steel box as used on ships; the doors are at its +x end. dents: (side, along, up, radius, depth). lite: for stacks, closed and without an inside.
+    part: "walls" or "frame" makes only that half, so that each can have a texture of its own."""
     q = place(p, yaw)
     X, F = q.X, q.F
     P = lambda *v: tuple(q(*v))
     role = lambda m: S.mat(m)
-    bar = lambda x, f, z, w, l, h, m=mat, b=.006: cube(M, *P(x, f, z), w, l, h, m, b, 1, yaw, bone=bone)
+    bar = lambda x, f, z, w, l, h, m=mat, b=.006: None if part == "walls" else cube(M, *P(x, f, z), w, l, h, m, b, 1, yaw, bone=bone)
+    wall = lambda *a, **k: None if part == "frame" else plate(M, *a, **k)
     for s in (1, -1):                                                         # long sides
         n = F * s
         r = np.cross(Z_, n)
@@ -7012,7 +7036,7 @@ def container(M, S, p=(0, 0, 0), yaw=0, mat="enamel", code="EBCU 417 209 3", swi
         R = Ribs((g3(*P(0, s * (W / 2 - .046), .155 + h / 2)), r, Z_, n), .2754 * K, .036 * K, .50, .13)
         spots = [(*P(a, s * W / 2, z), rr, dd) for side, a, z, rr, dd in dents if side == s]
         T = [(code, w * .5 - 1.02, h * .5 - .24, .125, 0), (name, w * .5 - .42, h * .5 - .43, .10, 0), ("%02d" % (seed * 7 % 90 + 10), -w * .5 + .62, h * .5 - .55, .42, 0)]
-        plate(M, Dented(R, spots) if spots else R, (-h / 2 * K, h / 2 * K), (-w / 2 * K, w / 2 * K), 0, .006 * K, role(mat), bone, eb=R.knots(-w / 2 * K, w / 2 * K), bev=.001 * K, step=(.20 if spots else 1.0) * K, lip=.004 * K, art=boxpaint(T, old, patches=1 if s < 0 else 0), seed=seed * 10 + s, back=not lite)
+        wall(Dented(R, spots) if spots else R, (-h / 2 * K, h / 2 * K), (-w / 2 * K, w / 2 * K), -.005 * K, .011 * K, role(mat), bone, eb=R.knots(-w / 2 * K, w / 2 * K), bev=.001 * K, step=(.20 if spots else 1.0) * K, lip=.004 * K, art=boxpaint(T, old, patches=1 if s < 0 else 0, fat=1.7 if lite else 1.0), seed=seed * 10 + s, back=0 if lite else .45)
         bar(0, s * (W / 2 - .030), H - .062, L - .30, .060, .062)              # rails
         bar(0, s * (W / 2 - .026), .082, L - .30, .050, .150)
         for x in (-1.03, 1.03):                                               # pockets for a forklift
@@ -7023,11 +7047,13 @@ def container(M, S, p=(0, 0, 0), yaw=0, mat="enamel", code="EBCU 417 209 3", swi
     n = -X
     R = Ribs((g3(*P(-L / 2 + .052, 0, .155 + h / 2)), np.cross(Z_, n), Z_, n), .24 * K, .040 * K, .50, .13)
     spots = [(*P(-L / 2, a, z), rr, dd) for side, a, z, rr, dd in dents if side == 0]
-    plate(M, Dented(R, spots) if spots else R, (-h / 2 * K, h / 2 * K), (-w / 2 * K, w / 2 * K), 0, .006 * K, role(mat), bone, eb=R.knots(-w / 2 * K, w / 2 * K), bev=.001 * K, step=(.2 if spots else 1.0) * K, lip=.004 * K, art=boxpaint([(code, w * .5 - 1.02, h * .5 - .24, .115, 0), (name, w * .5 - .42, h * .5 - .42, .09, 0)], old), seed=seed * 10 + 3, back=not lite)
+    wall(Dented(R, spots) if spots else R, (-h / 2 * K, h / 2 * K), (-w / 2 * K, w / 2 * K), -.005 * K, .011 * K, role(mat), bone, eb=R.knots(-w / 2 * K, w / 2 * K), bev=.001 * K, step=(.2 if spots else 1.0) * K, lip=.004 * K, art=boxpaint([(code, w * .5 - 1.02, h * .5 - .24, .115, 0), (name, w * .5 - .42, h * .5 - .42, .09, 0)], old, fat=1.7 if lite else 1.0), seed=seed * 10 + 3, back=0 if lite else .45)
     w, l = W - .13, L - .30                                                   # roof, ribs across
     R = Ribs((g3(*P(0, 0, H - .050)), X, np.cross(Z_, X), Z_), .209 * K, .020 * K, .50, .16)
     spots = [(*P(a, z, H), rr, dd) for side, a, z, rr, dd in dents if side == 2]
-    plate(M, Dented(R, spots) if spots else R, (-w / 2 * K, w / 2 * K), (-l / 2 * K, l / 2 * K), 0, .006 * K, role(mat), bone, eb=R.knots(-l / 2 * K, l / 2 * K), bev=.001 * K, step=(.3 if spots else 1.2) * K, lip=.004 * K, art=boxpaint([], old + .10), seed=seed * 10 + 4, back=not lite)
+    wall(Dented(R, spots) if spots else R, (-w / 2 * K, w / 2 * K), (-l / 2 * K, l / 2 * K), -.005 * K, .011 * K, role(mat), bone, eb=R.knots(-l / 2 * K, l / 2 * K), bev=.001 * K, step=(.3 if spots else 1.2) * K, lip=.004 * K, art=boxpaint([], old + .10, fat=1.7 if lite else 1.0), seed=seed * 10 + 4, back=0 if lite else .45)
+    if part == "walls":
+        return
     for x in (-1, 1):                                                         # corner posts, castings, end beams
         for s in (-1, 1):
             bar(x * (L / 2 - .075), s * (W / 2 - .070), H / 2, .140, .135, H - .22)
@@ -7061,10 +7087,10 @@ def container(M, S, p=(0, 0, 0), yaw=0, mat="enamel", code="EBCU 417 209 3", swi
         R = Ribs((g3(*D.q(lw / 2, -.034, hz / 2)), Z_, np.cross(n, Z_), n), .46 * K, .034 * K, .52, .12)
         words = [(code, .73, -.02, .088, -90), (name, .60, .23, .075, -90), ("MAX GROSS 30480 KG", .14, -.02, .046, -90), ("TARE 2230 KG", .07, .083, .046, -90), ("NET 28250 KG", .0, .083, .046, -90), ("CU CAP 33.2 CU M", -.07, .021, .046, -90)] if s < 0 else [("KEEP DRY", .60, 0, .075, -90)]
         words = [(t, x, -y, hh, rot) for t, x, y, hh, rot in words]
-        plate(M, R, (-(lw - .15) / 2 * K, (lw - .15) / 2 * K), (-ph / 2 * K, ph / 2 * K), 0, .005 * K, role(mat), b, eb=R.knots(-ph / 2 * K, ph / 2 * K), bev=.001 * K, step=.6 * K, lip=.004 * K, art=boxpaint(words, old * .8), seed=seed * 10 + 5 + k, back=True)
+        plate(M, R, (-(lw - .15) / 2 * K, (lw - .15) / 2 * K), (-ph / 2 * K, ph / 2 * K), 0, .005 * K, role(mat), b, eb=R.knots(-ph / 2 * K, ph / 2 * K), bev=.001 * K, step=.6 * K, lip=.004 * K, art=boxpaint(words, old * .8, fat=1.7 if lite else 1.0), seed=seed * 10 + 5 + k, back=.45)
         if not lite:                                                          # its inside is a sheet of its own, without the lettering
             R = Ribs((g3(*D.q(lw / 2, -.038, hz / 2)), Z_, np.cross(n, Z_), -n), .46 * K, -.034 * K, .52, .12)
-            plate(M, R, (-(lw - .15) / 2 * K, (lw - .15) / 2 * K), (-ph / 2 * K, ph / 2 * K), 0, .002 * K, role(mat), b, eb=R.knots(-ph / 2 * K, ph / 2 * K), bev=.0005 * K, step=.6 * K, lip=.004 * K, art=boxpaint([], old * .8), seed=seed * 10 + 7 + k)
+            plate(M, R, (-(lw - .15) / 2 * K, (lw - .15) / 2 * K), (-ph / 2 * K, ph / 2 * K), 0, .002 * K, role(mat), b, eb=R.knots(-ph / 2 * K, ph / 2 * K), bev=.0005 * K, step=.6 * K, lip=.004 * K, art=boxpaint([], old * .8, fat=1.7 if lite else 1.0), seed=seed * 10 + 7 + k)
         for w_, z, l, h in ((.004, hz / 2, .022, hz + .02), (lw - .002, hz / 2, .022, hz + .02), (lw / 2, .004, lw, .020), (lw / 2, hz - .004, lw, .020)):       # rubber lip
             B(w_, -.006, z, l, .034, h, "hose", bev=.006)
         for z in (.18, hz * .36, hz * .64, hz - .18):                          # hinges

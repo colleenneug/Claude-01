@@ -566,7 +566,10 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
             bf, bv = [f[::-1] for f in bf], [q[::-1] for q in bv]
     M.add(verts, F, V, mat, bone, wear, mirror, (can, D) if can else None)
     if back and bf:
+        k = M.density
+        M.density = k * float(back)                             # back=.5: the inside needs only half as many pixels each way
         M.add(own, bf, bv, mat, bone, None, mirror)
+        M.density = k
     return tu
 
 
@@ -4898,6 +4901,25 @@ def cube(M, x, f, z, w, l, h, mat, bev=.008, seg=1, yaw=0, pitch=0, roll=0, bone
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
         return _cut_edges(M, bm, mat, bone, min(bev, min(w, l, h) * .4) * K, seg, mirror, 20)
     box(M, (g3(x, f, z), *turn(yaw, pitch, roll)), (w * K, l * K, h * K), mat, bone, bev * K, seg, taper, puff * K, cuts, mirror)
+
+
+_loose_box = box
+
+
+def box(M, frame, size, mat, bone, bev=0.004, seg=2, taper=(1, 1), puff=0.0, cuts=0, mirror=False, shift=(0, 0)):
+    """Box in a local frame, as before; the big ones keep their wear on the edges instead of all over."""
+    a, b, c = sorted(size)
+    if puff or cuts or tuple(shift) != (0, 0) or c < .30 * K or b < bev * 8 or a < bev * 2.2:
+        return _loose_box(M, frame, size, mat, bone, bev, seg, taper, puff, cuts, mirror, shift)
+    o, X, Y, Z = (np.asarray(q, float) for q in frame)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    for v in bm.verts:
+        q = v.co
+        s, t = taper if q.z > 0 else (1, 1)
+        v.co = Vector(o + X * q.x * size[0] * s + Y * q.y * size[1] * t + Z * q.z * size[2])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    _cut_edges(M, bm, mat, bone, bev, seg, mirror, 20)
 
 
 def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=.006, step=.35, lip=.02, bone=RT, off=0.0, seed=None, mirror=False, tilt=0, yaw=0, spin=0):

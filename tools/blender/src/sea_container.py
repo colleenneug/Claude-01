@@ -9,8 +9,12 @@ TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
 
-def outside(M, S):
-    container(M, S, seed=4, swing=(0, 112), old=.36, bones=("door_r", "door_l"), dents=[(1, -.9, 1.0, .95, .15), (1, 1.6, .55, .55, .07), (1, 2.1, 1.7, .5, .05), (-1, .8, 1.3, 1.0, .12), (0, .3, 1.5, .8, .09), (2, 1.0, .2, .9, .08)])
+def outside(M, S, part="walls"):
+    container(M, S, part=part, seed=4, swing=(0, 112), old=.36, bones=("door_r", "door_l"), dents=[(1, -.9, 1.0, .95, .15), (1, 1.6, .55, .55, .07), (1, 2.1, 1.7, .5, .05), (-1, .8, 1.3, 1.0, .12), (0, .3, 1.5, .8, .09), (2, 1.0, .2, .9, .08)])
+
+
+def frame(M, S):
+    outside(M, S, "frame")
 
 
 def cargo(M, S):
@@ -58,7 +62,7 @@ def bag_(M, x, f, z, yaw, seed):
 def build_sea_container():
     paints = {"red_": CRADLE_PAINT["red_"], "yellow_": CRADLE_PAINT["yellow_"], "green_": ((.110, .170, .085), (.075, .120, .060)), "brass": ((.42, .31, .12), (.32, .22, .08))}
     bones = [(RT, None, (0, 0, 0), (0, 0, .5)), ("door_r", RT, (3.02, 1.10, .2), (3.02, 1.10, 1.2)), ("door_l", RT, (3.02, -1.10, .2), (3.02, -1.10, 1.2))]
-    return build_place("Shipping Container", 3.05, {"container_steel": outside, "container_cargo": cargo}, bones, res=1150, use=("wood", "wood_f", "paper"), paints=paints,
+    return build_place("Shipping Container", 3.05, {"container_walls": outside, "container_frame": frame, "container_cargo": cargo}, bones, res=1150, use=("wood", "wood_f", "paper"), paints=paints,
                        cloths=dict(sack=((.300, .245, .160), (.400, .335, .230))), paint=((.335, .095, .050), (.250, .068, .038)), second=((.060, .135, .200), (.042, .095, .150)), mark=(.60, .57, .50), aged=(.44, .20, .13), dusty=.15, dustcol=(.33, .31, .27), wear=.012)
 
 
