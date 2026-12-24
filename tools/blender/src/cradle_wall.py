@@ -19,7 +19,7 @@ def cull(M, n, f):
 def body(M, S):
     n = len(M.f)
     cube(M, 0, .09, 2.0, 4.0, .06, 4.0, "dark", .008)                            # dark hollow behind the plates
-    for x, w, m in ((-1.505, .99, "gun"), (-.50, 1.0, "steel"), (.505, .99, "gun"), (1.505, .99, "blue")):      # flat back: four boards, bolted, with a seam between them
+    for x, w, m in ((-1.505, .99, "enamel"), (-.50, 1.0, "blue"), (.505, .99, "enamel"), (1.505, .99, "red_")):      # flat back: four boards from different wrecks, bolted, with a seam between them
         cube(M, x, .032, 2.0, w, .056, 3.99, m, .006)
         for z in (.10, 1.30, 2.70, 3.90):
             bolts_on(M, [(x + q, .0050, z) for q in (-.40, 0, .40)], (0, 1, 0), .013, .005)
