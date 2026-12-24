@@ -28,17 +28,21 @@ def flame(d, x, y, r):
 
 
 def mud(d, top, seed=0, v=1.0):
-    """Thrown up from the road: thick at the bottom, thinning into drops."""
-    y = d.y + d.t / 2
-    n = noise2(d, .16) * .55 + noise2(d, .035) * .30
-    q = y - top * K * (1 + n * .9)
-    d.paint("run", q, v, .012 * K)
-    d.raise_(q + .01 * K, .0040, .010)
+    """Thrown up from the road: caked at the bottom, a dirty film above it, drops and upward streaks at the top."""
+    y = (d.y + d.t / 2) / (top * K)
+    n, up, fine = noise2(d, .20), noise2(d, .020, 4, stretch=9.0), noise2(d, .012, 4)
+    dens = np.clip(1.30 - y + .62 * n + .42 * up * np.clip(y, .2, 1.4) + .16 * fine, 0, 1)
+    film = np.clip(dens * 1.25 + .30 * fine, 0, 1) ** 1.6 * .62                      # paint still shows through this
+    d.m["run"] = np.maximum(d.m.get("run", 0), (film * v).astype(np.float32))
+    cake = (.80 - dens + .10 * fine) * .050 * K
+    d.paint("run", cake, v, .010 * K)
+    d.raise_(cake + .002 * K, .0040, .010)
     g = d.rng.uniform
-    for _ in range(int(40 * d.w / K)):
-        x, yy, r = g(-.5, .5) * d.w, g(0, 1) ** 1.6 * d.t * .9, g(.002, .011) * K
-        s = np.hypot((d.x - x), (d.y + d.t / 2 - yy) * g(.55, .95)) - r
-        d.paint("run", s, g(.6, 1.0), .0012 * K), d.raise_(s, .0018, .002)
+    for _ in range(int(70 * d.w / K)):
+        x, r = g(-.5, .5) * d.w, g(.0012, .0075) * K
+        yy = min(.95 * d.t, top * K * (.9 + 2.2 * g(0, 1) ** 2.2))
+        s = np.hypot((d.x - x) * g(.9, 1.6), (d.y + d.t / 2 - yy) * g(.45, .95)) - r
+        d.paint("run", s, g(.5, 1.0), .0012 * K), d.raise_(s, .0014, .002)
 
 
 def ribs_(d, n, x0, x1, y0, y1, w=.030):
@@ -62,7 +66,7 @@ def side(words=(), sym=None, seed=0, top=.13, ribs=None, haz=False):
         if sym:
             flame(d, sym[0] * K, sym[1] * K, sym[2] * K)
         d.dents(5), d.scuffs(20, (.03 * K, .20 * K)), d.scrapes(40, (.03 * K, .16 * K), (.0005 * K, .0020 * K))
-        flake(d, .24, .10, streaks=3)
+        flake(d, .24, .10, "trim", streaks=0)
         if top:
             mud(d, top)
     return art
@@ -72,8 +76,8 @@ def body(M, S):
     zc = FT + HB / 2
     cube(M, 0, 0, zc, L - .016, W - .016, HB, "enamel", .016, 3)
     # sides, ends (each pressed from one sheet)
-    pan(M, S, 0, W / 2 - .008, zc, L - .10, HB - .040, "enamel", side([("DIVISION", -.335, .115, .040), ("CONVOY 12", -.335, .062, .034), ("FUEL CELLS  8 X 40 L", -.335, .022, .0175), ("GROSS 212 KG", .345, .118, .0235), ("NO OPEN FLAME", .345, .083, .0235), ("LOT 5581", .345, .049, .0205)], (.0, .040, .092), top=.115, ribs=(12, -.50, .50, -.170, -.030)), .008, bev=.003, step=.06, lip=.008)
-    pan(M, S, 0, -W / 2 + .008, zc, L - .10, HB - .040, "enamel", side([("CAUSEWAY RUN", .28, .095, .040), ("THIS SIDE TO CAB", .28, .045, .024)], (-.33, .040, .088), top=.16, ribs=(12, -.50, .50, -.170, -.030)), .008, "back", bev=.003, step=.06, lip=.008)
+    pan(M, S, 0, W / 2 - .008, zc, L - .10, HB - .040, "enamel", side([("DIVISION", -.335, -.002, .034), ("CONVOY 12", -.335, -.044, .027), ("GROSS 212 KG", .280, .108, .0190), ("NO OPEN FLAME", .280, .080, .0178), ("LOT 5581", .280, .053, .0178), ("FUEL CELLS  8 X 40 L", .335, -.008, .0190)], (.0, .040, .092), top=.115, ribs=(12, -.50, .50, -.170, -.030)), .008, bev=.003, step=.06, lip=.008)
+    pan(M, S, 0, -W / 2 + .008, zc, L - .10, HB - .040, "enamel", side([("CAUSEWAY RUN", .28, .042, .036), ("THIS SIDE TO CAB", .28, -.002, .022)], (-.33, .040, .088), top=.16, ribs=(12, -.50, .50, -.170, -.030)), .008, "back", bev=.003, step=.06, lip=.008)
     for s, look in ((1, "right"), (-1, "left")):
         pan(M, S, s * (L / 2 - .008), 0, zc, W - .10, HB - .040, "enamel", side([("12", 0, -.095, .105)], None, top=.10 if s > 0 else .19, haz=True), .008, look, bev=.003, step=.06, lip=.008)
         # drop handle in its bracket
@@ -131,9 +135,9 @@ def lid(M, S):
     b = "lid"
     zc = ZS + HL / 2 + .003
     cube(M, 0, 0, zc, L - .016, W - .016, HL, "enamel", .020, 3, bone=b)
-    pan(M, S, 0, 0, ZS + HL - .005, L - .10, W - .10, "enamel", side([("DIVISION", -.27, .115, .088), ("FUEL", .345, -.165, .050)], (.345, .055, .125), top=0, ribs=(7, -.46, .02, -.200, -.010, .034)), .009, "up", bev=.004, step=.06, lip=.008, bone=b)
+    pan(M, S, 0, 0, ZS + HL - .005, L - .10, W - .10, "enamel", side([("DIVISION", -.255, .115, .074), ("FUEL", .345, -.165, .050)], (.345, .055, .125), top=0, ribs=(7, -.46, .02, -.200, -.010, .034)), .009, "up", bev=.004, step=.06, lip=.008, bone=b)
     for s, look, w in ((W / 2 - .008, "front", L - .10), (-W / 2 + .008, "back", L - .10)):
-        pan(M, S, 0, s, zc, w, HL - .034, "enamel", side([("FLAMMABLE", 0, 0, .040)] if s > 0 else [], None, top=0), .007, look, bev=.003, step=.06, lip=.006, bone=b)
+        pan(M, S, 0, s, zc, w, HL - .034, "enamel", side([("FLAMMABLE", 0, 0, .029)] if s > 0 else [], None, top=0), .007, look, bev=.003, step=.06, lip=.006, bone=b)
     for s, look in ((L / 2 - .008, "right"), (-L / 2 + .008, "left")):
         pan(M, S, s, 0, zc, W - .10, HL - .034, "enamel", side([], None, top=0, haz=False), .007, look, bev=.003, step=.06, lip=.006, bone=b)
     # rubber seal in the seam
@@ -246,7 +250,7 @@ def build_cargo_crate():
             for s, look in ((1, "f"), (-1, "b")):
                 clamp_(M, x, s * (W / 2 + .004), s, look)
     return build_place("Cargo Crate", .72, {"cargo_all": all_}, [(RT, None, (0, 0, 0), (0, 0, .3)), ("lid", RT, (0, -W / 2, ZS), (0, -W / 2, ZS + .2)), ("strap", RT, (-.30, .1, .60), (-.30, .1, .75))], res=1500, use=("webb",), paints=paints,
-                       paint=((.112, .122, .066), (.086, .094, .050)), aged=(.19, .19, .13), second=((.090, .098, .056), (.068, .074, .042)), mark=(.66, .65, .56), accent=((.600, .380, .030), (.480, .290, .022)), streak=(.52, (.135, .098, .062)), rust=((.150, .058, .020), (.085, .032, .012)), wear=.010, grime=1.0, dusty=.40)
+                       paint=((.112, .122, .066), (.086, .094, .050)), aged=(.19, .19, .13), second=((.090, .098, .056), (.068, .074, .042)), mark=(.66, .65, .56), accent=((.600, .380, .030), (.480, .290, .022)), streak=(.52, (.135, .098, .062)), rust=((.165, .122, .078), (.088, .064, .041)), wear=.010, grime=1.0, dusty=.40)
 
 
 if __name__ == "__main__":

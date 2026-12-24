@@ -32,8 +32,14 @@ def frame(M, S):
     cube(M, 0, FB + .13, 1.52, W - .02, .26, .026, "wood", .004)
     for x in (-1.1, 0, 1.1):
         prism(M, [(0, 0), (.22, 0), (.22, -.018), (.018, -.20), (0, -.20)], MUZZLE, Z_, .018, (x, FB + .010, 1.506), "rusty", .002)
-    # name board along the front of the roof
-    pan(M, S, 0, FF + .125, 2.235, 2.30, .26, "blue", lambda d: (d.text("MORAY & SONS", -.34 * K, .010 * K, .135 * K, 0, "trim", .18), d.text("FRESH FISH DAILY", .76 * K, .038 * K, .048 * K, 0, "trim", .17), d.text("SINCE 1987", .76 * K, -.045 * K, .040 * K, 0, "trim", .17), d.groove(np.abs(d.rim - .018 * K), .003 * K, .0008), flake(d, .34, .08, "run", streaks=6), d.scuffs(8, (.05 * K, .3 * K))), .022, bev=.004, step=.3, spin=-1.2)
+    # name board on two struts over the front of the roof, one screw gone
+    for x in (-.92, .92):
+        cube(M, x, FF + .085, 2.425, .045, .030, .36, "wood_z", .004)
+        run(M, [(x, FF + .070, 2.555), (x, FF - .28, 2.480)], .009, "rusty", 8)
+    cube(M, 0, FF + .112, 2.485, 2.30, .020, .27, "wood", .004, roll=-1.0)
+    pan(M, S, 0, FF + .124, 2.485, 2.28, .25, "signb", lambda d: (d.text("MORAY + SONS", -.35 * K, 0, .128 * K, 0, "decal", .18), d.text("FRESH FISH DAILY", .75 * K, .040 * K, .046 * K, 0, "decal", .17), d.text("SINCE 1987", .75 * K, -.042 * K, .040 * K, 0, "decal", .17), d.paint("decal", np.abs(d.rim - .016 * K) - .0025 * K), d.bolts(.040 * K, .009 * K), d.scuffs(6, (.05 * K, .3 * K))), .006, bev=.002, step=.3, spin=-1.0)
+    for x, z in ((-.92, 2.555), (-.92, 2.415), (.92, 2.585)):
+        bolts_on(M, [(x, FF + .1305, z)], MUZZLE, .010, .006)
 
 
 def counter(M, S):
@@ -90,7 +96,7 @@ def counter(M, S):
         run(M, [(x, FB - .035, 1.40), (x, FB + .02, 1.385), (x, FB + .035, 1.41)], .0045, "steel", 6, .01)
     for i in range(4):
         R = .20 - .014 * (i % 2)
-        run(M, [(-.75 + R * math.cos(a), -.05 + R * math.sin(a), .235 + .030 * i) for a in np.linspace(.2, 6.2, 22)], .014, "green", 7)
+        run(M, [(-.75 + R * math.cos(a), -.05 + R * math.sin(a), .235 + .030 * i) for a in np.linspace(.2, 6.2, 22)], .014, "hoseg", 7)
     for i in range(3):
         fishbox(M, place((.35 + .02 * i, -.08, .212 + .165 * i), 3 * i - 2), ("blue_p", "orange_", "blue_p")[i], .62, .40, .165)
 
@@ -249,7 +255,7 @@ def boards(M, S):
         for s in (-1, 1):
             box(M, (g3(*qq(s * .27, 0, 0)), qq.X, qq.F, qq.Z), (.036 * K, .90 * K, .024 * K), "wood_f", RT, .003 * K, 1)
             box(M, (g3(*qq(0, s * .42, 0)), qq.X, qq.F, qq.Z), (.52 * K, .036 * K, .022 * K), "wood", RT, .003 * K, 1)
-    face(M, S, g3(*qq(0, 0, .0062)), qq.X, -qq.F, .505 * K, .80 * K, "slate", lambda d: (d.text("FISH", 0, .24 * K, .115 * K, 0, "decal", .17), d.text("& CHIPS", 0, .09 * K, .085 * K, 0, "decal", .17), d.text("OPEN TILL", 0, -.08 * K, .055 * K, 0, "decal", .17), d.text("THE TIDE", 0, -.17 * K, .055 * K, 0, "decal", .17), d.paint("decal", np.abs(np.hypot(d.x / 1.8, d.y + .29 * K) - .045 * K) - .002 * K), d.paint("decal", d.path([(.080 * K, -.29 * K), (.12 * K, -.255 * K), (.12 * K, -.325 * K), (.080 * K, -.29 * K)]) - .002 * K)), .0015 * K, bone=RT, bev=.0004 * K, step=.2 * K)
+    face(M, S, g3(*qq(0, 0, .0062)), qq.X, -qq.F, .505 * K, .80 * K, "slate", lambda d: (d.text("FISH", 0, .24 * K, .115 * K, 0, "decal", .17), d.text("+ CHIPS", 0, .09 * K, .085 * K, 0, "decal", .17), d.text("OPEN TILL", 0, -.08 * K, .055 * K, 0, "decal", .17), d.text("THE TIDE", 0, -.17 * K, .055 * K, 0, "decal", .17), d.paint("decal", np.abs(np.hypot(d.x / 1.8, d.y + .29 * K) - .045 * K) - .002 * K), d.paint("decal", d.path([(.080 * K, -.29 * K), (.12 * K, -.255 * K), (.12 * K, -.325 * K), (.080 * K, -.29 * K)]) - .002 * K)), .0015 * K, bone=RT, bev=.0004 * K, step=.2 * K)
 
 
 def harbour(M, S):
@@ -333,13 +339,22 @@ def build_fish_stall():
             return fn
         return make
     NATURE["awn_a"], NATURE["awn_b"] = canvas_((.560, .545, .490), (.470, .455, .400)), canvas_((.060, .150, .220), (.045, .115, .170))
+    def signb(G):
+        def fn(N):
+            chip = N.step(.37, .47, N.noise(17, 7, .70))
+            col = N.mix(N.noise(9, 4), (.028, .105, .175), (.018, .070, .120))
+            col = N.mix(_Ch(N).decal, col, (.700, .670, .570))
+            col = N.mix(chip, N.mix(N.noise(30, 5), (.250, .205, .150), (.130, .100, .072)), col)      # bare board where the paint let go
+            return dict(color=col, metal=0.0, rough=N.add(.50, N.mul(N.noise(24, 4), .30)), height=N.mul(chip, .0006), round=.0006)
+        return fn
+    NATURE["signb"] = signb
     NATURE["melt"] = lambda G: lambda N: dict(color=N.mix(N.noise(8, 3), (.050, .056, .054), (.085, .092, .088)), rough=.05, metal=0.0, height=N.mul(N.noise(9, 2), .0003), round=0)
     NATURE["icelump"] = lambda G: lambda N: dict(color=N.mix(N.noise(20, 3), (.50, .58, .62), (.70, .76, .79)), rough=N.add(.06, N.mul(N.noise(30, 3), .24)), metal=0.0, height=N.mul(N.noise(40, 3), .0012), round=0)
     NATURE["feather"] = lambda G: lambda N: dict(color=N.mix(N.step(.45, .55, N.noise(9, 2)), (.62, .62, .60), (.30, .31, .32)), rough=.8, metal=0.0, height=0.0, round=0)
     paints = {"white_": ((.58, .58, .55), (.47, .47, .44)), "black_": ((.030, .030, .032), (.020, .020, .022)), "red_": ((.44, .035, .026), (.34, .026, .020)), "orange_": ((.62, .17, .025), (.50, .13, .018)), "blue_p": ((.040, .140, .290), (.030, .108, .225)), "galv": ((.40, .42, .43), (.31, .33, .34)), "tin": ((.075, .125, .090), (.056, .095, .068)),
-              "leather_": ((.115, .070, .038), (.085, .050, .028)), "cord_": ((.44, .37, .23), (.35, .29, .17)), "netc": ((.055, .180, .130), (.042, .140, .100)), "bulbd": ((.55, .52, .42), (.46, .43, .34))}
+              "leather_": ((.115, .070, .038), (.085, .050, .028)), "cord_": ((.44, .37, .23), (.35, .29, .17)), "netc": ((.055, .180, .130), (.042, .140, .100)), "hoseg": ((.045, .130, .060), (.034, .098, .046)), "bulbd": ((.55, .52, .42), (.46, .43, .34))}
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), ("scale", RT, (SCALE[0], SCALE[1], 2.21), (SCALE[0], SCALE[1], 1.7)), ("board", RT, (-.88, FF + .12, 2.20), (-.88, FF + .12, 1.8))]
-    return build_place("Fish Stall", 2.15, {"stall_frame": lambda M, S: (frame(M, S), counter(M, S)), "stall_awning": awning, "stall_things": lambda M, S: (scale_(M, S), boards(M, S), harbour(M, S))}, bones, res=1250, use=("wood", "wood_z", "wood_f", "rusty", "paper", "awn_a", "awn_b", "melt", "icelump", "feather"), paints=paints,
+    return build_place("Fish Stall", 2.15, {"stall_frame": lambda M, S: (frame(M, S), counter(M, S)), "stall_awning": awning, "stall_things": lambda M, S: (scale_(M, S), boards(M, S), harbour(M, S))}, bones, res=1250, use=("wood", "wood_z", "wood_f", "rusty", "paper", "awn_a", "awn_b", "melt", "icelump", "feather", "signb"), paints=paints,
                        walls=dict(slate=((.045, .052, .050), (.034, .040, .038), (.62, .62, .58))), woodc=((.255, .215, .165), (.360, .310, .240), (.130, .105, .078)), second=((.050, .120, .185), (.038, .092, .145)), mark=(.040, .040, .042), wear=.012, dusty=.25, grime=.9)
 
 

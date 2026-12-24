@@ -6606,7 +6606,7 @@ def bogies(M, S):
         # sill beam, hazard stripes on its water side
         boxed(M, S, (-LX - 1.5, f, 2.05), (LX + 1.5, f, 2.05), .80, 1.0)
         for s, look in ((1, "front"), (-1, "back")):
-            pan(M, S, 0, f + s * .402, 2.05, 9.0, .84, "enamel", rusted([("KEEP CLEAR OF RAILS", 0, .02, .30)] if s * f > 0 else [("PORT OF BRISAY", 0, .02, .34)]), .008, look, bev=.002, step=1.0, seed=20 + s + int(f))
+            pan(M, S, 0, f + s * .402, 2.05, 9.0, .84, "enamel", rusted([("KEEP CLEAR OF RAILS", .95, .02, .27)] if s * f > 0 else [("PORT OF BRISAY", 0, .02, .34)]), .008, look, bev=.002, step=1.0, seed=20 + s + int(f))
             for e in (-1, 1):
                 pan(M, S, e * 5.55, f + s * .402, 2.05, 1.9, .84, "yellow_", lambda d: (hazard(d, d.rim * 0 - 1, .52), flake(d, .4, .4, streaks=4)), .008, look, bev=.002, step=1.0)
         for e in (-1, 1):
@@ -6624,8 +6624,10 @@ def bogies(M, S):
                     drum(M, (xt + w, f, .425), MUZZLE, .085, .46, "rusty", 14, .01)
                 cube(M, xt + k * .55, f + .42, .62, .42, .40, .36, "blue", .04, 2)               # drive motor
                 turnpart(M, [(.13, 0), (.15, .02), (.15, .36), (.12, .40), (0, .40)], (xt + k * .55, f + .50, .62), MUZZLE, "blue", 18)
-            prism(M, [(0, .0), (.30, .12), (.30, .30), (0, .42)], X_ * e, Z_, .30, (x0 + e * 2.30, f - .15, .36), "yellow_", .02)                      # rail sweep and buffer
-            turnpart(M, [(.11, 0), (.13, .02), (.13, .22), (.09, .30), (0, .31)], (x0 + e * 2.14, f, 1.62), X_ * e, "hose", 16)
+            prism(M, [(0, .0), (.30, .12), (.30, .30), (0, .42)], X_ * e, Z_, .30, (x0 + e * 2.09, f - .15, .36), "yellow_", .02)                      # rail sweep and buffer
+            turnpart(M, [(.11, 0), (.13, .02), (.13, .22), (.09, .30), (0, .31)], (x0 + e * 1.555, f, 2.05), X_ * e, "hose", 20)
+            cube(M, x0 + e * 1.53, f, 2.05, .06, .46, .46, "steel", .01)                             # rubber buffer on its plate
+            bolts_on(M, [(x0 + e * 1.56, f + a, 2.05 + b_) for a in (-.17, .17) for b_ in (-.17, .17)], X_ * e, .034, .03)
     # drum the power cable winds on, and its slot in the quay
     turnpart(M, [(.25, -.20), (1.15, -.20), (1.18, -.17), (1.15, -.14), (.30, -.12), (.30, .12), (1.15, .14), (1.18, .17), (1.15, .20), (.25, .20)], (-2.6, LF + .95, 2.35), MUZZLE, "yellow_", 40)
     for i in range(8):

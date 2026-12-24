@@ -60,7 +60,7 @@ def box_(M, S):
     # core box with rounded long edges, then armour plates on every side
     cube(M, -.008, 0, zc, L, W, H, "orange_", .010, 4, cuts=7)
     x0 = -.008
-    pan(M, S, x0, W / 2 + .0002, zc, L - .022, H - .022, "orange_", shell_art([("FLIGHT RECORDER", 0, .028, .0165), ("DO NOT OPEN", 0, .004, .0125), ("RETURN TO DIVISION AIR SAFETY", 0, -.0145, .0066), ("S/N 0417-C", -.085, -.052, .0072)], (-.118, .118)), .0030, bev=.0012, step=.022, lip=.003)
+    pan(M, S, x0, W / 2 + .0002, zc, L - .022, H - .022, "orange_", shell_art([("FLIGHT RECORDER", 0, .028, .0146), ("DO NOT OPEN", 0, .004, .0125), ("RETURN TO DIVISION AIR SAFETY", 0, -.0145, .0066), ("S/N 0417-C", -.066, -.052, .0072)], (-.118, .118)), .0030, bev=.0012, step=.022, lip=.003)
     pan(M, S, x0, -W / 2 - .0002, zc, L - .022, H - .022, "orange_", shell_art([("ENREGISTREUR DE VOL", 0, .028, .0135), ("NE PAS OUVRIR", 0, .004, .0125), ("HANGAR THREE", 0, -.022, .0085)], (-.118, .118)), .0030, "back", bev=.0012, step=.022, lip=.003)
     pan(M, S, x0, 0, zc + H / 2 + .0002, L - .022, W - .022, "orange_", shell_art([("TOP", 0, .044, .0110)], (-.118, .118)), .0030, "up", bev=.0012, step=.022, lip=.003)
     dented(M, i0, [(-.155, .070, zc + .080, .085, .030, (1, -1, -1.1)), (.075, .078, zc - .02, .055, .0070, (0, -1, 0)), (-.03, -.080, zc + .03, .070, .0090, (0, 1, 0)), (.04, .02, zc + .088, .060, .0060, (0, 0, -1))])
