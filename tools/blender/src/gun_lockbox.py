@@ -8,6 +8,7 @@ ID = "gun_lockbox"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 W, D, H, LH, OPEN = .40, .270, .088, .046, 106                                  # width, depth, height of the box, of the lid, how far it stands open
+STAY = ((.093, H - .014), -.062)                                                # gas stays: (distance, height) on the box, distance on the lid
 PISTOL = [(-.114, .026), (-.114, .063), (-.100, .067), (.092, .067), (.101, .060), (.098, .040), (.113, .029), (.099, .012), (.119, -.066), (.112, -.077), (.072, -.083), (.064, -.076), (.050, -.012), (.036, -.026), (.008, -.027), (-.006, -.014), (-.010, .018), (-.030, .027)]
 
 
@@ -111,12 +112,13 @@ def lid(M, S):
         turnpart(M, [(.0052, -.0225), (.0052, .0225)], (k, hinge[1] - .002, hinge[2]), X_, "steel" if i % 2 else "gun", 14, b if i % 2 else RT)
     for s in (-1, 1):
         turnpart(M, [(0, 0), (.0070, .0006), (.0070, .0026), (.0052, .0038)], (s * .168, hinge[1] - .002, hinge[2]), X_ * -s, "steel", 14)
-        a_, b_ = np.array((s * (W / 2 - .008), .020, H - .014)), np.array(q(s * (W / 2 - .008), .010, .012))
+        a_, b_ = np.array((s * (W / 2 - .008), *STAY[0])), np.array(q(s * (W / 2 - .008), STAY[1], .012))      # gas stay: long enough to fold flat when the lid shuts
         d_ = b_ - a_
-        run(M, [tuple(a_), tuple(a_ + d_ * .56)], .0042, "black_", 12)
-        run(M, [tuple(a_ + d_ * .54), tuple(b_)], .0021, "steel", 10)
-        for p in (a_, b_):
-            turnpart(M, [(0, -.0050), (.0046, -.0038), (.0058, 0), (.0046, .0038), (0, .0050)], tuple(p), X_, "steel", 12)
+        run(M, [tuple(a_), tuple(a_ + d_ * .57)], .0042, "black_", 12, bone="stay")
+        turnpart(M, [(.0042, 0), (.0050, .0006), (.0050, .0050), (.0026, .0062)], tuple(a_ + d_ * .555), unit(vec(0, -d_[1], d_[2])), "steel", 12, "stay")
+        run(M, [tuple(a_ + d_ * .43), tuple(b_)], .0021, "steel", 10, bone="rod")
+        for p, bn in ((a_, RT), (b_, b)):
+            turnpart(M, [(0, -.0050), (.0046, -.0038), (.0058, 0), (.0046, .0038), (0, .0050)], tuple(p), X_, "steel", 12, bn)
 
 
 def tether(M, S):
@@ -133,7 +135,7 @@ def tether(M, S):
 def build_gun_lockbox():
     NATURE["foam"] = lambda G: lambda N: dict(color=N.mix(N.mul(N.attr("wear"), .5), N.mix(N.step(.35, .65, N.noise(240, 3)), (.018, .019, .022), (.044, .046, .050)), (.09, .09, .095)), rough=.97, metal=0.0, height=N.add(N.mul(N.noise(260, 2), .0016), N.mul(N.noise(20, 4), .0006)), round=0)
     paints = {"red_": ((.42, .035, .028), (.32, .025, .020)), "white_": ((.62, .60, .55), (.50, .49, .45)), "black_": ((.034, .034, .036), (.022, .022, .024)), "keys": ((.115, .118, .125), (.085, .088, .094)), "cable_": ((.24, .24, .25), (.17, .17, .18)), "badge": ((.5, .5, .5), (.4, .4, .4))}
-    return build_place("Gun Lockbox", .215, {"lockbox_all": lambda M, S: (box_(M, S), inside(M, S), lid(M, S), tether(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("lid", RT, (0, -D / 2 - .002, H + .002), (0, -D / 2 - .04, H + .12))], res=1700, use=("foam", "paper"), paints=paints,
+    return build_place("Gun Lockbox", .215, {"lockbox_all": lambda M, S: (box_(M, S), inside(M, S), lid(M, S), tether(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("lid", RT, (0, -D / 2 - .002, H + .002), (0, -D / 2 - .04, H + .12)), ("stay", RT, (0, *STAY[0]), (0, 0, H + .02)), ("rod", "stay", (0, -.169, .159), (0, -.20, .18))], res=1700, use=("foam", "paper"), paints=paints,
                        lamps_={"green": (.10, 1.0, .22), "deadred": (.02, .001, .001)}, mark=(.62, .62, .58), accent=((.62, .40, .035), (.50, .31, .028)), wear=.004, dusty=.12, dark=((.052, .055, .060), (.078, .081, .088)))
 
 

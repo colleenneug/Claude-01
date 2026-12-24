@@ -92,6 +92,20 @@ def wall(M, S):
         pts = [(f, z) for z in np.linspace(0, CREST, 14) for f in (lean(z) - .10,)] + [(-1.6, CREST), (-1.6, 0)]
         x = s * 3.97
         prism(M, pts if s > 0 else pts[::-1], MUZZLE, Z_, .05 * s, (x, 0, 0), "concrete", .01)
+        def joint(d):                                                         # the face the next section was cast against: lifts, a water stop, two keys
+            shutter(d, [("y", (v - CREST / 2)) for v in (1.22, O0, 3.70, O1, 6.15, 7.35)], (1.1, .8), 4, 6)
+            for y in (-1.9, 1.5):
+                q = d.box(-.72 * s * K, y * K, .50 * K, 1.5 * K)
+                d.sink(q, .012, .020)
+                d.paint("glow", q + .02 * K - .10 * K * noise2(d, .3), .5, .05 * K)
+            d.groove(np.abs(d.x - .30 * s * K), .012 * K, .006, .8)
+            weep(d, "stain", [(d.rng.uniform(-2.0, 1.5), CREST / 2) for _ in range(9)], (.6, 3.4), (.03, .14), .7)
+            weep(d, "run", [(d.rng.uniform(-1.4, 1.2), d.rng.uniform(-1, 3)) for _ in range(4)], (.5, 1.6), (.012, .03), .7)
+            d.paint("glow", d.y + CREST / 2 * K - .7 * K * noise2(d, 1.1), 1, .4 * K)
+        e = lambda k: (lean(k * CREST) - .115) * K
+        side = Flat((g3(s * 4.016, 0, CREST / 2), BACK if s > 0 else MUZZLE, Z_, X_ * s))
+        plate(M, side, (-CREST / 2 * K, CREST / 2 * K), (-2.2 * K, 1.59 * K) if s > 0 else (-1.59 * K, 2.2 * K), 0, .012 * K, "concrete", RT, bev=.006 * K, step=.45 * K,
+              U0=(lambda k: -e(k)) if s > 0 else None, U1=None if s > 0 else e, art=joint, seed=60 + s)
     pan(M, S, 0, -1.6, CREST / 2, 7.95, CREST, "concrete", lambda d: (shutter(d, [("y", v) for v in (-3, -1.8, -.6, .6, 1.8, 3)], (1.3, .8), 6, 5), d.paint("glow", d.y + 2.9 * K - .8 * K * noise2(d, 1.2), 1, .4 * K), weep(d, "stain", [(d.rng.uniform(-3.9, 3.9), 4.2) for _ in range(24)], (1, 6), (.03, .2), .8)), .06, "back", bev=.01, step=1.2)
 
 
