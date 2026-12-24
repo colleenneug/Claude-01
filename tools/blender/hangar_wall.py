@@ -7298,8 +7298,8 @@ def big_three(d, x, y, h, w):
 def cladding(d):
     z = lambda v: (v - 4.30) * K
     q = big_three(d, -1.15, 4.42 - 4.30, 4.4, 2.75)
-    d.paint("decal", q, 1.0, .002)
-    d.paint("accent", np.abs(q - .10 * K) - .022 * K, .9, .002)
+    d.paint("rubber", q, .95, .002)                                            # dark number in a yellow line, to be read from the far end
+    d.paint("accent", np.abs(q - .085 * K) - .046 * K, 1.0, .002)
     d.text("HANGAR", 2.02 * K, z(5.95), .40 * K, 0, "decal", .18)
     d.text("MAINTENANCE BAY", 2.02 * K, z(5.52), .155 * K, 0, "decal", .17)
     d.paint("decal", d.box(2.02 * K, z(5.70), 1.95 * K, .022 * K))

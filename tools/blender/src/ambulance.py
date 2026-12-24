@@ -49,7 +49,7 @@ def livery(words=(), extra=None, blocks=None, dusty_=.6):
 def cabpart(M, S):
     A_ = arch(FA, .455, WR + .03)
     for s in (1, -1):
-        cutout(M, NOSE, lambda f: A_(f, .34), 1.335, 1.60, 2.56, s, "enamel", livery(), ef=[.05, .10, .2, .3, .45, .6, .8, .9, .95], seed=10 + s)
+        cutout(M, NOSE, lambda f: A_(f, .34), 1.335, 1.60, lambda z, s=s: float(NOSE.raw(z, s * 47.4)[1]), s, "enamel", livery(), ef=[.05, .10, .2, .3, .45, .6, .74, .80, .85, .89, .93, .965], seed=10 + s)      # wraps round the corner to the headlamp
         # cab door, its lower corner cut by the wheel arch
         def doorart(d, s=s):
             d.groove(np.abs(d.box(0, 0, d.w - .02 * K, d.t - .02 * K, 0, .06 * K)), .006 * K, .0020, .8)
@@ -393,7 +393,7 @@ def inside(M, S):
         cushion(M, basis((x_, 1.08, 1.32), (1, 0, 0), (0, -.17, 1)), .50, .74, .13, "seatc", 1.0, ("seatc", .0040), 8, (), .0025, 14)
         cushion(M, basis((x_, 1.02, 1.80), (1, 0, 0), (0, -.17, 1)), .27, .18, .10, "seatc", .6, ("seatc", .0030), 9, (), .0025, 10)
         cube(M, x_, 1.28, .72, .40, .42, .28, "black_", .03, 2)
-    prism(M, [(2.52, .75), (2.05, .80), (1.94, .95), (1.96, 1.18), (2.06, 1.30), (2.42, 1.32), (2.52, 1.20)], g3v(0, 1), Z_, 1.76, (-.88, 0, 0), "black_", .03, 2)
+    prism(M, [(2.52, .75), (2.05, .80), (1.94, .95), (1.96, 1.18), (2.06, 1.30), (2.42, 1.32), (2.52, 1.20)], g3v(0, 1), Z_, 1.76, (.88, 0, 0), "black_", .03, 2)
     steering(M, (-.45, 1.86, 1.22), r=.20, tilt=52, mat="black_", bent=0)
     pan(M, S, .02, 1.945, 1.10, .28, .19, "screen", lambda d: (d.paint("glow", -np.ones_like(d.x), .05), d.text("CALL 4471", 0, .03 * K, .026 * K, 0, "glow", .18), d.text("ST ANNES", 0, -.02 * K, .022 * K, 0, "glow", .18)), .004, "back", bev=.001)
 
