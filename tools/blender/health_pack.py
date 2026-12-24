@@ -4320,12 +4320,101 @@ def shell(M, S, f0, f1, role, bone, w=HW, h=H / 2, r=.030, bev=.0075, zc=None):
     extrude(M, S, rounded(w, h, r), at(0, f0, zc), X_, Z_, f1 - f0, role, bone, bev, 4)
 
 
+def cup(M, S, s, role, bone):
+    """Hollow half of the case: back with soft corners, walls, rubber lip, lining. s: -1 the case, 1 the lid."""
+    zc, B = H / 2 + .012, .0075
+    R = [(B * (1 - math.sin(a)), HD - B * (1 - math.cos(a))) for a in np.linspace(math.pi / 2, 0, 5)][::-1]            # rounds the back edge
+    rows = [(k, f, 1.0 if i in (1, 2, 3) else 0.0) for i, (k, f) in enumerate(R)] + [(0, .0052, .5), (.0008, .0030, 1.0), (.0060, .0030, 1.0), (.0068, .0044, 0), (.0070, .0330, 0), (.0110, .0360, 0)]
+    grid_tube(M, [[at(x, s * f, zc + z) for x, z in rounded(HW - k, H / 2 - k, max(.004, .030 - k), 5)] for k, f, _ in rows], S.mat(role), bone, wear=[[w] * 24 for _, _, w in rows])
+    n = lambda k, f: [at(x, s * f, zc + z) for x, z in rounded(HW - k, H / 2 - k, .030 - k, 5)]
+    grid_tube(M, [n(*q) for q in ((.0040, .0034), (.0044, .0006), (.0068, .0006), (.0072, .0040), (.0040, .0034))], S.mat("rubber"), bone, (False, False))          # seal
+
+
+def contents(M, S):
+    """What a medic would want in a hurry: vials, bandages, shears, pens, pills; instructions in the lid."""
+    g, br, li, wh, rd, dk = S.mat("gun"), S.mat("steel"), S.mat("light"), S.mat("enamel"), S.mat("panel2"), S.mat("rubber")
+    zc = H / 2 + .012
+    F = -.0345
+
+    def foam(d):
+        for x, y, w, h in ((-.090, .040, .110, .090), (.058, .044, .150, .080), (-.090, -.056, .110, .074), (.058, -.052, .150, .080)):
+            d.sink(d.box(x, y, w, h, 0, .008), .0030, .0020)
+            d.groove(np.abs(d.box(x, y, w, h, 0, .008)), .0008, .0006, .6)
+        d.paint("rubber", -np.ones_like(d.x), 1.0)
+    face(M, S, at(0, F, zc), X_, Z_, .306, .206, "dark", foam, .0060, cut=.018, bone=CS, bev=.0014, step=.030, lip=.002)
+    F += .0060
+    # five glowing vials in a rack, left above
+    for i in range(5):
+        c = at(-.1300 + .0200 * i, F + .0100, zc + .008)
+        lathe(M, [(.0004, 0), (.0060, .0006), (.0074, .0026), (.0074, .0400), (.0050, .0450)], c, Z_, li if i != 3 else dk, CS, 18, wear=False)
+        lathe(M, [(.0050, .0440), (.0066, .0450), (.0066, .0540), (.0056, .0552), (.0002, .0552)], c, Z_, rd if i % 2 else br, CS, 18)
+        lathe(M, [(.0077, .0150), (.0077, .0230)], c, Z_, wh, CS, 18, caps=(False, False))
+    for z in (.020, .042):
+        box(M, (at(-.090, F + .0128, zc + z - .004), X_, Z_, MUZZLE), (.1080, .0050, .0090), g, CS, .0012, 2)
+    # bandage rolls, right above
+    for i, (x, z, r) in enumerate(((.012, .046, .0165), (.050, .046, .0165), (.086, .044, .0145))):
+        c = at(x, F, zc + z)
+        lathe(M, [(r - .0015, 0), (r, .0015), (r, .0285), (r - .0012, .0300), (r - .0030, .0294), (r - .0042, .0302), (r - .0062, .0295), (r - .0076, .0302), (r - .0096, .0294), (.0036, .0300), (.0030, .0220), (.0002, .0215)], c, MUZZLE, wh, CS, 28)
+        lathe(M, [(r + .0004, .0100), (r + .0004, .0170)], c, MUZZLE, rd, CS, 28, caps=(False, False))
+    lathe(M, [(.0112, 0), (.0120, .0010), (.0120, .0190), (.0110, .0200), (.0080, .0200), (.0074, .0185), (.0002, .0185)], at(.119, F, zc + .042), MUZZLE, g, CS, 26)             # tape
+    # trauma shears, left below
+    for s in (1, -1):
+        a = rad(8 * s)
+        u, v = X_ * math.cos(a) + Z_ * math.sin(a), Z_ * math.cos(a) - X_ * math.sin(a)
+        o = at(-.092, F + .0052 + .0018 * s, zc - .056)
+        M_ = [(-.004, -.0050), (.034, -.0044), (.0450, -.0020), (.0460, .0004), (.034, .0036), (-.004, .0046)]
+        extrude(M, S, M_, o, u, v, .0018, "steel", CS, .0004, 1)
+        tube(M, [o - u * .002, o - u * .018 - v * s * .004, o - u * .024 - v * s * .010], .0026, br, CS, 8, 8)
+        q = o - u * .037 - v * s * .0125
+        tube(M, [q + (u * math.cos(t) * 1.25 + v * math.sin(t) * .92) * .0125 for t in np.linspace(0, 2 * math.pi, 21)], .0030, rd, CS, 8, 32, caps=(False, False))
+    lathe(M, [(.0042, 0), (.0042, .0024), (.0030, .0032), (.0002, .0032)], at(-.092, F + .0066, zc - .056), MUZZLE, g, CS, 14)
+    # two more pens, right below; pill card; sachets
+    for i in range(2):
+        c = at(.000, F + .0095, zc - .036 - .023 * i)
+        lathe(M, [(.0002, 0), (.0040, .0008), (.0062, .0040), (.0078, .0046), (.0078, .0560), (.0084, .0570), (.0084, .0720), (.0060, .0742), (.0002, .0742)], c, X_, wh, CS, 20)
+        lathe(M, [(.0081, .0120), (.0081, .0360)], c, X_, li, CS, 20, wear=False, caps=(False, False))
+        lathe(M, [(.0002, -.0120), (.0052, -.0116), (.0066, -.0100), (.0066, .0020)], c, X_, rd, CS, 20)
+    pills = lambda d: ([(d.raise_(d.disc((i - 1.5) * .0105, (j - 1) * .0125, .0040), .0022, .0022), d.paint("accent" if (i + j) % 3 else "decal", d.disc((i - 1.5) * .0105, (j - 1) * .0125, .0036), .9)) for i in range(4) for j in range(3)], d.scuffs(3, (.008, .02)))
+    face(M, S, at(.108, F + .0004, zc - .042), X_, Z_, .046, .042, "steel", pills, .0016, cut=.004, bone=CS, bev=.0004, step=.012, lip=.001)
+    for i, (x, z, t) in enumerate(((.012, -.082, "BURN GEL"), (.052, -.084, "CLOT"), (.106, -.082, "SALINE"))):
+        a = rad((4, -5, 2)[i])
+        u, v = X_ * math.cos(a) + Z_ * math.sin(a), Z_ * math.cos(a) - X_ * math.sin(a)
+        art = lambda d, t=t: (d.text(t, 0, -.0045, .0046 if len(t) > 6 else .0062, 0, "accent"), d.paint("accent", np.minimum(d.box(0, .0045, .0080, .0026), d.box(0, .0045, .0026, .0080))), d.groove(np.abs(np.abs(d.x) - d.w / 2 + .0030), .0007, .0004))
+        face(M, S, at(x, F, zc + z), u, v, .038, .028, "steel", art, .0040, bone=CS, bev=.0012, step=.010, lip=.001)
+    # lid: instruction card behind two straps, folded dressing
+    def card(d):
+        d.paint("accent", d.box(0, .066, d.w, .020))
+        d.text("STOP THE BLEEDING FIRST", 0, .066, .0076, 0, "decal")
+        for i, t in enumerate(("1 PRESS", "2 WRAP", "3 INJECT", "4 CALL")):
+            x, y = (-.060 + .120 * (i % 2)) * 1.0, .024 - .064 * (i // 2)
+            q = d.box(x, y, .106, .056, 0, .004)
+            d.paint("cut", np.abs(q) - .0006, .9)
+            d.text(t, x, y + .020, .0062, 0, "accent")
+            if i == 0:
+                d.paint("accent", d.disc(x, y - .012, .0060), .9)
+                for a in (-1, 0, 1):
+                    d.paint("cut", d.path([(x + a * .010, y + .012), (x + a * .004, y - .002)]) - .0008, .9)
+            elif i == 1:
+                for k in range(4):
+                    d.paint("cut", np.abs(d.box(x, y - .008, .040, .024 - .006 * k, 0, .003)) - .0005, .9)
+            elif i == 2:
+                d.paint("accent", d.box(x, y - .006, .036, .008), .9)
+                d.paint("cut", d.box(x + .026, y - .006, .014, .0012), .9)
+            else:
+                for k in (.008, .014, .020):
+                    d.paint("cut", np.maximum(np.abs(d.disc(x - .010, y - .010, k)) - .0007, np.abs(d.y - y + .010) - (d.x - x + .010) * .9), .9)
+        d.scuffs(4, (.01, .03))
+    face(M, S, at(0, .0350, zc + .004), X_, -Z_, .286, .176, "enamel", card, .0016, cut=.010, bone=LD, bev=.0004, step=.030, lip=.001)
+    for s in (1, -1):
+        box(M, (at(s * .118, .0325, zc), X_, Z_, MUZZLE), (.014, .204, .0014), dk, LD, .0004, 2)
+
+
 def medkit(M, S, glasses):
     g, dk, br, li, wh = S.mat("gun"), S.mat("dark"), S.mat("steel"), S.mat("light"), S.mat("enamel")
     zc = H / 2 + .012
-    shell(M, S, -HD, -.0030, "enamel", CS)
-    shell(M, S, .0030, HD, "enamel", LD)
-    shell(M, S, -.0065, .0065, "gun", CS, HW - .0045, H / 2 - .0045, .026, .0010)      # seam: a grey gasket between the halves
+    cup(M, S, -1, "enamel", CS)
+    cup(M, S, 1, "enamel", LD)
+    contents(M, S)
     # --- bumpers on the corners, both halves
     for sx in (1, -1):
         for sz in (1, -1):
