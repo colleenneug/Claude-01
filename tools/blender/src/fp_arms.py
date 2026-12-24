@@ -24,15 +24,15 @@ def shells(M, G):
     kw = dict(lip=.010, mirror=True, sided=True, back=True)
     plate(M, G, (a(.030), L_ARM - .012), (186, 354), -.002, .008, "gun", FB, bev=.0028, step=.020, lip=.010, mirror=True, sided=True, T1=[(0, L_ARM - .020), (.5, L_ARM - .006), (1, L_ARM - .020)],
           art=lambda d: art_jog(.0085, .0036, .0026, cuts=[[(-1, .28), (-.45, .28), (-.25, .10), (.25, .10), (.45, .28), (1, .28)], [(-.38, -1), (-.38, -.30), (.38, -.30), (.38, -1)]],
-                      slots=[(0, -.62, .034, .030, 5, 0)], sink=[(0, .56, .34, .20, 0, .0012)], text=[("S-01" if d.side > 0 else "07", 0, .56, .0062, 180)], rivet=.0140)(d))
+                      slots=[(0, -.62, .034, .030, 5, 0)], sink=[(0, .56, .34, .20, 0, .0012)], text=[("S-01" if d.side > 0 else "07", 0, .56, .0062, 0)], rivet=.0140)(d))
     plate(M, G, (a(.034), a(.118)), (4, 176), .000, .0105, "enamel", FB, bev=.0032, step=.018, **kw,
           T0=[(0, a(.050)), (.22, a(.036)), (.36, a(.026)), (.64, a(.026)), (.78, a(.036)), (1, a(.050))], T1=[(0, a(.104)), (.30, a(.118)), (.70, a(.118)), (1, a(.104))], h=lambda p, q: .0025 * bump(q, .5, .30),
           art=lambda d: (art_jog(.0088, .0038, .0028, cuts=[[(-1, .20), (-.60, .20), (-.46, -.05), (-.46, -1)], [(1, .20), (.60, .20), (.46, -.05), (.46, -1)]], accent=((-.30, -.9), (-.30, .9), .0028))(d),
-                         d.text("S-01" if d.side > 0 else "07", -.76 * d.w / 2, -.42 * d.t / 2, .0072, 180), d.scuffs(4, (.010, .030))))
+                         d.text("S-01" if d.side > 0 else "07", -.76 * d.w / 2, -.42 * d.t / 2, .0072), d.scuffs(4, (.010, .030))))
     plate(M, G, (a(.110), a(.170)), (6, 174), -.0012, .0098, "enamel", FB, bev=.0030, step=.018, **kw,
           T0=[(0, a(.098)), (.30, a(.110)), (.70, a(.110)), (1, a(.098))], T1=[(0, a(.158)), (.32, a(.170)), (.68, a(.170)), (1, a(.158))], h=lambda p, q: .0020 * bump(q, .5, .30),
           art=lambda d: (art_jog(.0080, .0036, .0026, slots=[(-.74, .02, .018, .024, 4, 0)], cuts=[[(-.50, -1), (-.50, 1)], [(.50, -1), (.50, 1)]])(d),
-                         d.text("NO STEP", .76 * d.w / 2, 0, .0050, 180), d.scuffs(4, (.008, .026))))
+                         d.scuffs(4, (.008, .026))))
     plate(M, G, (a(.162), L_ARM - .016), (8, 172), -.0024, .0092, "enamel", FB, bev=.0030, step=.018, **kw,
           T0=[(0, a(.150)), (.32, a(.162)), (.68, a(.162)), (1, a(.150))], T1=[(0, L_ARM - .030), (.30, L_ARM - .016), (.70, L_ARM - .016), (1, L_ARM - .030)],
           art=lambda d: (art_jog(.0076, .0034, .0026, cuts=[[(-1, -.1), (-.62, -.1), (-.50, .20), (-.50, 1)], [(1, -.1), (.62, -.1), (.50, .20), (.50, 1)]])(d),
@@ -77,7 +77,8 @@ def display(M, G):
 
     def ui(d):
         """Readings: heartbeat, compass ring, ammunition bars and a small map."""
-        d.paint("glow", d.box(0, 0, d.w, d.t), .10)
+        d.paint("cut", d.box(0, 0, d.w, d.t), 1.0)
+        d.paint("glow", np.maximum(d.box(0, 0, d.w - .003, d.t - .003), np.abs((d.y / .0016) % 1 - .5) * .0016 - .0003), .035)
         w = .0009
         r = np.hypot(d.x + .0100, d.y - .0060)
         a_ = np.degrees(np.arctan2(d.y - .0060, d.x + .0100))
@@ -91,7 +92,7 @@ def display(M, G):
         for i in range(12):
             d.paint("glow", d.box(-.0190 + .00345 * i, -.0168, .0024, .0024), 1.0 if i < 9 else .25, .0003)
 
-    plate(M, Flat((at(0, .0040, .0119), x, y, n)), (-.0200, .0200), (-.0225, .0225), 0, .0012, "visor", FB, bev=.0005, step=.0100, lip=.0014, art=ui)
+    plate(M, Flat((at(0, .0040, .0119), x, y, n)), (-.0200, .0200), (-.0225, .0225), 0, .0012, "dark", FB, bev=.0005, step=.0100, lip=.0014, art=ui)
     for i in range(3):
         box(M, (at(-.0165 + .0115 * i, -.0262, .0132), x, y, n), (.0085, .0050, .0040), ("light", "enamel", "enamel")[i], FB, .0012, 2)
     lathe(M, [(.0050, -.002), (.0050, .0032), (.0042, .0044), (.0012, .0046)], at(.0190, -.0262, .0124), n, "brass", FB, 18)
@@ -130,7 +131,7 @@ def elbow(M, S, G):
 def cuff(M, G):
     """Sealed cuff where the glove locks on: a ribbed gaiter between two rings."""
     ax = unit(WR - EL)
-    for k, (t, r, m) in enumerate(((L_ARM - .018, 1.0, "gun"), (L_ARM + .004, .93, "dark"))):
+    for k, (t, r, m) in enumerate(((L_ARM - .018, 1.0, "gun"),)):
         plate(M, G, (t, t + .0110), (0, 359.9), .0030, .0050, m, FB, bev=.0016, step=.018, lip=.003, mirror=True, art=art_jog(0, .0016, 0, rivet=.0125 if k == 0 else 0))
     for u in (30, 150, 270):                                              # locking lugs
         box(M, on(G, L_ARM - .010, u, .0092, up=ax), (.0130, .0190, .0056), "brass", FB, .0018, 2, mirror=True)
@@ -144,7 +145,7 @@ def knuckles(M, palm):
           art=lambda d: (art_jog(.0062, .0026, .0020, cuts=[[(-1, -.1), (-.45, -.1), (-.25, .25), (.25, .25), (.45, -.1), (1, -.1)]], slots=[(-.62, .34, .010, .012, 3, 0), (.62, .34, .010, .012, 3, 0)])(d), d.scuffs(3, (.006, .018))))
     plate(M, palm, (.014, .058), (62, 118), .0092, .0042, "enamel", HB, bev=.0018, step=.009, lip=.005, mirror=True, sided=True,
           U0=[(0, 82), (.12, 70), (.4, 62), (.9, 65), (1, 70)], U1=[(0, 98), (.12, 110), (.4, 118), (.9, 115), (1, 110)],
-          art=lambda d: (art_jog(.0046, .0019, .0017, glow=[(0, -.30, .0110, .0020)])(d), d.text("S-01" if d.side > 0 else "07", 0, .18 * d.t / 2, .0056, 180)))
+          art=lambda d: (art_jog(.0046, .0019, .0017, glow=[(0, -.30, .0110, .0020)])(d), d.text("S-01" if d.side > 0 else "07", 0, .18 * d.t / 2, .0056)))
     for nm, J in fingers():
         r = .0122 if nm == "thumb" else .0094 if nm == "f_pinky" else .0106
         for k in range(3):
@@ -162,8 +163,13 @@ def knuckles(M, palm):
     strap(M, pts, [-PALM_N + Y_ * k for k in (-.55, -.22, -.05, .05, .22, .55)], .0155, .0050, "gun", HB, n=22, mirror=True, art=art_jog(.0036, .0018, 0, rivet=.0100))
     for p in c:
         lathe(M, [(.0062, -.001), (.0064, .0016), (.0050, .0034), (.0012, .0040)], p - PALM_N * .0052, -PALM_N, "enamel", HB, 14, True)
-    surf_strap(M, palm, [(-.012, 24 * i - 60) for i in range(14)], .0042, .0200, .0032, "leather", HB, n=30, mirror=True)
-    box(M, on(palm, -.012, 98, .0070, up=HAND), (.0230, .0240, .0044), "dark", HB, .0014, 2, mirror=True)
+    # ribbed gaiter that seals the glove to the cuff and bends with the wrist
+    ax = unit(WR - EL)
+    way = Limb([(-.040, tuple(WR - ax * .040), .0335, .0375, .0355, 2.1), (-.018, tuple(WR - ax * .018), .0325, .0375, .0355, 2.1), (.006, tuple(WR + HAND * .006), .0305, .0385, .0365, 2.1), (.020, tuple(WR + HAND * .020), .0290, .0425, .0390, 2.3), (.024, tuple(WR + HAND * .024), .0255, .0400, .0365, 2.3)])
+    ts = np.linspace(-.040, .024, 53)
+    rings = [[way.P(t, 360 * j / 40) + way.N(t, 360 * j / 40) * .0013 * math.sin(2 * math.pi * (t + .040) / .0075) * float(smooth(.024, .014, t)) for j in range(40)] for t in ts]
+    grid_tube(M, rings, "rubber", HB, (False, False), None, True, weights=[{FB: 1 - k, HB: k} for k in (float(smooth(-.030, .012, t)) for t in ts)])
+    lathe(M, [(.0052, -.001), (.0052, .0022), (.0040, .0034), (.0012, .0036)], way.P(.016, 0) + way.N(.016, 0) * .0010, way.N(.016, 0), "brass", HB, 14, True)
     for i, (t, u) in enumerate(((.040, 238), (.040, 270), (.040, 302), (.066, 246), (.066, 270), (.066, 294), (.084, 262), (.084, 282))):                     # rubber grip studs in the palm
         box(M, on(palm, t, u, .0016, up=HAND), (.0125, .0165, .0026), "rubber", HB, .0011, 1, mirror=True)
     for nm, J in fingers():
@@ -211,7 +217,7 @@ def build_fp_arms():
     elbow(M, S, G)
     cuff(M, G)
     H.density, H.fine = 1.45, .75
-    knuckles(H, gloves(H, mats))
+    knuckles(H, gloves(H, mats, .0050))
     a, h = M.build("Arms", mats), H.build("Hands", mats)
     sets = {"arms_armour": [(a["hard"], None), (h["hard"], None)], "arms_soft": [(suit, suit_hi), (a["soft"], None), (h["soft"], None)]}
     every = [o for ps in sets.values() for p in ps for o in p if o]

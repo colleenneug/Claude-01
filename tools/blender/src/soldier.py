@@ -1384,6 +1384,12 @@ def finish(R, out_dir, tex):
         obs.append(ob)
     for h in R["detail"]:
         discard(h)
+    if R.get("shrink"):                                                  # small things are painted large, so that scratches and grain come out finer
+        k = Matrix.Scale(R["shrink"], 4)
+        rig.data.transform(k)
+        for o in obs:
+            o.data.transform(k)
+            o.data.update()
     polys = sum(len(o.data.polygons) for o in obs)
     tris = sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons)
     quads = sum(len(p.vertices) == 4 for o in obs for p in o.data.polygons)
