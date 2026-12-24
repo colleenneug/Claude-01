@@ -279,7 +279,7 @@ def build_dock_manifest():
     R = build_place("Dock Manifest", .205, {"manifest_all": lambda M, S: (clipboard(M, S), tablet(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .03)), ("tablet", RT, (TX, TF, ZT), (TX, TF, ZT + .03))],
                     res=1700, glass=((.62, .72, .74), .22), use=("screen", "paper", "hardb", "pinew", "eraser", "string", "elastic"), paints=paints, lamps_={"amberl": (1.0, .42, .06)}, screen=((.05, .55, .78), (1.0, .36, .06)),
                     paper=((.66, .62, .51), (.53, .49, .38)), accent=((.10, .24, .42), (.08, .19, .33)), mark=(.70, .70, .66), wear=.0022, dusty=.06, grime=.8)
-    R["power"] = {"manifest_all": 1.3}
+    R["power"] = {"manifest_all": 1.0}
     return R
 
 

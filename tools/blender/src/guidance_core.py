@@ -158,8 +158,10 @@ def build_guidance_core():
     lined("bluesteel", (.115, .150, .205), .36)
     NATURE["label"] = lambda G: lambda N: dict(color=N.mix(N.mul(_Ch(N).decal, N.step(.30, .42, N.noise(40, 5, .6))), N.mix(N.noise(9, 4, .6), (.640, .390, .024), (.520, .300, .018)), (.020, .020, .022)), metal=0.0, rough=N.add(.34, N.mul(N.noise(26, 4), .22)), height=N.mul(N.noise(60, 3), .0001), round=.0004)
     paints = {"yellow_": ((.60, .37, .030), (.48, .28, .022)), "black_": ((.030, .031, .034), (.020, .021, .023)), "webbing_": ((.075, .078, .085), (.052, .054, .060))}
-    return build_place("Guidance Core", .285, {"core_all": lambda M, S: (body(M, S), nose(M, S), socket(M, S), cradle(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("gyro", RT, (O[0] + .4450, 0, ZC), (O[0] + .49, 0, ZC))], res=1700, glass=((.10, .16, .22), .20), use=("machined", "bluesteel", "goldb", "label"), paints=paints,
-                       lamps_={"bluel": (.06, .38, 1.0), "amberl": (1.0, .45, .06), "deadl": (.02, .02, .02)}, glow=(.06, .38, 1.0), mark=(.62, .64, .66), accent=((.62, .38, .03), (.50, .29, .02)), wear=.003, dusty=.10, grime=.6)
+    R = build_place("Guidance Core", .285, {"core_all": lambda M, S: (body(M, S), nose(M, S), socket(M, S), cradle(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("gyro", RT, (O[0] + .4450, 0, ZC), (O[0] + .49, 0, ZC))], res=1700, glass=((.10, .16, .22), .20), use=("machined", "bluesteel", "goldb", "label"), paints=paints,
+                    lamps_={"bluel": (.06, .38, 1.0), "amberl": (1.0, .45, .06), "deadl": (.02, .02, .02)}, glow=(.06, .38, 1.0), mark=(.62, .64, .66), accent=((.62, .38, .03), (.50, .29, .02)), wear=.003, dusty=.10, grime=.6)
+    R["power"] = {"core_all": 2.0}
+    return R
 
 
 if __name__ == "__main__":
