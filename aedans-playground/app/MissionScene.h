@@ -30,6 +30,7 @@
 // =============================================================================
 
 #include "CharacterModels.h"
+#include "GunModels.h"
 #include "Scene.h"
 #include "Quality.h"
 #include "Figures.h"
@@ -81,6 +82,7 @@ struct MissionSceneDesc {
   // The 3D models for players, crew and Cybers (null: everyone in boxes).
   // Must outlive the scene.
   CharacterModels* characters = nullptr;
+  GunModels* guns = nullptr;  // the guns and arms as models (GunModels.h); null: the boxes
 };
 
 // Which Strider model another player is drawn as: their doctrine's, known by
@@ -252,6 +254,7 @@ class MissionScene final : public Scene {
   // Who is drawn as a 3D model (CharacterModels.h) and their animation;
   // anyone whose model does not exist (yet) keeps their boxes.
   CharacterModels* characters_ = nullptr;
+  GunModels* guns_ = nullptr;
   std::vector<CharacterRig> operativeRigs_, crewRigs_, hostileRigs_;
   std::vector<f32> operativeSpeed_;
   std::vector<bool> crewAsModel_;

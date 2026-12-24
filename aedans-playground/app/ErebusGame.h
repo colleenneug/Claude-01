@@ -45,6 +45,7 @@
 // =============================================================================
 
 #include "CharacterModels.h"
+#include "GunModels.h"
 #include "MissionScene.h"
 #include "SpaceScene.h"
 #include "ViewModel.h"
@@ -220,6 +221,7 @@ class ErebusGame final : public Scene {
   // People and Cybers as 3D models, loaded once for every place (declared
   // before place_, so it goes after the scenes that draw them).
   std::unique_ptr<CharacterModels> characters_;
+  std::unique_ptr<GunModels> guns_;
   std::unique_ptr<game::erebus::ProfileStore> store_;
 
   Screen screen_ = Screen::SlotSelect;

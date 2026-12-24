@@ -370,3 +370,39 @@ TEST_CASE("every character the game ships loads: its light body, and each clip m
   }
   CHECK(characters >= 18);
 }
+
+TEST_CASE("every gun model loads, with the places and bones the view model poses it by") {
+  // assets/models/guns/<shape>: the trigger (where the right hand's grip is
+  // found) and a muzzle; the long guns a hand_front for the left hand. The
+  // arms: both forearms and hands, and each hand's fingers.
+  namespace fs = std::filesystem;
+  const fs::path root = PLAYGROUND_GUNS;
+  const auto load = [](const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return engine::decodeGltf(std::as_bytes(std::span(raw)), path);
+  };
+  for (const char* shape : {"pistol", "smg", "carbine", "rifle", "marksman", "sniper", "shotgun", "lmg", "launcher",
+                            "grenade", "induction"}) {
+    CAPTURE(shape);
+    for (const char* file : {"body.glb", "body_light.glb"}) {
+      CAPTURE(file);
+      auto gun = load(root / shape / file);
+      REQUIRE_MESSAGE(gun.has_value(), (gun ? std::string() : gun.error().message));
+      CHECK_FALSE(gun->draws.empty());
+      CHECK(gun->skeleton.find("trigger") >= 0);
+      CHECK((gun->skeleton.find("muzzle") >= 0 || gun->skeleton.find("muzzle_1") >= 0));
+      if (std::string_view(shape) != "pistol") CHECK(gun->skeleton.find("hand_front") >= 0);
+    }
+  }
+  for (const char* file : {"body.glb", "body_light.glb"}) {
+    CAPTURE(file);
+    auto arms = load(root / "arms" / file);
+    REQUIRE_MESSAGE(arms.has_value(), (arms ? std::string() : arms.error().message));
+    for (const char* bone : {"DEF-root", "DEF-forearm.R", "DEF-forearm.L", "DEF-hand.R", "DEF-hand.L", "DEF-f_index.01.R",
+                             "DEF-f_index.03.L", "DEF-thumb.02.R"}) {
+      CAPTURE(bone);
+      CHECK(arms->skeleton.find(bone) >= 0);
+    }
+  }
+}

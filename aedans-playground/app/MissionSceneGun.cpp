@@ -19,6 +19,7 @@
 
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 namespace playground::app {
 
@@ -61,6 +62,74 @@ void drawGunArm(const Shapes& s, const ViewModelHand& h, bool right, const ViewF
   const glm::mat4 shrink = glm::translate(glm::mat4(1.0f), v.eye) * glm::scale(glm::mat4(1.0f), glm::vec3(scale)) *
                            glm::translate(glm::mat4(1.0f), -v.eye);
   for (usize i = first; i < s.frame.meshes.size(); ++i) s.frame.meshes[i].transform = shrink * s.frame.meshes[i].transform;
+}
+
+// The arms model (GunModels.h) holding the model gun: each hand put where
+// the view model wants that hand, each forearm run back from its wrist the
+// way the boxes' forearms go, fingers curled round the grip. Drawn at the
+// gun's own scale, so the hands are the right size for it.
+void drawModelArms(render::FrameData& frame, const ArmsModel& arms, const ViewModelOut& out, const ViewFrame& v) {
+  const engine::Skeleton& sk = arms.model->skeleton();
+  const f32 s = out.modelScale;
+  // The arms' own space: +z ahead, +y up, +x to their left, at the eye.
+  glm::mat4 place(1.0f);
+  place[0] = glm::vec4(-v.r * s, 0.0f);
+  place[1] = glm::vec4(v.u * s, 0.0f);
+  place[2] = glm::vec4(v.f * s, 0.0f);
+  place[3] = glm::vec4(v.eye, 1.0f);
+  const glm::mat4 toArms = glm::inverse(place);
+  engine::Pose pose = engine::restPose(sk);
+  const glm::mat4& rootWorld = arms.rest.world[static_cast<usize>(arms.root)];
+  for (usize side = 0; side < 2; ++side) {
+    const bool right = side == 0;
+    const ViewModelHand& h = right ? out.right : out.left;
+    // The forearm's way back from the wrist, in the world (as drawGunArm).
+    const f32 sideSign = right ? 1.0f : -1.0f;
+    const glm::vec3 foreWorld = glm::normalize(-h.along * 0.55f + v.r * (0.3f * sideSign) - v.u * 0.75f - v.f * 0.25f);
+    // Into the arms' space (directions renormalised: `place` has the scale).
+    const glm::vec3 palm = glm::vec3(toArms * glm::vec4(h.palm, 1.0f));
+    const glm::vec3 along = glm::normalize(glm::mat3(toArms) * h.along);
+    glm::vec3 back = glm::mat3(toArms) * h.back;
+    back = back - along * glm::dot(back, along);
+    back = glm::length(back) > 1e-5f ? glm::normalize(back) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 armDir = -glm::normalize(glm::mat3(toArms) * foreWorld);  // elbow toward wrist
+    // The hand bone runs down the fingers (its y); the back of the hand is
+    // its -x on the right hand and its +x on the left, as modelled.
+    const glm::vec3 hx = right ? -back : back;
+    glm::mat4 handM(1.0f);
+    handM[0] = glm::vec4(hx, 0.0f);
+    handM[1] = glm::vec4(along, 0.0f);
+    handM[2] = glm::vec4(glm::cross(hx, along), 0.0f);
+    const glm::vec3 wrist = palm - along * 0.06f + back * 0.022f;
+    handM[3] = glm::vec4(wrist, 1.0f);
+    // The forearm's roll follows the hand's, so the wrist does not twist.
+    glm::vec3 fx = hx - armDir * glm::dot(hx, armDir);
+    fx = glm::length(fx) > 1e-4f ? glm::normalize(fx) : glm::vec3(right ? -1.0f : 1.0f, 0.0f, 0.0f);
+    glm::mat4 foreM(1.0f);
+    foreM[0] = glm::vec4(fx, 0.0f);
+    foreM[1] = glm::vec4(armDir, 0.0f);
+    foreM[2] = glm::vec4(glm::cross(fx, armDir), 0.0f);
+    foreM[3] = glm::vec4(wrist - armDir * arms.forearmLength, 1.0f);
+    placeNode(pose, arms.forearm[side], rootWorld, foreM);
+    placeNode(pose, arms.hand[side], foreM, handM);
+    // The fingers: the forefinger by its own curl (the right one is on the
+    // trigger), the rest by the hand's, each joint a little more than the
+    // last; the thumb less. As modelled they are half closed.
+    const f32 curls[5] = {h.trigger, h.curl, std::min(1.0f, h.curl + 0.04f), std::min(1.0f, h.curl + 0.08f),
+                          h.curl * 0.6f};
+    for (usize f = 0; f < 5; ++f) {
+      const f32 extra = (curls[f] - 0.25f) * (f == 4 ? 0.9f : 1.9f);
+      for (usize j = 0; j < 3; ++j) {
+        const i32 bone = arms.fingers[side][f][j];
+        if (bone < 0) continue;
+        engine::NodeTransform& t = pose[static_cast<usize>(bone)];
+        t.rotation = glm::normalize(t.rotation * glm::angleAxis(extra * (j == 0 ? 0.8f : 1.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+      }
+    }
+  }
+  const usize first = frame.meshes.size();
+  arms.model->extract(place, frame, &pose);
+  for (usize i = first; i < frame.meshes.size(); ++i) frame.meshes[i].castsShadow = false;  // nothing of the view model does
 }
 
 }  // namespace
@@ -243,8 +312,17 @@ void MissionScene::extractGun(render::FrameData& frame, const engine::CameraPose
     vm.cycle = erebus::cyclePose(shape, sinceShot_, shotInterval_);
   }
   if (holstering) vm.cycle = erebus::cyclePose(shape, -1.0f, 1.0f);
+  // The gun as a 3D model where its shape has one (GunModels.h), and the
+  // arms model with it; until they load (or with none made), the boxes.
+  const ArmsModel* armsModel = guns_ != nullptr ? guns_->arms() : nullptr;
+  vm.model = guns_ != nullptr ? guns_->gun(shape) : nullptr;
   ViewModelOut out;
   appendViewModel(frame.meshes, viewModel_, *def, vm, &out);
+  if (out.modelUsed) {
+    const usize first = frame.meshes.size();
+    vm.model->model->extract(out.modelTransform, frame, &out.modelPose);
+    for (usize i = first; i < frame.meshes.size(); ++i) frame.meshes[i].castsShadow = false;
+  }
   lastGun_ = out;
   gunDrawn_ = true;
 
@@ -254,8 +332,12 @@ void MissionScene::extractGun(render::FrameData& frame, const engine::CameraPose
   const ViewFrame view{.eye = pose.position, .r = r, .u = glm::cross(r, f), .f = f};
   const Shapes s{.frame = frame, .unit = viewModel_, .box = unitBox_};
   const glm::vec3 seam = glm::mix(out.accent, glm::vec3(0.6f, 0.8f, 1.0f), 0.5f);
-  drawGunArm(s, out.right, true, view, out.handScale, seam);
-  drawGunArm(s, out.left, false, view, out.handScale, seam);
+  if (out.modelUsed && armsModel != nullptr) {
+    drawModelArms(frame, *armsModel, out, view);
+  } else {
+    drawGunArm(s, out.right, true, view, out.handScale, seam);
+    drawGunArm(s, out.left, false, view, out.handScale, seam);
+  }
 
   // The spent cases in the air.
   render::Material brass{.type = render::MaterialType::Armour,

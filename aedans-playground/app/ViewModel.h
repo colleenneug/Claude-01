@@ -14,15 +14,19 @@
 //  the scene to draw the arms (MissionSceneGun.cpp).
 // =============================================================================
 
+#include "playground/engine/Animation.h"
 #include "playground/game/erebus/Content.h"
 #include "playground/game/erebus/GunMotion.h"
 #include "playground/render/Renderer.h"
 
 #include <vector>
 
+#include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
 namespace playground::app {
+
+struct GunModel;
 
 struct ViewModelMeshes {
   render::MeshHandle box, cylinder, taper, sphere;  // unit sized
@@ -47,6 +51,10 @@ struct ViewModelPose {
   f32 trigger = 0.38f;     // the forefinger's curl (an empty gun's click squeezes it)
   i32 ammo = 1;            // rounds in the magazine: an empty pistol's slide locks back,
                            // a launcher shows its rocket, a drum its grenades
+  // The gun's 3D model (GunModels.h), if its shape has one loaded: then the
+  // boxes are not drawn and ViewModelOut says where the model goes and how
+  // its parts stand. Null: the boxes.
+  const GunModel* model = nullptr;
 };
 
 // A hand as the view model leaves it, in the world.
@@ -65,6 +73,13 @@ struct ViewModelOut {
   glm::vec3 accent{1.0f};
   f32 scale = 1.0f;          // the gun's overall size
   game::erebus::GunShape shape = game::erebus::GunShape::Rifle;
+  // With a model (ViewModelPose::model): where it goes (its space -> the
+  // world), its bones as the shot and the reload leave them, and how big one
+  // of its metres is drawn (the arms are drawn to match).
+  bool modelUsed = false;
+  glm::mat4 modelTransform{1.0f};
+  engine::Pose modelPose;
+  f32 modelScale = 1.0f;
 };
 
 void appendViewModel(std::vector<render::MeshInstance>& out, const ViewModelMeshes& meshes,

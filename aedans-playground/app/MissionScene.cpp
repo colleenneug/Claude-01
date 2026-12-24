@@ -91,6 +91,7 @@ MissionScene::~MissionScene() {
 
 Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   characters_ = desc.characters;
+  guns_ = desc.guns;
   content_ = desc.content;
   if (!content_) {
     auto loaded = erebus::ContentLibrary::load(desc.contentRoot);

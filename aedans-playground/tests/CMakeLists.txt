@@ -29,7 +29,8 @@ set_tests_properties(gltf_tests PROPERTIES LABELS threads)
 add_executable(playground_animation_tests animation_tests.cpp)
 target_link_libraries(playground_animation_tests PRIVATE playground::engine doctest::doctest)
 target_compile_definitions(playground_animation_tests PRIVATE PLAYGROUND_TEST_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets"
-  PLAYGROUND_CHARACTERS="${PROJECT_SOURCE_DIR}/app/assets/models/characters")
+  PLAYGROUND_CHARACTERS="${PROJECT_SOURCE_DIR}/app/assets/models/characters"
+  PLAYGROUND_GUNS="${PROJECT_SOURCE_DIR}/app/assets/models/guns")
 playground_configure_target(playground_animation_tests)
 add_test(NAME animation_tests COMMAND playground_animation_tests)
 

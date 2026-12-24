@@ -5,6 +5,8 @@
 
 #include "ViewModel.h"
 
+#include "GunModels.h"
+
 #include "playground/render/Primitives.h"
 
 #include <algorithm>
@@ -177,8 +179,13 @@ void appendViewModel(std::vector<render::MeshInstance>& out, const ViewModelMesh
 
   // Which part of the gun is being built: the frame it hangs from.
   const glm::mat4* cur = &rig;
+  // With a model gun the boxes of the gun itself are not drawn; what goes
+  // round it (a round on its way in, the muzzle flash) still is.
+  const bool boxesHidden = pose.model != nullptr;
+  bool extras = false;
   auto piece = [&](const render::Material& src, render::MeshHandle mesh, glm::vec3 at,
                    glm::vec3 size, glm::vec3 eulerDeg = glm::vec3(0.0f)) {
+    if (boxesHidden && !extras) return;
     glm::mat4 m = glm::translate(*cur, at * S);
     if (eulerDeg.y != 0.0f) m = glm::rotate(m, glm::radians(eulerDeg.y), glm::vec3(0.0f, 1.0f, 0.0f));
     if (eulerDeg.x != 0.0f) m = glm::rotate(m, glm::radians(eulerDeg.x), glm::vec3(1.0f, 0.0f, 0.0f));
@@ -187,6 +194,7 @@ void appendViewModel(std::vector<render::MeshInstance>& out, const ViewModelMesh
   };
   // A cylinder (or taper) from a to b in the current frame, `wide` across.
   auto rod = [&](const render::Material& src, render::MeshHandle mesh, glm::vec3 a, glm::vec3 b, f32 wide) {
+    if (boxesHidden && !extras) return;
     const glm::vec3 d = b - a;
     const f32 len = glm::length(d);
     if (len < 1e-5f) return;
@@ -611,6 +619,62 @@ void appendViewModel(std::vector<render::MeshInstance>& out, const ViewModelMesh
     }
   }
 
+  extras = true;
+
+  // ---- the model gun, if there is one: placed so its grip is where the
+  // right hand holds and its muzzle where the boxes' muzzle was, and its
+  // parts moved as the boxes' parts would have been.
+  glm::vec3 leftShift{0.0f};  // how far the left hand moves to the model's fore-end
+  if (boxesHidden && result != nullptr) {
+    const GunModel& gm = *pose.model;
+    const engine::Skeleton& sk = gm.model->skeleton();
+    // The palm on the grip: below and behind the trigger.
+    const glm::vec3 gripModel = gm.trigger + glm::vec3(0.0f, -0.045f, -0.03f);
+    const glm::vec3 gripRig = game::erebus::rightRest(shape).palm * S;
+    const glm::vec3 muzzleRig = glm::vec3(0.0f, 0.006f, muzzleZ) * S;
+    const f32 modelLength = gm.muzzle.z - gripModel.z;
+    const f32 rigLength = gripRig.z - muzzleRig.z;
+    const f32 k = modelLength > 0.05f && rigLength > 0.02f ? rigLength / modelLength : S;
+    // The model's +z is its muzzle and +x its left; the rig's +z is back
+    // toward the eye and +x right: half a turn about up.
+    const glm::mat4 fit = glm::translate(glm::mat4(1.0f), gripRig) * glm::scale(glm::mat4(1.0f), glm::vec3(k)) *
+                          glm::rotate(glm::mat4(1.0f), kPi, glm::vec3(0.0f, 1.0f, 0.0f)) *
+                          glm::translate(glm::mat4(1.0f), -gripModel);
+    result->modelUsed = true;
+    result->modelTransform = rig * fit;
+    result->modelScale = k;
+    // A move in the rig (already times S) as a move in the model's metres.
+    const auto toModel = [&](glm::vec3 rigMove) { return glm::vec3(-rigMove.x, rigMove.y, -rigMove.z) / k; };
+    engine::Pose& gp = result->modelPose;
+    gp = engine::restPose(sk);
+    moveNode(gp, sk, gm.rest, gm.slide, toModel(glm::vec3(0.0f, 0.0f, (isPistol ? 0.045f : 0.06f) * slide * S)));
+    moveNode(gp, sk, gm.rest, gm.pump, toModel(glm::vec3(0.0f, 0.0f, 0.06f * slide * S)));
+    moveNode(gp, sk, gm.rest, gm.bolt, toModel(glm::vec3(0.0f, 0.0f, 0.032f * std::max(carrier, handle) * S)));
+    if (gm.mag >= 0) {
+      if (!magShown) {
+        hideNode(gp, gm.mag);
+      } else if (pose.reloading) {
+        moveNode(gp, sk, gm.rest, gm.mag, toModel(rl.magMove * S));
+        turnNode(gp, sk, gm.rest, gm.mag, glm::vec3(1.0f, 0.0f, 0.0f), -rl.magTilt);  // the rig's x is the model's -x
+      }
+    }
+    turnNode(gp, sk, gm.rest, gm.triggerNode, glm::vec3(1.0f, 0.0f, 0.0f), (pose.trigger - 0.38f) * 0.6f);
+    turnNode(gp, sk, gm.rest, gm.hammer, glm::vec3(1.0f, 0.0f, 0.0f), -0.6f * slide);
+    turnNode(gp, sk, gm.rest, gm.cover, glm::vec3(1.0f, 0.0f, 0.0f), -1.15f * cover);
+    if (gm.cylinder >= 0) turnNode(gp, sk, gm.rest, gm.cylinder, glm::vec3(0.0f, 0.0f, 1.0f), cy.drum * (kPi / 3.0f));
+    // A launcher shows the rockets still in it.
+    const i32 loaded = pose.reloading ? pose.ammo + rl.roundsIn : pose.ammo;
+    for (usize i = 0; i < gm.rockets.size(); ++i) {
+      if (static_cast<i32>(i) >= loaded) hideNode(gp, gm.rockets[i]);
+    }
+    // The left hand goes where this model's fore-end is (a pistol's stays
+    // on the right hand): fully at rest, less as the reload takes it away.
+    if (gm.hasHandFront && !isPistol) {
+      const glm::vec3 front = glm::vec3(fit * glm::vec4(gm.handFront + glm::vec3(0.0f, -0.03f, 0.0f), 1.0f));
+      leftShift = (front - game::erebus::leftRest(shape).palm * S) / S;
+    }
+  }
+
   // ---- a round in the left hand on its way in: a shell, a grenade, a rocket.
   if (pose.reloading && rl.roundInHand) {
     const glm::vec3 in = shape == GunShape::Shotgun ? glm::normalize(glm::vec3(0.0f, 0.3f, -1.0f)) : glm::vec3(0.0f, 0.0f, -1.0f);
@@ -665,6 +729,10 @@ void appendViewModel(std::vector<render::MeshInstance>& out, const ViewModelMesh
     // the world with the gun.
     Hold lh = pose.reloading ? rl.left : cy.left;
     Hold rh = pose.reloading ? rl.right : cy.right;
+    if (leftShift != glm::vec3(0.0f)) {
+      const f32 away = glm::length(lh.palm - game::erebus::leftRest(shape).palm);
+      lh.palm += leftShift * std::clamp(1.0f - away / 0.08f, 0.0f, 1.0f);
+    }
     const Hold grip = game::erebus::rightRest(shape);
     if (glm::length(rh.palm - grip.palm) < 0.004f) rh.trigger = pose.trigger;
     auto toWorld = [&](const Hold& h) {
