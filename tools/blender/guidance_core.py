@@ -7280,6 +7280,20 @@ R, ZC = .078, .118                                                            # 
 O = (-.25, 0, ZC)                                                             # connector end; the nose is at x = +.25
 
 
+def label(d):
+    """Printed film round the middle; it reads along the core, so 'down' is +x and 'right' is +y here."""
+    k = K
+    d.paint("decal", np.abs(d.rim - .0034 * k) - .0005 * k)
+    X, Y, h = d.y + .0350 * k, -(d.x + .0230 * k), .0130 * k                        # warning triangle, turned with the text
+    q = np.maximum(-Y - h * .5, (np.abs(X) * .866 + Y * .5) - h * .5)
+    d.paint("decal", np.abs(q + h * .10) - h * .075, 1.0)
+    d.paint("decal", np.maximum(np.abs(X) - h * .075, np.abs(Y - h * .12) - h * .24), 1.0)
+    d.paint("decal", np.hypot(X, Y + h * .30) - h * .095, 1.0)
+    for words, x, y, tall in (("DANGER", -.0225, .0110, .0118), ("GYRO SPINNING", -.0035, 0, .0070), ("DO NOT OPEN OR DROP", .0100, 0, .0050), ("KEEP LEVEL FOR 90 S", .0205, 0, .0050), ("DIVISION LAUNCH GROUP", .0305, 0, .0036)):
+        d.text(words, x * k, y * k, tall * k, 90, "decal", .19 if tall > .006 else .17)
+    d.scuffs(6, (.006 * k, .03 * k))
+
+
 def body(M, S):
     T = lambda prof, m, seg=48, **k: turnpart(M, prof, O, X_, m, seg, **k)
     B = Barrel(O, X_, R)
@@ -7295,9 +7309,9 @@ def body(M, S):
     T([(.0715, .303), (.0715, .3115)], "bluel", wear=False, caps=(False, False))
     T([(.0715, .311), (R, .3125), (R + .0012, .3145), (R + .0012, .386), (R, .388), (.070, .3895)], "bluesteel")
     T([(.070, .389), (.070, .397)], "dark", caps=(False, False))
-    T([(.070, .3965), (.076, .398), (.0775, .400), (.0775, .4115), (.076, .4135), (.0655, .430), (.0640, .434), (.0640, .4405)], "machined")
+    T([(.070, .3965), (.076, .398), (.0775, .400), (.0775, .4115), (.076, .4135), (.0655, .430), (.0640, .434), (.0640, .4405)], "machined", caps=(False, False))
     T([(.0640, .440), (.0610, .4415), (.0610, .4475)], "bluel", wear=False, caps=(False, False))
-    T([(.0625, .447), (.0625, .4555), (.0605, .4575), (.0500, .4600), (.0480, .4585), (.0480, .4475)], "machined")
+    T([(.0625, .447), (.0625, .4555), (.0605, .4575), (.0500, .4600), (.0480, .4585), (.0480, .4475)], "machined", caps=(False, False))
     # knurled bands: fine teeth catch the light
     for t0, t1, n, r in ((.0595, .0640, 40, .0768), (.4025, .4095, 44, .0778)):
         for i in range(n):
@@ -7309,8 +7323,8 @@ def body(M, S):
     for u in (-90, 0, 90, 180):
         wrap(M, B, .3205, .3800, u - 40, u + 40, "bluesteel", lambda d: (d.groove(np.abs(d.rim - .0045 * K), .0006 * K, .0009), [d.sink(d.box(x * K, 0, .0042 * K, .034 * K, 0, .0021 * K), .0050, .0012) for x in np.linspace(-.036, .036, 9)], [d.paint("cut", d.box(x * K, 0, .0030 * K, .032 * K, 0, .0015 * K), .9) for x in np.linspace(-.036, .036, 9)], d.scuffs(8, (.006 * K, .03 * K))), .0012, .0016, .0005, .012, .0016, seed=int(u + 700))
     # middle: label, serial plate, lifting eyes, six long milled pockets
-    wrap(M, B, .192, .294, -31, 31, "yellow_", lambda d: (warn(d, 0, .028, .0165), d.text("DANGER", .0120 * K, -.0205 * K, .0125 * K, 90, "decal", .19), d.text("GYRO SPINNING", .0010 * K, -.0205 * K, .0058 * K, 90, "decal", .18), d.text("DO NOT OPEN OR DROP", -.0085 * K, -.0205 * K, .0048 * K, 90, "decal", .17), d.text("KEEP LEVEL FOR 90 S", -.0165 * K, -.0205 * K, .0048 * K, 90, "decal", .17), d.paint("decal", np.abs(d.rim - .0030 * K) - .0004 * K), d.scuffs(10, (.006 * K, .03 * K)), flake(d, .22, .012, "trim", streaks=0)), .0012, .0008, .0003, .010, .001, seed=3)
-    wrap(M, B, .205, .281, 52, 98, "machined", lambda d: (d.sink(d.box(0, 0, d.w - .010 * K, d.t - .010 * K, 0, .004 * K), .0030, .0014), d.text("GDN CORE  MK IV", .010 * K, 0, .0062 * K, 90, "decal", .17), d.text("KOUROU ARMS", 0, 0, .0062 * K, 90, "decal", .17), d.text("SN 000218", -.010 * K, 0, .0062 * K, 90, "decal", .17), d.bolts(.0032 * K, .0014 * K)), .0012, .0012, .0004, .012, .0014, seed=4)
+    wrap(M, B, .192, .294, -31, 31, "label", label, .0012, .0008, .0003, .010, .001, seed=3)
+    wrap(M, B, .205, .281, 52, 98, "machined", lambda d: (d.sink(d.box(0, 0, d.w - .010 * K, d.t - .010 * K, 0, .004 * K), .0030, .0014), d.text("GDN CORE  MK IV", -.010 * K, 0, .0062 * K, 90, "decal", .17), d.text("KOUROU ARMS", 0, 0, .0062 * K, 90, "decal", .17), d.text("SN 000218", .010 * K, 0, .0062 * K, 90, "decal", .17), d.bolts(.0032 * K, .0014 * K)), .0012, .0012, .0004, .012, .0014, seed=4)
     for u in (125, 157, 189, 221, 253, 285):
         wrap(M, B, .194, .292, u - 12, u + 12, "machined", lambda d: (d.sink(d.box(0, 0, .0150 * K, .080 * K, 0, .0075 * K), .0065, .0018), d.paint("cut", d.box(0, 0, .0135 * K, .078 * K, 0, .0065 * K), .55, .002 * K), d.scuffs(4, (.006 * K, .02 * K))), .0012, .0014, .0005, .012, .0014, seed=int(u))
     # clamp screws round the joints
@@ -7346,7 +7360,7 @@ def nose(M, S):
             q = lambda r, x, a: (O[0] + x, r * math.cos(a), ZC + r * math.sin(a))
             pane(S, [q(r0, x0, a1), q(r0, x0, a0), q(r1, x1, a0), q(r1, x1, a1)])
     # guard: ring of three bars over the glass
-    T([(.0500, .4590), (.0535, .4600), (.0545, .4620), (.0545, .4680), (.0530, .4700), (.0500, .4700), (.0490, .4680), (.0490, .4610)], "machined")
+    T([(.0500, .4590), (.0535, .4600), (.0545, .4620), (.0545, .4680), (.0530, .4700), (.0500, .4700), (.0490, .4680), (.0490, .4610), (.0500, .4590)], "machined", caps=(False, False))
     for i in range(3):
         a = rad(120 * i + 90)
         p = lambda r, x: (O[0] + x, r * math.cos(a), ZC + r * math.sin(a))
@@ -7410,9 +7424,10 @@ def build_guidance_core():
     lined("machined", (.60, .61, .63), .30)
     lined("goldb", (.80, .54, .18), .26)
     lined("bluesteel", (.115, .150, .205), .36)
+    NATURE["label"] = lambda G: lambda N: dict(color=N.mix(N.mul(_Ch(N).decal, N.step(.30, .42, N.noise(40, 5, .6))), N.mix(N.noise(9, 4, .6), (.640, .390, .024), (.520, .300, .018)), (.020, .020, .022)), metal=0.0, rough=N.add(.34, N.mul(N.noise(26, 4), .22)), height=N.mul(N.noise(60, 3), .0001), round=.0004)
     paints = {"yellow_": ((.60, .37, .030), (.48, .28, .022)), "black_": ((.030, .031, .034), (.020, .021, .023)), "webbing_": ((.075, .078, .085), (.052, .054, .060))}
-    return build_place("Guidance Core", .285, {"core_all": lambda M, S: (body(M, S), nose(M, S), socket(M, S), cradle(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("gyro", RT, (O[0] + .4450, 0, ZC), (O[0] + .49, 0, ZC))], res=1700, glass=((.10, .16, .22), .20), use=("machined", "bluesteel", "goldb"), paints=paints,
-                       lamps_={"bluel": (.06, .38, 1.0), "amberl": (1.0, .45, .06), "deadl": (.02, .02, .02)}, glow=(.06, .38, 1.0), mark=(.030, .030, .034), wear=.003, dusty=.10, grime=.6)
+    return build_place("Guidance Core", .285, {"core_all": lambda M, S: (body(M, S), nose(M, S), socket(M, S), cradle(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("gyro", RT, (O[0] + .4450, 0, ZC), (O[0] + .49, 0, ZC))], res=1700, glass=((.10, .16, .22), .20), use=("machined", "bluesteel", "goldb", "label"), paints=paints,
+                       lamps_={"bluel": (.06, .38, 1.0), "amberl": (1.0, .45, .06), "deadl": (.02, .02, .02)}, glow=(.06, .38, 1.0), mark=(.62, .64, .66), accent=((.62, .38, .03), (.50, .29, .02)), wear=.003, dusty=.10, grime=.6)
 
 
 if __name__ == "__main__":

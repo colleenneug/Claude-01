@@ -11468,7 +11468,7 @@ def build_kit_scrapper():
     shoulder_straps(D, X, tr, .094, 1.330, (-4, 184), w=.036, mat="leather", art=art_leather)
     surf_strap(X, T, [(1.236 + .006 * math.cos(rad(a)), a) for a in range(-180, 181, 15)], .0035, .038, .0042, "leather", CH_, 56, art=art_leather)
     p, x, y, n = on(T, 1.236, 0, .0085)
-    lathe(X, [(.0180, -.0016), (.0212, 0), (.0212, .0040), (.0180, .0056), (.0150, .0040), (.0150, 0)], p, n, "steel", CH_, 24)
+    lathe(X, [(.0180, -.0016), (.0212, 0), (.0212, .0040), (.0180, .0056), (.0150, .0040), (.0150, 0), (.0180, -.0016)], p, n, "steel", CH_, 24, caps=(False, False))
     plate(X, T, (1.262, 1.402), (150, 212), .0080, .0100, "gun", CH_, bev=.0036, step=.020, lip=.008, T0=[(0, 1.290), (.30, 1.262), (1, 1.300)], T1=[(0, 1.392), (.6, 1.402), (1, 1.360)], art=scrap([[(-1, .2), (-.1, .05), (1, .25)]], "K-7"))
     # three mismatched plates down the right arm, each lapping over the next
     P_ = shoulder_ball(D, [lo, vest], gap=.007, s=-1)
