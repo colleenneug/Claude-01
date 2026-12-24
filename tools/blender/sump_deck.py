@@ -6929,11 +6929,11 @@ def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, bl
                     q = [i * W + j, (i + 1) * W + j, (R - 2 - i) * W + j, (R - 1 - i) * W + j]
                     if len(set(q)) == 4 and i + 1 < R - 2 - i:
                         F.append(q[::-1] if j else q)
-                        uv.append([(P[v][0] + P[v][1], P[v][2]) for v in F[-1]])
+                        uv.append([(V[v][1] * K, V[v][2] * K) for v in F[-1]])
                     elif i + 1 == R - 2 - i:                                  # an odd number of rows leaves a corner in the middle
                         q = q[:3]
                         F.append(q[::-1] if j else q)
-                        uv.append([(P[v][0] + P[v][1], P[v][2]) for v in F[-1]])
+                        uv.append([(V[v][1] * K, V[v][2] * K) for v in F[-1]])
         M.add(P, F, uv, mat, bone, wear)
 
 
@@ -7107,16 +7107,17 @@ def drift(M, pts, mat="snow", nu=10, seed=1, bone=RT, lip=.0, skirt=.06):
     M.add(P, F, uv, mat, bone)
 
 
-def snowcap(M, edge, back, z, xs, thick=.45, over=.35, mat="snow", seed=1, bone=RT, curl=.16):
-    """Deep snow on a ledge with a rounded, overhanging lip. edge(x): where the ledge ends, z(x): its height, back(x): how far in the snow goes."""
+def snowcap(M, edge, back, z, xs, thick=.45, over=.35, mat="snow", seed=1, bone=RT, curl=.16, skirt=0):
+    """Deep snow on a ledge with a rounded, overhanging lip. edge(x): where the ledge ends, z(x): its height, back(x): how far in the snow goes; skirt: how far it hangs down behind."""
     rows = []
     for x in xs:
         n = float(fbm(np.array([[x * .8, 3.1 * seed, 0]]), 3, seed)[0])
         n2 = float(fbm(np.array([[x * 2.7, 1.7 * seed, 4.0]]), 3, seed + 2)[0])
         t, o = thick * (1 + .55 * n), over * (1 + .9 * n + .5 * n2)
         e, h, b = edge(x), z(x), back(x)
-        rows.append([(x, b, h + t * .8), (x, (b + e) / 2, h + t * 1.15), (x, e - .10, h + t * 1.02), (x, e + o * .65, h + t * .78), (x, e + o, h + t * .34), (x, e + o * .82, h - curl * (.3 + n2)), (x, e + o * .30, h - curl * .4), (x, e - .25, h + .02)])
-    drift(M, rows, mat, 16, seed, bone)
+        behind = [(x, b + .10, h - skirt * (1 + .5 * n2)), (x, b - .02, h - skirt * .35), (x, b - .05, h + t * .38)] if skirt else []
+        rows.append(behind + [(x, b, h + t * .8), (x, (b + e) / 2, h + t * 1.15), (x, e - .10, h + t * 1.02), (x, e + o * .65, h + t * .78), (x, e + o, h + t * .34), (x, e + o * .82, h - curl * (.3 + n2)), (x, e + o * .30, h - curl * .4), (x, e - .25, h + .02)])
+    drift(M, rows, mat, 21 if skirt else 16, seed, bone)
 
 
 def icicles(M, pts, L=(.15, .8), r=.030, mat="ice", seed=1, bone=RT):

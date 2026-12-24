@@ -85,7 +85,7 @@ def snow_(M, S):
     edge = lambda x: float(relief(np.array([(x, rim_(x) - .05)]))[0])
     soft = lambda f, x, w=.5: float(np.mean([f(x + w * k) for k in np.linspace(-1, 1, 9)]))
     top = lambda x: soft(rim_, float(np.clip(x, -6.8, 6.9))) - .05
-    snowcap(M, lambda x: soft(edge, float(np.clip(x, -6.8, 6.9)), .35), lambda x: -3.35, top, xs, .55, .34, seed=5)
+    snowcap(M, lambda x: soft(edge, float(np.clip(x, -6.8, 6.9)), .35), lambda x: -3.35, top, xs, .55, .34, seed=5, skirt=.62)
     pts = []
     for x in np.arange(-6.7, 6.8, .085):                                      # icicles: under the cornice and off every ledge that sticks out
         if g.uniform() < .55:
