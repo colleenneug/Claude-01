@@ -172,8 +172,12 @@ def humanoid(rig, kind):
 # --------------------------------------------------------------------------- the drone
 
 def drone(rig):
+    # The ring turns in its own plane, about its own axis (the bone's y, as the
+    # Blender session's viewer rolls it), one whole turn a clip so it loops clean.
+    ring_axis = rig.grot(rig.by_name['ring'])[:, 1]
+
     def base(ph, tilt, speed):
-        return {'body': turn((X, tilt + 3 * wave(ph, 0.1))), 'ring': turn((Y, 360 * ph * speed)),
+        return {'body': turn((X, tilt + 3 * wave(ph, 0.1))), 'ring': turn((ring_axis, 360 * ph)),
                 'root': ('move', (0.0, 0.05 * wave(ph), 0.0)),
                 'arm.L': turn((Z, 6 * wave(ph, 0.3))), 'arm.R': turn((Z, -6 * wave(ph, 0.3)))}
 
@@ -192,7 +196,9 @@ def drone(rig):
         return {'body': turn((X, 70), (Z, 25)), 'root': ('move', (0.0, -0.8, 0.0)), 'arm.L': turn((Z, 40)),
                 'arm.R': turn((Z, -40))}
 
-    return {'idle': (2.0, idle), 'walk': (1.0, walk), 'run': (0.8, run), 'attack': (0.9, attack), 'down': (1.0, down)}
+    # 110 degrees a second idling (the viewer's speed), faster on the move and fastest attacking.
+    return {'idle': (360 / 110, idle), 'walk': (360 / 220, walk), 'run': (360 / 330, run), 'attack': (0.9, attack),
+            'down': (1.0, down)}
 
 
 # --------------------------------------------------------------------------- the scarab
