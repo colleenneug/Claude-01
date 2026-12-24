@@ -163,11 +163,12 @@ struct FrameData {
   OverlayList overlay;
 
   // Keeps the lists' capacity (no allocation per frame); empties the lists
-  // (meshes, sprites, point lights, particles, overlay) and resets the view.
+  // (meshes, joints, sprites, point lights, particles, overlay) and resets the view.
   // Lighting and presentation (sun, ambient, environment, fog, sky,
   // exposure, tone map) stay as they were: they are scene state, not per-frame data.
   void clear() noexcept {
     meshes.clear();
+    joints.clear();  // the palettes go with the meshes that point into them
     sprites.clear();
     pointLights.clear();
     particles.clear();

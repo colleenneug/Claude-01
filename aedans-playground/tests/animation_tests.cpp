@@ -9,6 +9,7 @@
 
 #include "playground/engine/Animation.h"
 #include "playground/engine/Gltf.h"
+#include "playground/render/FrameData.h"
 
 #include <cmath>
 #include <filesystem>
@@ -312,4 +313,16 @@ TEST_CASE("a clip file with no mesh (tools/strip_gltf_animation.py) loads and dr
     CHECK(near(a[n].translation, b[n].translation));
     CHECK(near(glm::abs(glm::dot(a[n].rotation, b[n].rotation)), 1.0f));
   }
+}
+
+TEST_CASE("a frame starts with no joint palettes: last frame's do not pile up") {
+  // Each frame's skinned characters append their palettes; FrameData::clear
+  // runs between frames. Left over, they grew by a character's worth every
+  // frame until the renderer's limit stopped the game (~15 s into a mission).
+  render::FrameData frame;
+  frame.joints.assign(300, glm::mat4(1.0f));
+  frame.meshes.push_back({});
+  frame.clear();
+  CHECK(frame.joints.empty());
+  CHECK(frame.meshes.empty());
 }

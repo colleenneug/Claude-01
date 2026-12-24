@@ -440,15 +440,22 @@ TEST_CASE("the Thrall: winds up before the blow lands; back off in the wind-up a
   CHECK_FALSE(miss.swingHit);
 }
 
-TEST_CASE("the Drone: climbs, swoops down at where you were and pulls up; step aside and it misses") {
-  REQUIRE(drone().attack == AttackStyle::Dive);
+TEST_CASE("the dive: climbs, swoops down at where you were and pulls up; step aside and it misses") {
+  // The Drone strikes with its blades now (a swing, below); the dive stays
+  // for any Cyber that names it, tried here on a Drone that dives.
+  REQUIRE(drone().attack == AttackStyle::Swing);
+  static const EnemyType diver = [] {
+    EnemyType t = drone();
+    t.attack = AttackStyle::Dive;
+    return t;
+  }();
   auto ready = [](Hostile& c, glm::vec3 at) {
     c.cooldown = 0.0f;
     for (int i = 0; i < 6 && !c.diving(); ++i) c.update(kDt, at, {}, 0.0f);
   };
   const glm::vec3 you{0.0f};
   Hostile h;
-  h.spawn(drone(), {0.0f, 0.0f, 5.0f});
+  h.spawn(diver, {0.0f, 0.0f, 5.0f});
   ready(h, you);  // from 5 m: a dive needs no closer than diveStart
   REQUIRE(h.diving());
   bool landed = false;
@@ -468,11 +475,11 @@ TEST_CASE("the Drone: climbs, swoops down at where you were and pulls up; step a
   CHECK(lowest < -kCyber.diveLow * 0.9f);       // ...and down at you
   CHECK(nearest < 1.5f);
   CHECK(h.lift > 0.5f);                          // pulling back up as the dive ends
-  CHECK(h.bodyCentre().y > drone().height * 0.55f + 0.5f);  // the hit spheres go with it
+  CHECK(h.bodyCentre().y > diver.height * 0.55f + 0.5f);  // the hit spheres go with it
 
   // You step 3.5 m aside the moment it commits: the swoop finds nobody.
   Hostile miss;
-  miss.spawn(drone(), {0.0f, 0.0f, 5.0f});
+  miss.spawn(diver, {0.0f, 0.0f, 5.0f});
   ready(miss, you);
   REQUIRE(miss.diving());
   bool hit = false;
@@ -482,6 +489,22 @@ TEST_CASE("the Drone: climbs, swoops down at where you were and pulls up; step a
   }
   CHECK_FALSE(hit);
   CHECK_FALSE(miss.bit);
+}
+
+TEST_CASE("the Drone: hovers in front of you and strikes with its blades, never passing through") {
+  const glm::vec3 you{0.0f};
+  Hostile h;
+  h.spawn(drone(), {0.0f, 0.0f, 1.8f});
+  h.cooldown = 0.0f;
+  bool hit = false;
+  f32 nearest = 99.0f;
+  for (int i = 0; i < static_cast<int>(2.5f / kDt); ++i) {
+    hit = h.update(kDt, you, {}, 0.0f) || hit;
+    nearest = std::min(nearest, glm::length(glm::vec2(h.pos.x, h.pos.z)));
+    CHECK_FALSE(h.diving());
+  }
+  CHECK(hit);                                   // the blades land
+  CHECK(nearest > drone().radius + 0.3f);       // and it stays in front of you
 }
 
 TEST_CASE("the Warden: its beam follows you but lags; it fires down the beam, so keep moving and it misses") {

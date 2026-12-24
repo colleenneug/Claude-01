@@ -59,6 +59,27 @@ PlayerCommand MissionBot::think(const MissionWorld& world) {
     if (me.active == 0 && me.filled[1]) c.select = 1;  // the bigger gun, if it has one
     return c;
   }
+  // Shot at by something it cannot see (a Marauder behind cover, peeking
+  // out to fire): close in until it is in sight, as a player would, rather
+  // than stand in the open trading shots it can never return.
+  {
+    const Hostile* shooter = nullptr;
+    f32 nearestShooter = 40.0f;
+    for (const Hostile& h : world.hostiles()) {
+      if (!h.blocksShots() || h.state != HostileState::Attack || !h.type->ranged) continue;
+      const f32 d = glm::length(h.pos - me.feet);
+      if (d < nearestShooter) {
+        nearestShooter = d;
+        shooter = &h;
+      }
+    }
+    if (shooter != nullptr && me.armed()) {
+      PlayerCommand go = walkTowards(me.feet, {shooter->pos.x, shooter->pos.z});
+      // Up against its cover: work round the side of it.
+      if (nearestShooter < 7.0f) go.move.move = {0.9f, 0.35f};
+      return go;
+    }
+  }
   // Hurt, and nothing in sight: the nearest health drop first.
   if (me.hp < me.maxHp * 0.6f) {
     for (const MissionWorld::Supply& s : world.supplies()) {
