@@ -452,6 +452,7 @@ def build_gun(name, make, bones, S=None, **colours):
     own = ID
     sets = {own: [(o, None) for o in parts.values()]}
     every = list(parts.values())
+    check_bones(every, bones)
     CANVASES.finish(every, mats.values())
     for o in every:
         even_normals(o)

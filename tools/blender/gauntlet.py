@@ -1396,6 +1396,14 @@ def tidy_skeleton(rig):
     log("skeleton: %d bones re-hung, root %s" % (len(moved), ", ".join(loose)))
 
 
+def check_bones(obs, bones):
+    """Every part must hang on a bone that exists; found at once instead of at export."""
+    names = {n for n, *_ in bones} | {n[:-2] + ".R" for n, *_ in bones if n.endswith(".L")}
+    bad = sorted({g.name for ob in obs for g in ob.vertex_groups} - names)
+    if bad:
+        raise RuntimeError("parts on missing bones: %s" % bad)
+
+
 def bind(ob, rig):
     names = {b.name for b in rig.data.bones if b.use_deform}
     bad = [g.name for g in ob.vertex_groups if g.name not in names]
@@ -3992,6 +4000,7 @@ def build_gun(name, make, bones, S=None, **colours):
     own = ID
     sets = {own: [(o, None) for o in parts.values()]}
     every = list(parts.values())
+    check_bones(every, bones)
     CANVASES.finish(every, mats.values())
     for o in every:
         even_normals(o)
@@ -4539,7 +4548,7 @@ def gauntlet_bones():
 
 def build_gauntlet():
     return build_gun("Bulwark Gauntlet", make_gauntlet, gauntlet_bones(), paint=((.560, .215, .018), (.360, .128, .014)), third=((.120, .034, .009), (.070, .020, .007)), second=((.050, .054, .060), (.030, .033, .038)), mark=(.026, .026, .028), accent=((.020, .020, .022), (.046, .044, .042)),
-                     steel=((.074, .077, .084), (.134, .136, .144)), dark=((.022, .023, .027), (.046, .048, .055)), brass=((.27, .275, .285), (.46, .465, .475), (.80, .80, .81)), primer=(.150, .042, .022), chip=((.055, .056, .060), (.25, .25, .255)), wear=.012, burnt=True, streak=(.62, (.075, .045, .026)),
+                     steel=((.074, .077, .084), (.134, .136, .144)), dark=((.022, .023, .027), (.046, .048, .055)), brass=((.27, .275, .285), (.46, .465, .475), (.80, .80, .81)), primer=(.150, .042, .022), chip=((.055, .056, .060), (.25, .25, .255)), wear=-.010, burnt=True, streak=(.62, (.075, .045, .026)),
                      grime=1.10, dust=.34, aged=(.640, .310, .055), glow=(.92, .25, .010), hide=((.032, .017, .010), (.075, .040, .022), (.17, .105, .060), (.24, .16, .09), (.014, .008, .005)))
 
 

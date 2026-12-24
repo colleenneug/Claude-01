@@ -1396,6 +1396,14 @@ def tidy_skeleton(rig):
     log("skeleton: %d bones re-hung, root %s" % (len(moved), ", ".join(loose)))
 
 
+def check_bones(obs, bones):
+    """Every part must hang on a bone that exists; found at once instead of at export."""
+    names = {n for n, *_ in bones} | {n[:-2] + ".R" for n, *_ in bones if n.endswith(".L")}
+    bad = sorted({g.name for ob in obs for g in ob.vertex_groups} - names)
+    if bad:
+        raise RuntimeError("parts on missing bones: %s" % bad)
+
+
 def bind(ob, rig):
     names = {b.name for b in rig.data.bones if b.use_deform}
     bad = [g.name for g in ob.vertex_groups if g.name not in names]
@@ -3992,6 +4000,7 @@ def build_gun(name, make, bones, S=None, **colours):
     own = ID
     sets = {own: [(o, None) for o in parts.values()]}
     every = list(parts.values())
+    check_bones(every, bones)
     CANVASES.finish(every, mats.values())
     for o in every:
         even_normals(o)
@@ -4384,7 +4393,7 @@ def shotgun(M, S, glasses):
         S.extras(M, S, dict(up=rc, lo=rc, roof=top, floor=pm, arm=sk))
 
 
-SHOTGUN_BONES = [("gun", None, (0, 0), (.10, 0)), ("pump", "gun", (.310, LOW), (.250, LOW)), ("trigger", "gun", (.050, .046), (.050, .022))] + [("shell_%d" % (i + 1), "gun", (.0260 + i * .0195, .052), (.0260 + i * .0195, .112)) for i in range(5)] + [
+SHOTGUN_BONES = [("gun", None, (0, 0), (.10, 0)), ("bolt", "gun", (.078, .100), (.024, .100)), ("pump", "gun", (.310, LOW), (.250, LOW)), ("trigger", "gun", (.050, .046), (.050, .022))] + [("shell_%d" % (i + 1), "gun", (.0260 + i * .0195, .052), (.0260 + i * .0195, .112)) for i in range(5)] + [
     ("muzzle", "gun", (.510, .091), (.540, .091)), ("sight", "gun", (-.040, .1430), (0, .1430)), ("hand_front", "pump", (.310, .045), (.340, .045)), ("eject", "gun", (.050, .100), (.050, .125))]
 
 

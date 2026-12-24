@@ -99,7 +99,7 @@ def shotgun(M, S, glasses):
         S.extras(M, S, dict(up=rc, lo=rc, roof=top, floor=pm, arm=sk))
 
 
-SHOTGUN_BONES = [("gun", None, (0, 0), (.10, 0)), ("pump", "gun", (.310, LOW), (.250, LOW)), ("trigger", "gun", (.050, .046), (.050, .022))] + [("shell_%d" % (i + 1), "gun", (.0260 + i * .0195, .052), (.0260 + i * .0195, .112)) for i in range(5)] + [
+SHOTGUN_BONES = [("gun", None, (0, 0), (.10, 0)), ("bolt", "gun", (.078, .100), (.024, .100)), ("pump", "gun", (.310, LOW), (.250, LOW)), ("trigger", "gun", (.050, .046), (.050, .022))] + [("shell_%d" % (i + 1), "gun", (.0260 + i * .0195, .052), (.0260 + i * .0195, .112)) for i in range(5)] + [
     ("muzzle", "gun", (.510, .091), (.540, .091)), ("sight", "gun", (-.040, .1430), (0, .1430)), ("hand_front", "pump", (.310, .045), (.340, .045)), ("eject", "gun", (.050, .100), (.050, .125))]
 
 

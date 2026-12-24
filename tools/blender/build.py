@@ -7,6 +7,7 @@ CYBERS = ("marauder", "thrall", "warden", "drone", "scarab", "colossus", "execut
 MACHINES = ("fp_arms", "drone", "scarab", "target_drone", "resonance_tap", "relay_mast")  # simple skeletons, no Rigify
 GUNS = ("rifle", "pistol", "carbine", "smg", "marksman", "sniper", "shotgun", "induction", "lmg", "launcher", "grenade_launcher")                                                                  # guns.py
 ITEMS = ("ammo_crate", "health_pack", "data_core", "throwing_dagger", "hacking_disc", "gauntlet")                                       # small things from the same bench
+SHIPS = ("kite", "heron", "marlin", "long_reach")                                       # built in the shipyard
 PEOPLE = ("crew", "marcheva", "ondo", "bright", "hale", "teal", "voss", "kaur", "mercer", "odil", "rook", "shaw")
 HEADS = ("patrol_vest", "scout_rig", "ranger_weave", "field_plate", "heavy_plate")                                                                                                   # armour sets worn by a person
 UNMASKED = {"strider_unmasked": "strider", "bulwark_unmasked": "strider_bulwark", "oracle_unmasked": "strider_oracle", "wraith_unmasked": "strider_wraith"}   # helmet off: the armour's own recipe with a head in it
@@ -15,8 +16,8 @@ OUTFITS = ("kit_drifter", "kit_scrapper", "kit_nomad")                        # 
 wrap = lambda t: t.split("\n", 1)[0] + "\n" + "\n".join(t.split("\n", 1)[1][i:i + 160] for i in range(0, len(t.split("\n", 1)[1]), 160))
 person = lambda n: "\n\n".join('%s = r"""%s"""' % (k, wrap((here / "people" / (f + ".b85")).read_text())) for k, f in (("HUMAN_BASE", "base"), ("HUMAN_MASKS", "masks"), ("HUMAN_SHAPE", n)))
 for f in sorted((here / "src").glob("*.py")):
-    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py", "machine.py", "human.py", "outfit.py", "sets.py", "unmasked.py", "parts.py", "guns.py", "makers.py"):
-        shared = kit + ("\n\n" + read("cyber.py") if f.stem in CYBERS else "") + ("\n\n" + read("machine.py") if f.stem in MACHINES + GUNS + ITEMS else "") + ("\n\n" + read("guns.py") if f.stem in GUNS + ITEMS else "")
+    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py", "machine.py", "human.py", "outfit.py", "sets.py", "unmasked.py", "parts.py", "guns.py", "makers.py", "ships.py"):
+        shared = kit + ("\n\n" + read("cyber.py") if f.stem in CYBERS else "") + ("\n\n" + read("machine.py") if f.stem in MACHINES + GUNS + ITEMS + SHIPS else "") + ("\n\n" + read("guns.py") if f.stem in GUNS + ITEMS + SHIPS else "") + ("\n\n" + read("ships.py") if f.stem in SHIPS else "")
         if f.stem in PEOPLE or f.stem in HEADS:
             shared += "\n\n" + read("human.py") + "\n\n" + read("outfit.py") + ("\n\n" + read("sets.py") if f.stem in HEADS else "") + "\n\n" + person(f.stem)
         if f.stem in UNMASKED:
