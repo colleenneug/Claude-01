@@ -1730,7 +1730,7 @@ class Clouds:
         self.over = np.cumsum(self.d[::-1], 0)[::-1] * thick * dz                # cloud above, for the light of the sky
         self.under = np.cumsum(self.d, 0) * thick * dz                          # cloud below, for the light of fires
 
-    def draw(self, D, sun, sunlight, sky_top, sky_low, haze, far=42000., steps=60, g=.80, fire=None, detail=700., lo=.4, hi=90, mask=None, powder=.7, eye=60., wind=(0, 0)):
+    def draw(self, D, sun, sunlight, sky_top, sky_low, haze, far=42000., steps=60, g=.80, fire=None, detail=700., lo=.4, hi=90, mask=None, powder=.7, eye=60., wind=(0, 0), fire_k=.20):
         """March every ray through the slab. haze(x, y, z) -> colour of the far air. fire(px, py) -> light from below."""
         s = np.asarray(sun, F4)
         s = s / np.linalg.norm(s)
@@ -1797,7 +1797,7 @@ class Clouds:
                 am = np.exp(-val[:, 2] * .10)[:, None]
                 lit = sunlight * sun_[:, None] + sky_top * (.25 + .75 * am) * (.45 + .55 * w[on][:, None]) + sky_low * (np.exp(-val[:, 3] * .16) * .55)[:, None]
                 if fire is not None:
-                    lit = lit + fire(px[on], py[on], hh[on]) * np.exp(-val[:, 3] * .20)[:, None]
+                    lit = lit + fire(px[on], py[on], hh[on]) * np.exp(-val[:, 3] * fire_k)[:, None]
                 k = T[L] * a_
                 C[L] += k[:, None] * lit
                 dist[L] += k * tt[on]
@@ -2097,10 +2097,31 @@ def glower(name, col, power):
     return m
 
 
+def ember(col, power):
+    """The heart: hot in the cracks, dark skin between them."""
+    m = bpy.data.materials.new("Ember")
+    m.use_nodes = True
+    t = m.node_tree
+    t.nodes.clear()
+    N = Nodes(t)
+    c = N.n("ShaderNodeTexCoord").outputs["Object"]
+    n = N.noise(.9, 6, .62, c, 1.4)
+    crack = N.mx(N.step(.16, .02, N.voronoi(1.15, "DISTANCE_TO_EDGE", N.coords((1, .55, 1), src=c))), N.mul(N.step(.12, .01, N.voronoi(3.1, "DISTANCE_TO_EDGE", N.coords((1, .6, 1), src=c))), .55))
+    k = N.mul(N.add(N.mul(crack, .95), .10), N.step(.22, .70, n))
+    e = N.mix(N.math("MINIMUM", k, 1.0), tuple(v * .03 for v in col), tuple(min(1, v * .6 + .4) for v in col))
+    b, o = N.n("ShaderNodeBsdfPrincipled"), N.n("ShaderNodeOutputMaterial")
+    b.inputs["Base Color"].default_value = (.02, .008, .016, 1)
+    b.inputs["Roughness"].default_value = .4
+    N.put(b.inputs["Emission Color"], e)
+    b.inputs["Emission Strength"].default_value = power
+    t.links.new(b.outputs[0], o.inputs[0])
+    return m
+
+
 def warship(glow=6.0, vein=(1.0, .10, .55), heart=30.0, seed=1):
     """One invader, about 24 units long, nose toward -Y: arched shell, ribs under it, spines, a burning heart."""
     g = np.random.default_rng(seed)
-    sk, ht = skin_of_ship(glow, vein), glower("Heart", vein, heart)
+    sk, ht, hot = skin_of_ship(glow, vein), ember(vein, heart), glower("Drive", vein, heart * .7)
     spine = lambda y: .9 * math.cos(y / 12 * 1.25) - .6
     top = [(y, 0, spine(y), a, b, 2.3, .34) for y, a, b in ((-13, .05, .05), (-12, .42, .26), (-10, 1.15, .62), (-7.5, 2.1, 1.0), (-4.5, 3.05, 1.35), (-1, 3.6, 1.6), (2.5, 3.3, 1.55), (5.5, 2.3, 1.25), (8.5, 1.35, .85), (10.5, .75, .5), (12.0, .30, .25))]
     parts = [hull("Shell", top, sk, 64)]
@@ -2128,7 +2149,7 @@ def warship(glow=6.0, vein=(1.0, .10, .55), heart=30.0, seed=1):
         bmesh.ops.create_cone(bm, segments=24, radius1=.34, radius2=.34, depth=.1, cap_ends=True)
         for v in bm.verts:
             v.co = Vector((v.co.x + (i - 1) * .95, 10.6 - abs(i - 1) * .9 + v.co.z, v.co.y * .8 + spine(10)))
-        parts.append(hang("Drive", bm, ht))
+        parts.append(hang("Drive", bm, hot))
     e = bpy.data.objects.new("Ship", None)
     bpy.context.scene.collection.objects.link(e)
     for p in parts:
@@ -2219,7 +2240,7 @@ def plume(D, az, dist, height, r0, drift, colour, fire, seed=1, dense=1.0, haze=
             below = dens(q[0], q[1], np.maximum(q[2] - s_, 0), False) + dens(q[0], q[1], np.maximum(q[2] - 2.2 * s_, 0), False)
             above = dens(q[0], q[1], q[2] + s_, False) + .6 * dens(q[0] - side[0] * s_, q[1] - side[1] * s_, q[2] + s_ * .6, False)
             a_ = 1 - np.exp(-v[on] * dense * dt[on] / (r0 * .55 + .10 * height))
-            glow = np.exp(-q[2] / (height * .16)) + .16 * np.exp(-q[2] / (height * .55)) * np.exp(-below * .9)
+            glow = np.exp(-q[2] / (height * .085)) + .20 * np.exp(-q[2] / (height * .55)) * np.exp(-below * .9)
             lit = col * (.18 + .82 * np.exp(-above * 1.1))[:, None] + fire * glow[:, None]
             C[on] += (T[on] * a_)[:, None] * lit
             T[on] *= 1 - a_
@@ -2391,13 +2412,13 @@ def night(D):
         o = np.zeros_like(x)
         e = np.maximum(z, 0)
         k = rgb(.0050, .0085, .0190) * (.75 + .5 * np.exp(-e * 3))[..., None]
-        town = .55 + .55 * fbm((x, y, o), 1.3, 3, .5, 3)                          # it burns more in some quarters
+        town = .28 + 1.1 * sm(-.7, 1.1, fbm((x, y, o), 1.3, 4, .5, 3))                          # it burns more in some quarters
         town = np.clip(town, .10, 1.6)
-        up = .30 * np.exp(-e / .055) + .075 * np.exp(-e / .22) + .010 * np.exp(-e / .7)
+        up = .30 * np.exp(-e / .040) + .055 * np.exp(-e / .16) + .006 * np.exp(-e / .7)
         k = k + FIRE * (up * town)[..., None]
         b = np.maximum(-z, 0)
         s = .5 + .5 * np.clip(fbm((x * 2, y * 2, z * 5), 1.2, 7, .58, 5), -1, 1)       # smoke below, lit through
-        low = FIRE * (.30 * town * np.exp(-b / .20) * (.40 + 1.1 * s))[..., None] + rgb(.020, .0085, .0045) * (1 - sm(0, .9, b))[..., None]
+        low = FIRE * (.36 * town * np.exp(-b / .040) + .10 * town * np.exp(-b / .26) * (.25 + 1.5 * s))[..., None] + rgb(.020, .0085, .0045) * (1 - sm(0, .9, b))[..., None]
         return np.where(z[..., None] >= 0, k, low)
     D.paint(go)
 
@@ -2406,13 +2427,13 @@ def fleet(D):
     """Ships over the city: one enormous, some near, many far."""
     out = []
     sc = studio("Fleet")
-    e = warship(7.0, heart=55.0)
+    e = warship(3.2, heart=11.0)
     w = bpy.data.worlds.new("Burning")
     w.use_nodes = True
     N = Nodes(w.node_tree)
     x, y, z = N.xyz(N.n("ShaderNodeTexCoord").outputs["Generated"])
-    lit = N.mix(N.step(.10, -.35, z), (.0045, .0075, .016), (1.9, .52, .085))         # everything below burns
-    lit = N.mix(N.mul(N.step(-.05, -.6, z), N.step(.48, .60, N.noise(2.2, 4, .6, N.n("ShaderNodeTexCoord").outputs["Generated"]))), lit, (6.5, 2.1, .38))
+    lit = N.mix(N.step(.10, -.35, z), (.0045, .0075, .016), (1.25, .32, .050))         # everything below burns
+    lit = N.mix(N.mul(N.step(-.05, -.6, z), N.step(.48, .60, N.noise(2.2, 4, .6, N.n("ShaderNodeTexCoord").outputs["Generated"]))), lit, (4.6, 1.35, .22))
     N.put(w.node_tree.nodes["Background"].inputs[0], lit)
     sc.world = w
     moon = bpy.data.lights.new("Moon", "SUN")
@@ -2448,23 +2469,23 @@ def make():
     def fires(px, py, h):
         o = np.zeros_like(px)
         r = np.hypot(px, py)
-        hot = sm(.05, .95, fbm((px / 5200., py / 5200., o), 1.0, 4, .55, 9)) * 1.25 + .10
-        return FIRE * (hot * (.30 + .85 * sm(500, 5000, r)))[:, None] * .95
-    air_ = lambda x, y, z: FIRE * (.055 + .22 * np.exp(-np.maximum(z, 0) / .06))[:, None] + rgb(.004, .005, .009)
-    c = Clouds(toward(-70, 40), 480., 2100., 15000., cover=.60, lumps=6, seed=77, soft=False, flat=.22, thick=.016, erode=.55, tall=.4)
-    c.draw(D, toward(-70, 40), rgb(.010, .014, .022), rgb(.0035, .0050, .0095), rgb(.020, .008, .003), air_, 11000., 90, fire=fires, detail=900., powder=.3,
-           mask=lambda px, py: .35 + .65 * sm(200., 2600., np.hypot(px - 700, py - 1900)))
+        hot = sm(.10, 1.25, fbm((px / 3600., py / 3600., o), 1.0, 5, .58, 9)) * 1.5 + .05
+        return FIRE * (hot * (.30 + .85 * sm(500, 5000, r)) * np.exp(-np.maximum(h - 480, 0) / 700))[:, None] * .85
+    air_ = lambda x, y, z: FIRE * (.030 + .20 * np.exp(-np.maximum(z, 0) / .045))[:, None] + rgb(.004, .005, .009)
+    c = Clouds(toward(-70, 40), 480., 2100., 15000., cover=.84, lumps=6, seed=77, soft=False, flat=.30, thick=.022, erode=.44, tall=.35)
+    c.draw(D, toward(-70, 40), rgb(.010, .014, .022), rgb(.0035, .0050, .0095), rgb(.020, .008, .003), air_, 11000., 90, fire=fires, detail=1100., powder=.3, fire_k=.62,
+           mask=lambda px, py: .55 + .45 * sm(200., 2200., np.hypot(px - 700, py - 1900)))
     log("smoke cloud")
     g = np.random.default_rng(12)
-    for i in range(17):                                                        # columns of smoke from the biggest fires
-        az = -180 + 360 * (i + g.uniform(.15, .85)) / 17
-        d = g.uniform(1500, 5200)
-        plume(D, az, d, g.uniform(900, 2100), g.uniform(45, 120), g.uniform(350, 1500), rgb(.0085, .0075, .0080), FIRE * g.uniform(1.1, 2.6), 100 + i, 1.5, haze=min(.62, d / 9500), air_=FIRE * .10)
+    for i in range(24):                                                        # columns of smoke from the biggest fires
+        az = -180 + 360 * (i + g.uniform(.15, .85)) / 24
+        d = 1700 + 6500 * g.uniform() ** 1.2
+        plume(D, az, d, g.uniform(800, 2600), 40 + 130 * g.uniform() ** 1.6, g.uniform(500, 2400), rgb(.0085, .0075, .0080), FIRE * (.35 + 1.5 * g.uniform() ** 1.8), 100 + i, 1.7, haze=min(.62, d / 9500), air_=FIRE * .075)
     log("columns")
     n = 420                                                                    # sparks carried up
     v = np.stack([toward(g.uniform(-180, 180), abs(g.normal(0, 13)) - 1) for _ in range(n)])
     D.spots(v, FIRE[None] * (g.uniform(size=(n, 1)) ** 3 * 2.4 + .15).astype(F4), g.uniform(.45, .95, n) * D.w / 4096)
-    save_sky(D, ID, OUT_DIR, 3.0, 1.08, (.10, 16, .35))
+    save_sky(D, ID, OUT_DIR, 2.3, 1.06, (.07, 14, .5))
 
 
 if __name__ == "__main__":

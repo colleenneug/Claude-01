@@ -131,7 +131,7 @@ def melt(M, S):
     for i in range(20):                                                       # pillar
         t = i / 19
         z = .92 + 2.75 * t
-        r = .78 * (1 - .52 * math.sin(math.pi * min(1, t * 1.15)) ** .8) * (1 if t < .9 else 1 - (t - .9) * 5)
+        r = .90 * (1 - .34 * math.sin(math.pi * min(1, t * 1.15)) ** .8) * (1 if t < .9 else 1 - (t - .9) * 5)
         R.append([V(r * (1 + .10 * math.sin(3 * a + t * 9) + .06 * math.sin(5 * a - t * 13)), a, z) for a in np.linspace(0, 2 * math.pi, 27)[:-1]])
     grid_tube(M, R, "plasma", "core")
     R = [[V(r * (1 + .02 * math.sin(a * 5 + r * 8)), a, z) for a in np.linspace(0, 2 * math.pi, 33)[:-1]] for r, z in ((.05, 1.10), (.40, 1.09), (.75, 1.07), (.98, 1.05), (1.0, .85))]
@@ -139,6 +139,15 @@ def melt(M, S):
     for i in range(16):                                                       # crust floating on it
         a, r = g.uniform(-1.4, 1.4) if i < 9 else g.uniform(0, 6.28), g.uniform(.55, .93)
         brokenpiece(M, (r * math.sin(a), r * math.cos(a), 1.10), (g.uniform(.10, .26), g.uniform(.10, .22), .07), "deep", g, g.uniform(0, 360), g.uniform(-8, 8), g.uniform(-8, 8), n=10)
+    W = Urn(.785, 0)                                                          # the wall behind it glows through its ribs
+    for j, z in enumerate(np.arange(1.22, 3.9, .24)):
+        for a0, a1 in ((40, 172), (188, 320)):
+            pts = [W.P(z + .05 * math.sin(a * .11 + j * 2), a) for a in np.linspace(a0, a1, 15)]
+            tube(M, pts, lambda f, j=j: (.050 + .022 * math.sin(f * 11 + j * 1.7)) * K, "plasma", RT, 7, 22)
+    for a in range(44, 320, 23):
+        if 165 < a < 195:
+            continue
+        tube(M, [W.P(z, a + 3 * math.sin(z * 2)) - W.N(z, a) * .02 * K for z in np.linspace(1.1, 4.0, 9)], .055 * K, "deep", RT, 8, 14)
     # channel and mould in front
     P = [(0, .92, 1.10), (0, 1.22, 1.07), (0, 1.52, .98), (0, 1.80, .80), (0, 1.98, .56)]
     prof = lambda w: [(-w, .13), (-w * .82, .15), (-w * .62, .02), (0, -.04), (w * .62, .02), (w * .82, .15), (w, .13), (w * .85, -.08), (0, -.17), (-w * .85, -.08)]
@@ -228,7 +237,7 @@ def build_alien_forge():
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), ("core", RT, (0, 0, 1.0), (0, 0, 3.6)), ("arm_l", RT, (-1.30, .55, 4.05), (-2.05, 1.55, 3.55)), ("fore_l", "arm_l", (-2.05, 1.55, 3.55), (-.80, 2.25, 2.35)),
              ("arm_r", RT, (1.30, .55, 4.05), (2.05, 1.55, 3.55)), ("fore_r", "arm_r", (2.05, 1.55, 3.55), (.80, 2.25, 2.10))]
     return build_place("Alien Forge", 3.1, {"forge_body": furnace, "forge_parts": lambda M, S: (melt(M, S), arms(M, S), overhead(M, S))}, bones, res=1250,
-                       alien=dict(glow=FIRE, core=(1.0, .62, .20), fire=((.10, .010, .001), (1.0, .23, .015), (1.0, .72, .28)), gem=((.022, .010, .008), (.090, .036, .020), (.420, .200, .100), .40), shell=((.026, .026, .032), (.080, .080, .092)), deep=((.0095, .0090, .0100), (.032, .030, .032)), bronze=((.170, .080, .026), (.360, .190, .070)), oil=(.080, .030, .050), burnt=(.050, .018, .006), scale=.9))
+                       alien=dict(glow=FIRE, core=(1.0, .62, .20), fire=((.10, .010, .001), (1.0, .23, .015), (1.0, .72, .28)), gem=((.022, .010, .008), (.090, .036, .020), (.420, .200, .100), .18), shell=((.026, .026, .032), (.080, .080, .092)), deep=((.0095, .0090, .0100), (.032, .030, .032)), bronze=((.170, .080, .026), (.360, .190, .070)), oil=(.080, .030, .050), burnt=(.050, .018, .006), scale=.9))
 
 
 if __name__ == "__main__":

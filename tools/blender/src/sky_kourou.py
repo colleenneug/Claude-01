@@ -13,7 +13,7 @@ def make():
     sun = toward(62, 48)
     air(D, sun, 20.0, mie=5.5e-6, low=.62)
     log("air")
-    set_in(D, invader(D, -2, 22, 33, 222, glow=.8, heart=1.2), .46)
+    set_in(D, invader(D, -2, 22, 33, 222, glow=.8, heart=2.2), .46)
     veil(D, 9500., lambda x, y, z: D.sunlight * .165 + D.ambient * .5, 3, 1 / 12000., cover=.36, amount=.45)
     log("high cloud")
     c = Clouds(sun, 850., 6200., 27000., cover=.40, lumps=9, seed=41, tall=.9, flat=.05, thick=.030)

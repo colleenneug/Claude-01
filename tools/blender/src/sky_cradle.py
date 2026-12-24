@@ -44,10 +44,10 @@ def sea_world(nx, ny, nz):
     """Blue world: deep seas, a few brown-green lands, whirling white weather."""
     P = (nx, ny, nz)
     lat = ny * .30 + nz * .95
-    land = -.12 + fbm(P, 1.05, 9, .56, 5) + .20 * fbm(P, 4.0, 5, .55, 9)
+    land = -.20 + fbm(P, 1.05, 9, .56, 5) + .20 * fbm(P, 4.0, 5, .55, 9)
     k = sm(.30, .36, land)
     shelf = sm(.10, .34, land)
-    sea = rgb(.0035, .022, .085) * (1 - shelf)[:, None] + rgb(.012, .125, .205) * shelf[:, None]
+    sea = rgb(.0060, .060, .260) * (1 - shelf)[:, None] + rgb(.020, .240, .400) * shelf[:, None]
     dry = sm(-.3, .5, fbm(P, 1.7, 5, .5, 12))
     ground = rgb(.050, .085, .030) * (1 - dry)[:, None] + rgb(.235, .165, .085) * dry[:, None]
     ground = ground * (.7 + .5 * np.clip(fbm(P, 9, 6, .6, 14), -.6, .8))[:, None]
