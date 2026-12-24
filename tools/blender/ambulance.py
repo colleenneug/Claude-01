@@ -7720,7 +7720,11 @@ def livery(words=(), extra=None, blocks=None, dusty_=.6):
 def cabpart(M, S):
     A_ = arch(FA, .455, WR + .03)
     for s in (1, -1):
-        cutout(M, NOSE, lambda f: A_(f, .34), 1.335, 1.60, lambda z, s=s: float(NOSE.raw(z, s * 47.4)[1]), s, "enamel", livery(), ef=[.05, .10, .2, .3, .45, .6, .74, .80, .85, .89, .93, .965], seed=10 + s)      # wraps round the corner to the headlamp
+        cutout(M, NOSE, lambda f: A_(f, .34), 1.335, 1.60, 2.56, s, "enamel", livery(), ef=[.05, .10, .2, .3, .45, .6, .8, .9, .95], seed=10 + s)
+        # corner piece from the wing to the headlamp, and the strip over the lamp
+        zz = lambda a: .338 + (1.272 - .338) * a
+        plate(M, NOSE, (.338, 1.272), (0, 1), 0, .022 * K, "enamel", RT, U0=lambda a, s=s: NOSE.u(zz(a), 2.572, s), U1=lambda a, s=s: s * 47.6, bev=.010 * K, step=.10 * K, lip=.012 * K, art=livery(), seed=60 + s)
+        cutout2(M, NOSE, 1.086, 1.205, *((27, 47) if s > 0 else (-47, -27)), "enamel", livery(), off=-.004, th=.020, seed=64 + s)
         # cab door, its lower corner cut by the wheel arch
         def doorart(d, s=s):
             d.groove(np.abs(d.box(0, 0, d.w - .02 * K, d.t - .02 * K, 0, .06 * K)), .006 * K, .0020, .8)
@@ -7755,9 +7759,9 @@ def cabpart(M, S):
     def lid(d):
         for x in (-1, 1):
             d.raise_(np.abs(d.x - x * (.42 - .10 * d.y / d.t) * K) - .020 * K, .0030, .012 * K)
-        d.x *= -1                                                             # written backwards, to be read in a mirror
-        d.text("AMBULANCE", 0, -.06 * K, .150 * K, 0, "decal", .20)
-        d.x *= -1
+        d.y *= -1                                                             # written backwards, to be read in a mirror by the car ahead
+        d.text("AMBULANCE", 0, .06 * K, .150 * K, 0, "decal", .20)
+        d.y *= -1
         d.dents(3, (.05 * K, .12 * K), .006 * K)
     plate(M, LID, (2.42, 2.985), (-1, 1), 0, .016 * K, "enamel", RT, bev=.010 * K, step=.10 * K, lip=.012 * K, art=livery(extra=lid), seed=40)
     plate(M, CAB, (1.30, 1.36), (-41, 41), .0, .016 * K, "black_", RT, bev=.006 * K, step=.10 * K, lip=.006 * K, seed=41)
@@ -7807,7 +7811,7 @@ def cabpart(M, S):
         c, n = NOSE.raw(.700, s * 17), NOSE.N(.700, s * 17)
         q = basis((c[0] + n[0] * .032, c[1] - n[1] * .032, .700), (1, 0, 0), (0, 1, 0))
         box(M, (g3(*q(0, 0, 0)), q.X, q.F, q.Z), (.150 * K, .040 * K, .045 * K), "bluel", "beacon" if s > 0 else RT, .012 * K, 3)
-    pan(M, S, 0, 3.075 + .058, .545, .52, .112, "white_", lambda d: (d.groove(np.abs(d.rim - .006 * K), .003 * K, .0008), d.text("EB 112 AM", 0, 0, .064 * K, 0, "decal"), d.dents(4, (.02 * K, .05 * K), .006 * K)), .006, bev=.002, spin=-1.5)
+    pan(M, S, 0, 3.075 + .058, .545, .52, .112, "white_", lambda d: (d.groove(np.abs(d.rim - .006 * K), .003 * K, .0008), d.text("EB 112 AM", 0, 0, .055 * K, 0, "rubber"), d.dents(4, (.02 * K, .05 * K), .006 * K)), .006, bev=.002, spin=-1.5)
 
 
 def CAB_u(x, z):

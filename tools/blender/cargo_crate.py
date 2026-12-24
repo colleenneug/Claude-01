@@ -7358,7 +7358,7 @@ def cells(M, S):
             a = a0 + math.pi * k
             c = (x + .064 * math.cos(a), f + .064 * math.sin(a), z)
             t = (-math.sin(a) * .030, math.cos(a) * .030)
-            run(M, [(c[0] - t[0], c[1] - t[1], z + .166), (c[0] - t[0], c[1] - t[1], z + .182), (c[0] + t[0], c[1] + t[1], z + .182), (c[0] + t[0], c[1] + t[1], z + .166)], .0042, "red_", 7, .010)
+            run(M, [(c[0] - t[0], c[1] - t[1], z + .166), (c[0] - t[0], c[1] - t[1], z + .182), (c[0] + t[0], c[1] + t[1], z + .182), (c[0] + t[0], c[1] + t[1], z + .166)], .0046, "steel", 7, .010)
 
 
 def body(M, S):
@@ -7537,7 +7537,7 @@ def build_cargo_crate():
         return fn
     NATURE["webb"] = webb
     NATURE["foamk"] = lambda G: lambda N: dict(color=N.mix(N.noise(60, 4), (.030, .031, .033), (.058, .060, .063)), rough=.94, metal=0.0, height=N.mul(N.noise(220, 3), .0006), round=0)
-    paints = {"cellw": ((.52, .52, .48), (.42, .42, .39)), "yellow_": ((.58, .36, .030), (.46, .27, .022)), "red_": ((.42, .035, .028), (.32, .025, .020))}
+    paints = {"cellw": ((.560, .330, .030), (.440, .245, .022)), "yellow_": ((.58, .36, .030), (.46, .27, .022)), "red_": ((.42, .035, .028), (.32, .025, .020))}
 
     def all_(M, S):
         body(M, S), lid(M, S), strap(M, S)
