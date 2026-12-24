@@ -926,6 +926,27 @@ def iron_sole(M):
 
 
 # ------------------------------------------------------------------- build ---
+def stoop(P, bow=22, nod=-10, reach=-33):
+    """Hunch the finished body: the back curls forward from the belt, the head tips up again and the arms hang ahead of the chest."""
+    P = np.array(P, float)
+    x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]
+    arm = smooth(-.020, .060, x - np.interp(z, (.60, 1.00, 1.20, 1.35, 1.46, 1.60), (.36, .275, .240, .205, .185, .185)))
+    head = smooth(1.475, 1.555, z) * smooth(.135, .095, y) * smooth(.160, .115, x)
+    turn = lambda q, a, o: np.stack([o[0] + (q[:, 0] - o[0]) * np.cos(a) - (q[:, 1] - o[1]) * np.sin(a), o[1] + (q[:, 0] - o[0]) * np.sin(a) + (q[:, 1] - o[1]) * np.cos(a)], 1)
+    hs = np.linspace(.94, 1.44, 101)                                      # the curled spine, step by step
+    ang = np.radians(bow) * smooth(.94, 1.44, hs)
+    cy, cz = .02 - np.concatenate([[0], np.cumsum(np.sin(ang[1:]) * .005)]), .94 + np.concatenate([[0], np.cumsum(np.cos(ang[1:]) * .005)])
+    ze = np.clip(z + (1.44 - z) * arm, .94, 1.44)
+    a, oy, oz = np.interp(ze, hs, ang), np.interp(ze, hs, cy), np.interp(ze, hs, cz)
+    v, w = y - .02, z - ze
+    Q = np.stack([oy + v * np.cos(a) - w * np.sin(a), oz + v * np.sin(a) + w * np.cos(a)], 1)
+    top = lambda q: (cy[-1] + (q[1] - .02) * math.cos(ang[-1]) - (q[2] - 1.44) * math.sin(ang[-1]), cz[-1] + (q[1] - .02) * math.sin(ang[-1]) + (q[2] - 1.44) * math.cos(ang[-1]))
+    Q = turn(Q, np.radians(reach) * arm, top(SH))
+    Q = turn(Q, np.radians(nod) * head, top((0, -.010, 1.505)))
+    P[:, 1:] = np.where((z < .94)[:, None] & (arm < 1e-6)[:, None], P[:, 1:], Q)
+    return P
+
+
 def build_thrall():
     new_scene("Thrall")
     CANVASES.reset()
@@ -960,6 +981,12 @@ def build_thrall():
     CANVASES.finish(every, mats.values())
     J = soldier_joints(**{"spine": ((0, .014, .97), (0, .016, 1.06)), "spine.001": ((0, .016, 1.06), (0, .026, 1.18)), "spine.002": ((0, .026, 1.18), (0, .034, 1.30)), "spine.003": ((0, .034, 1.30), (0, .000, 1.495)),
                           "spine.004": ((0, .000, 1.495), (0, -.028, 1.535)), "spine.005": ((0, -.028, 1.535), (0, -.060, 1.580)), "spine.006": ((0, -.060, 1.580), (0, -.128, 1.755)), "shoulder.L": ((.020, -.016, 1.450), (.190, -.006, 1.466))})
+    for o in every:
+        co = np.empty(len(o.data.vertices) * 3)
+        o.data.vertices.foreach_get("co", co)
+        o.data.vertices.foreach_set("co", stoop(co.reshape(-1, 3)).ravel())
+        o.data.update()
+    J = {n: tuple(stoop([p, q])) for n, (p, q) in J.items()}
     joints, extra = scale_up(every, J, [], SIZE)
     for ps in sets.values():
         for o, h in ps:
