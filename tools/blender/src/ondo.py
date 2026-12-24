@@ -5,7 +5,7 @@ ID = "ondo"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
-LOOK = dict(tone=(.135, .064, .038), warm=(.24, .060, .040), cool=(.070, .034, .034), lip=(.20, .072, .062), age=.40, pores=1.2, hair=(.0105, .0085, .0075), brow=.85, brow_width=.85, brow_arch=.8, lips=.55, blush=.7, hairline=7.6, peak=.2, veins=.1, shine=.6)
+LOOK = dict(tone=(.135, .064, .038), warm=(.24, .060, .040), cool=(.070, .034, .034), lip=(.20, .072, .062), age=.52, pores=1.1, hair=(.0105, .0085, .0075), brow=.80, brow_width=.62, brow_arch=1.1, lips=.75, blush=.7, hairline=7.6, peak=.2, veins=.1, shine=.6)
 IRIS = ((.020, .011, .006), (.095, .048, .022))
 FATIGUE = dict(base=((.078, .082, .036), (.118, .122, .058)), trim=((.050, .054, .024), (.074, .078, .036)), band=((.62, .33, .015), (.74, .43, .030)), third=((.050, .050, .044), (.072, .072, .064)), mark=(.52, .52, .44), thread=(.19, .19, .12), soil=.55, lift=1.5)
 VEST = dict(base=((.040, .042, .030), (.064, .066, .048)), trim=((.024, .025, .020), (.040, .042, .034)), band=((.62, .33, .015), (.74, .43, .030)), third=((.090, .086, .060), (.125, .120, .086)), mark=(.55, .55, .48), thread=(.15, .15, .11), soil=.50, lift=1.7)

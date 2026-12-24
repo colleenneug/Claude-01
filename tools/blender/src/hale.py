@@ -5,7 +5,7 @@ ID = "hale"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
-LOOK = dict(tone=(.56, .335, .240), age=.27, pores=1.0, freckles=.85, hair=(.135, .044, .016), brow=.80, brow_width=.72, brow_arch=.75, brow_colour=(.070, .026, .012), lips=.65, lip=(.42, .135, .115), blush=1.1, hairline=8.1, peak=.4, fill=.4, hand_dirt=.62)
+LOOK = dict(tone=(.56, .335, .240), age=.27, pores=1.0, freckles=.85, hair=(.135, .044, .016), brow=.80, brow_width=.72, brow_arch=.75, brow_colour=(.070, .026, .012), lips=.65, lip=(.42, .135, .115), blush=1.1, hairline=8.1, peak=.4, fill=.4, hand_dirt=1.0)
 IRIS = ((.040, .090, .050), (.20, .30, .14))
 SUIT = dict(base=((.500, .115, .014), (.620, .175, .030)), trim=((.105, .112, .122), (.165, .174, .186)), third=((.018, .019, .021), (.034, .035, .038)), band=((.58, .60, .60), (.70, .72, .71)), mark=(.68, .67, .62), thread=(.40, .15, .05), soil=.70, lift=1.3)
 TEE = dict(base=((.255, .258, .250), (.350, .352, .340)), trim=((.105, .112, .122), (.165, .174, .186)), mark=(.055, .058, .065), thread=(.42, .42, .40), soil=.55, lift=1.4)

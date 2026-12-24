@@ -352,7 +352,7 @@ def paint_face(F, lips, spec):
         e = np.exp(-(d / w) ** 2) * np.clip(np.minimum(t, 1 - t) / .10, 0, 1)
         tmp = np.zeros(f.x.shape)
         tmp.ravel()[k] = e * (.75 + .5 * n2.ravel()[k])
-        col = mixc(col, tmp * .72, tone * (1.10, .92, .92) + (.03, .0, .0))
+        col = mixc(col, tmp * .72, tone * s.get("scar_tone", 1.0) * (1.10, .92, .92) + (.03, .0, .0))
         col = mixc(col, np.clip(tmp * (1 - tmp) * 2.4, 0, 1) * .35, warm * .9)
         f.h += (tmp * up).astype(np.float32)
     if s.get("warpaint"):                                                # smeared band across the eyes: colour, middle, half height, strength
@@ -366,6 +366,11 @@ def paint_face(F, lips, spec):
         tmp = np.zeros(f.x.shape)
         tmp.ravel()[k] = np.clip((w_ - d) / .022 + .5, 0, 1) * (t > 0) * (t < 1)
         col = mixc(col, tmp * (.80 + .15 * n2), ic)
+    for x0, z0, rx, rz, turn, v in s.get("soot", ()):                     # wiped by the back of a glove: long soft smears, streaked along the stroke
+        c_, s_ = math.cos(rad(turn)), math.sin(rad(turn))
+        a_, b_ = ((f.x - x0) * c_ + (f.z - z0) * s_) / rx, (-(f.x - x0) * s_ + (f.z - z0) * c_) / rz
+        e = np.exp(-np.abs(a_ + .35 * (n0 - .5)) ** 2.6 - np.abs(b_ + .9 * (n1 - .5)) ** 2.2) * (.62 + .38 * np.sin(b_ * 9 + 5 * n1 + 1.5 * a_)) * face
+        col = mixc(col, np.clip(e * (.75 + .9 * (n2 - .2)), 0, 1) * v * (1 - .5 * lip), (.030, .026, .024))
     if s["dirt"]:
         d = np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"]
         col = mixc(col, d * (1 - .7 * lip) * .62, (.040, .032, .027))
@@ -548,7 +553,7 @@ def paint_body(F, nails, spec):
     grime, arm = s.get("hand_dirt", s["dirt"]), np.clip((x - .30) / .12, 0, 1)                  # hands may be dirtier than the neck, which matches the face
     if grime:
         k = (np.clip((n0 - .44) * 4 + (n1 - .5) * 1.6 + (n2 - .5), 0, 1) * min(1, grime * 1.5) + ridge * grime) * arm
-        col = mixc(col, k * .60, (.040, .032, .027))
+        col = mixc(col, np.clip(k * (1 + .5 * max(0, grime - .5) * smooth(.62, .74, x)), 0, 1) * (.60 + .36 * max(0, grime - .62)), (.040, .032, .027))
     if s["dirt"]:
         col = mixc(col, np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"] * (1 - arm) * .62, (.040, .032, .027))
     rough = .50 + .10 * (n1 - .5) + .18 * (n2 - .5) - .22 * nail

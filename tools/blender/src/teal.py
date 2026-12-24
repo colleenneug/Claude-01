@@ -8,7 +8,7 @@ OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "
 LOOK = dict(tone=(.52, .315, .205), age=.30, pores=1.0, hair=(.0125, .0105, .0100), brow=.85, brow_width=.90, brow_arch=.5, lips=.5, stubble=.22, blush=.9)
 IRIS = ((.022, .012, .007), (.110, .058, .027))
 SHIRT = dict(base=((.022, .150, .160), (.040, .215, .222)), trim=((.014, .092, .100), (.024, .125, .134)), third=((.060, .054, .048), (.092, .083, .073)), band=((.60, .36, .06), (.72, .46, .10)), mark=(.66, .67, .64),
-             thread=(.10, .30, .31), soil=.40, oil=(.075, .042, .022), lift=1.40)
+             thread=(.10, .30, .31), soil=.40, oil=(.105, .050, .018), lift=1.40)
 TEE = dict(base=((.42, .42, .40), (.52, .52, .50)), soil=.08, lift=1.2)
 CUFF, HEM = .222, .205
 
@@ -42,8 +42,10 @@ def trunk_art(d):
     d.groove(np.maximum(np.abs(d.x - .010) - .0010, np.maximum(.93 - z, z - 1.02)), .0010, .0012, .7)      # trouser fly
     for x in (-.53, .53):                                                # box pleat down the back
         d.groove(np.maximum(np.abs(np.abs(d.x - x) - .018), np.maximum(z - 1.40, up)), .0010, .0016, .6)
-    for x, h, r in ((.060, 1.205, .034), (.085, 1.160, .020), (.035, 1.135, .012), (-.150, 1.260, .016)):  # coffee: ring, splash, drips
+    for x, h, r in ((-.085, 1.190, .040), (-.052, 1.140, .022), (-.112, 1.128, .013), (.105, 1.175, .018)):  # coffee: ring, splash, drips
         d.stain(x, Y(h), r, .95)
+        a_ = np.arctan2(d.y - Y(h), d.x - x)
+        d.paint("stain", np.hypot(d.x - x, d.y - Y(h)) - r * (.93 + .16 * np.sin(a_ * 2 + x * 90) + .08 * np.sin(a_ * 5 + h * 50)), .72)
     r = np.hypot(d.x + .045, d.y - Y(1.215))
     d.paint("stain", np.abs(r - .034) - .0022 * (1 + .5 * np.sin(np.arctan2(d.y, d.x) * 3)), .9)
 

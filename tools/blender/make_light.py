@@ -30,11 +30,61 @@ for o in ms:
     if len(gone) and len(gone)<len(co): drop(o,gone)
     print('LM',o.name,'tris',full[o.name],'pieces',len(u),'tiny dropped',int((d<size*.0075).sum()),'->',tri(o))
 hs=float(os.environ.get('HAIR','.20')); th=int(target*hs) if hair else 0
-for o in hair:                                                   # hair: fewer, wider strands rather than crumpled ones
-    want=int(th*full[o.name]/sum(full[h.name] for h in hair)); me=o.data; lab=islands(me); u,inv,cnt=np.unique(lab,return_inverse=True,return_counts=True); print('LM hair',o.name,'strands',len(u),'tris',tri(o),'want',want)
 arm=next((o for o in bpy.data.objects if o.type=='ARMATURE'),None); HEAD=None
 if arm:
     J=[(b.name,np.array(arm.matrix_world@((b.head_local+b.tail_local)/2))) for b in arm.data.bones]; HEAD=next((q for n,q in J if n in('DEF-spine.006','DEF-head')),None)
+K=max(size,.3)/1.8
+def comb(o,want):                                                # hair: every strand becomes a clean strip with fewer rows; if that is not enough, fewer and wider strands
+    me=o.data; n=len(me.vertices); lab=islands(me); u,inv=np.unique(lab,return_inverse=True); S=len(u); co=np.array([v.co for v in me.vertices]); g=np.random.default_rng(3)
+    lo=np.full((S,3),9e9); hi=-lo; np.minimum.at(lo,inv,co); np.maximum.at(hi,inv,co); d=np.linalg.norm(hi-lo,axis=1)/K; mid=(lo+hi)/2
+    L=np.empty(len(me.loops),int); me.loops.foreach_get('vertex_index',L); uv=np.empty(len(L)*2); me.uv_layers.active.data.foreach_get('uv',uv); uv=uv.reshape(-1,2)
+    a,b=np.full((n,2),9e9),np.full((n,2),-9e9); np.minimum.at(a,L,uv); np.maximum.at(b,L,uv); split=np.zeros(S,bool); np.logical_or.at(split,inv,(b-a).max(1)>1e-4); vu=(a+b)/2     # one texture place per point = a flat card
+    mem=[[] for _ in range(S)]; [mem[k].append(i) for i,k in enumerate(inv)]; rows=[None]*S; ok=np.zeros(S,bool)
+    for k in range(S):
+        if split[k]: continue
+        r=sorted({round(float(vu[i,1]),4) for i in mem[k]}); q={v:sorted([i for i in mem[k] if round(float(vu[i,1]),4)==v],key=lambda i:vu[i,0]) for v in r}
+        if 2<=len(r)<=24 and len({len(x) for x in q.values()})==1 and len(q[r[0]])>=2: rows[k]=[q[v] for v in r]; ok[k]=True
+    eyes=[q for nm,q in J if 'eye' in nm.lower()]; brow=np.zeros(S,bool)
+    for e in eyes: brow|=(np.linalg.norm(mid-e,axis=1)<.042*K)&(d<.03)
+    beard=np.zeros(S,bool)
+    if eyes: e=np.mean(eyes,0); beard=(mid[:,2]<e[2]-.02*K)&(mid[:,1]<e[1]+.085*K)
+    T=np.bincount(inv[L[np.array([p.loop_start for p in me.polygons])]],minlength=S); short=ok&~brow&(d<.025); long_=ok&~brow&~short; rest=~ok
+    if ok.sum()<.3*S and T[ok].sum()<.3*T.sum(): return False
+    left=want-2*int((brow&ok).sum()); fr=T[rest].sum()/max(T[rest].sum()+T[long_].sum(),1); 
+    for plan in ((5,7,10),(4,6,8),(3,4,6),(3,3,6),(2,3,6),(2,3,5)):
+        R=np.where(short|brow,2,np.where(d<.05,plan[0],np.where(d<.1,plan[1],plan[2]))); need=2*(R-1); NL=need[long_].sum(); NS=2*short.sum(); room=left*(1-(.72*fr if rest.any() else 0)); ls=max(.52*room,room-NS) if short.any() else room
+        if NL<=ls: break
+    kl=min(1,ls/max(NL,1)); ks=min(1,max(room-min(NL,ls),0)/max(NS,1)); keep=np.ones(S,bool); wide=np.ones(S)
+    for cl,k,top,pw in ((long_,kl,1.6,.7),(short,ks,2.4,.55)):
+        idx=np.flatnonzero(cl)
+        if len(idx) and k<1:
+            pr=np.ones(len(idx))
+            if cl is short: pr=d[idx]**1.5*np.where(beard[idx],3.,1.)              # stubble is painted on the skin too: beard and longer strands first
+            pr=pr/pr.sum(); x=np.setdiff1d(idx,g.choice(idx,int(len(idx)*k),replace=False,p=pr)); keep[x]=False; wide[idx]=min(top,k**-pw)
+    me.attributes.new('LMr','FLOAT','POINT').data.foreach_set('value',rest[inv].astype(float))
+    bm=bmesh.new(); bm.from_mesh(me); bm.verts.ensure_lookup_table(); ul=bm.loops.layers.uv.active; tm={}; gone=[]
+    for k in range(S):
+        if not keep[k]: gone+=[bm.verts[i] for i in mem[k]]; continue
+        if not ok[k]: continue
+        q=rows[k]; m=min(R[k],len(q)); at=sorted({int(round(t)) for t in np.linspace(0,len(q)-1,m)})
+        cc=np.array([co[r_].mean(0) for r_ in q]); up=np.zeros((len(q),3)); cn=np.zeros(len(q))
+        for a_,b_ in zip(at[:-1],at[1:]):                                 # a straight piece would cut the corner into the head: lift both ends by what it cuts
+            if b_-a_<2: continue
+            t_=np.linspace(0,1,b_-a_+1)[1:-1,None]; dv=cc[a_+1:b_]-(cc[a_]*(1-t_)+cc[b_]*t_); v_=dv[np.linalg.norm(dv,axis=1).argmax()]
+            for z in (a_,b_): up[z]+=v_; cn[z]+=1
+        up=up/np.maximum(cn,1)[:,None]*.75
+        for ri,r_ in enumerate(q):
+            for i in r_: bm.verts[i].co=cc[ri]+(co[i]-cc[ri])*wide[k]+up[ri]
+        for ri,r_ in enumerate(q):
+            t=min(at,key=lambda z:abs(z-ri))
+            for ci,i in enumerate(r_):
+                w_=q[t][0 if ci<len(r_)/2 else -1] if ci in (0,len(r_)-1) or R[k]<=9 else q[t][ci]
+                if w_!=i: tm[bm.verts[i]]=bm.verts[w_]
+    for v,w_ in tm.items():
+        for l in v.link_loops: l[ul].uv=vu[w_.index]
+    bmesh.ops.weld_verts(bm,targetmap=tm); bmesh.ops.delete(bm,geom=[v for v in gone if v.is_valid],context='VERTS'); bmesh.ops.triangulate(bm,faces=bm.faces); bm.to_mesh(me); bm.free(); me.update()
+    print('LM comb',o.name,'strands',S,'long',int(long_.sum()),'kept %.2f'%kl,'short',int(short.sum()),'kept %.2f'%ks,'brows',int(brow.sum()),'braids',int(rest.sum()),'tris',tri(o),'want',want); return True
+if hair and sum(len(np.unique(islands(o.data))) for o in hair)>2500: th=int(th*1.65); target+=1000          # cropped sides and beards need more
 small=[o for o in ms if o not in hair and tri(o)<400]; bodies=[o for o in ms if o not in hair and o not in small]; now={o.name:tri(o) for o in bodies}
 def squeeze(o,want,free=None):                                   # collapse edges until `want` triangles are left; free: only these vertices may move
     n=tri(o)
@@ -107,7 +157,12 @@ soft=soft if len(soft)<len(bodies) else []
 hard=[o for o in bodies if o not in soft]
 for o in soft: blow(o); decimate(o,left*wt[o.name]/sum(wt.values())); shrink(o)
 if hard: together(hard,left*sum(wt[o.name] for o in hard)/sum(wt.values()))
-for o in hair: decimate(o,th*full[o.name]/sum(full[h.name] for h in hair))
+for o in hair:
+    want=int(th*full[o.name]/sum(full[h.name] for h in hair))
+    if tri(o)<=want: continue
+    if not comb(o,want): decimate(o,want); continue
+    r=np.empty(len(o.data.vertices)); o.data.attributes['LMr'].data.foreach_get('value',r); o.data.attributes.remove(o.data.attributes['LMr'])
+    if (r>.5).any() and tri(o)>want: squeeze(o,want,r>.5)                 # braids and tubes take what is left
 # shade it like the full model, so the baked normal map still fits: nearest point on the matching side only
 from mathutils.bvhtree import BVHTree
 for o in ms:
