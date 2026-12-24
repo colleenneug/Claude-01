@@ -58,14 +58,14 @@ def swirl(d):
     eye = np.exp(-(r / .55) ** 2)
     v = v * (.40 + .60 * np.exp(-r / 2.4)) * (1 - .55 * np.exp(-(r / .85) ** 2)) + .85 * rim * (.6 + .4 * n2) + 1.5 * eye
     v = v * (1 + .5 * n1)
-    d.m["glow"] = np.clip(.10 + .72 * v, 0, 1).astype(np.float32)
-    d.m["accent"] = np.clip((v - .85) / .75, 0, 1).astype(np.float32)
+    d.m["glow"] = np.clip(.015 + .62 * v ** 1.7, 0, 1).astype(np.float32)
+    d.m["accent"] = np.clip((v - 1.05) / .85, 0, 1).astype(np.float32)
 
 
 def field_(M, S):
     R = 4.10 * K
     e = [(i / 60, math.sqrt(max(0, 1 - (2 * i / 60 - 1) ** 2)) * R + 1e-4) for i in range(61)]
-    plate(M, Pool(0, 1.1), (-R, R), (-R, R), 0, .010 * K, "eye", "field", T0=[(b, -y) for b, y in e], T1=[(b, y) for b, y in e], bev=.002 * K, step=.21 * K, lip=.004 * K, art=swirl, seed=1)
+    plate(M, Pool(0, 1.1), (-R, R), (-R, R), 0, .010 * K, "pool", "field", T0=[(b, -y) for b, y in e], T1=[(b, y) for b, y in e], bev=.002 * K, step=.21 * K, lip=.004 * K, art=swirl, seed=1)
     g = np.random.default_rng(5)
     for i in range(16):                                                       # streams that stand off the sheet, front and back
         a0, r0, side = g.uniform(0, 360), g.uniform(2.6, 3.95), 1 if i % 2 else -1
@@ -201,7 +201,7 @@ def build_alien_gate():
     c = (0, 0, CZ)
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), ("field", RT, c, (0, 1, CZ)), ("claws", RT, c, (0, 1, CZ)), ("shards", RT, c, (0, 0, CZ + 1))]
     return build_place("Alien Gate", 6.2, {"gate_ring": lambda M, S: (ring(M, S), crystals(M, S)), "gate_field": lambda M, S: (field_(M, S), claws(M, S)), "gate_foot": ground}, bones, res=700,
-                       alien=dict(glow=MAGENTA_, core=(1.0, .62, .86), fire=((.060, .001, .030), MAGENTA_, (1.0, .50, .78)), gem=((.012, .006, .024), (.062, .022, .100), (.200, .095, .270), .62), shell=((.019, .017, .032), (.060, .054, .090)), deep=((.0085, .0078, .0128), (.027, .024, .038)), bronze=((.135, .055, .105), (.300, .145, .240)), oil=(.080, .020, .110), scale=.5))
+                       alien=dict(glow=MAGENTA_, core=(1.0, .62, .86), fire=((.060, .001, .030), MAGENTA_, (1.0, .50, .78)), gem=((.012, .006, .024), (.062, .022, .100), (.400, .170, .500), .40), gemscale=.9, shell=((.019, .017, .032), (.060, .054, .090)), deep=((.0085, .0078, .0128), (.027, .024, .038)), bronze=((.135, .055, .105), (.300, .145, .240)), oil=(.080, .020, .110), scale=.5))
 
 
 if __name__ == "__main__":

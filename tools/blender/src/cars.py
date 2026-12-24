@@ -320,3 +320,63 @@ def container(M, S, p=(0, 0, 0), yaw=0, mat="enamel", code="EBCU 417 209 3", swi
                 B(w_ + .33 * sx, .096, z - .055, .044, .020, .040, "brass", bev=.005, seg=2)
                 run(M, [D.q(w_ + (.33 + e) * sx, .096, z + o) for e, o in ((-.014, -.036), (-.014, -.006), (0, .004), (.014, -.006), (.014, -.036))], .004, "steel", 6, .006, bone=b)
         D.flat(M, S, .22 if s < 0 else lw - .24, -.004 + .022, hz * .30 + .12, .20, .13, "steel", lambda d: ([d.paint("decal", d.box(-.02 * K + .01 * K * (j % 2), (.045 - .015 * j) * K, (.13 - .02 * (j % 3)) * K, .005 * K), .8) for j in range(6)], d.bolts(.012 * K, .005 * K), d.scrapes(5, (.02 * K, .07 * K), (.001 * K, .002 * K))), .004, b, seed=seed)
+
+
+# ------------------------------------------------------------ heavy machines ---
+def crawler(M, x, f0, f1, h, w, shoe=.24, mats=("rusty", "gun", "steel"), wheels=5, bone=RT, lift=.0, slack=.05, missing=(), out=1):
+    """Tank track from f0 (back) to f1 (front), h high, w wide, centred on x: shoes, drive wheel, idler, road wheels, side frame."""
+    r = h / 2 - .06
+    a0, a1 = np.array((f0 + r, r + .06)), np.array((f1 - r, r + .06))
+    L = np.linalg.norm(a1 - a0)
+    arc = math.pi * r
+    total = 2 * L + 2 * arc
+    n = int(round(total / shoe))
+
+    def at_(s):
+        s %= total
+        if s < L:                                                             # along the ground, front to back
+            return np.array((f1 - r - s, .06)), np.array((-1.0, 0.0))
+        s -= L
+        if s < arc:
+            a = -math.pi / 2 - s / r
+            return a0 + r * np.array((math.cos(a), math.sin(a))), np.array((math.sin(a), -math.cos(a)))
+        s -= arc
+        if s < L:
+            t = s / L
+            return np.array((f0 + r + s, 2 * r + .06 - slack * math.sin(math.pi * t * 2) ** 2)), np.array((1.0, 0.0))
+        s -= L
+        a = math.pi / 2 - s / r
+        return a1 + r * np.array((math.cos(a), math.sin(a))), np.array((math.sin(a), -math.cos(a)))
+    for i in range(n):
+        if i in missing:
+            continue
+        p, t = at_(total * i / n)
+        nn = np.array((t[1], -t[0]))                                          # out of the loop
+        if (p - (a0 + a1) / 2) @ nn < 0:
+            nn = -nn
+        T, N_ = MUZZLE * t[0] + Z_ * t[1], MUZZLE * nn[0] + Z_ * nn[1]
+        c = g3(x, p[0], p[1])
+        box(M, (c, X_, T, N_), (w * K, (total / n - .022) * K, .045 * K), mats[0], bone, .008 * K, 1)
+        box(M, (c + N_ * .045 * K, X_, T, N_), (w * .96 * K, .035 * K, .060 * K), mats[0], bone, .008 * K, 1)
+        for s in (-1, 1):
+            box(M, (c - N_ * .045 * K + X_ * s * w * .16 * K, X_, T, N_), (.045 * K, .11 * K, .070 * K), mats[2], bone, .008 * K, 1)
+    for k, c in enumerate((a0, a1)):                                          # drive wheel with teeth, smooth idler
+        rr = r - .055
+        turnpart(M, [(0, -w * .40), (rr * .35, -w * .40), (rr * .42, -w * .30), (rr * .80, -w * .26), (rr * .98, -w * .30), (rr, -w * .24), (rr, -w * .08), (rr * .9, -w * .06), (rr * .9, w * .06), (rr, w * .08), (rr, w * .24), (rr * .98, w * .30), (rr * .80, w * .26), (rr * .42, w * .30), (rr * .35, w * .40), (0, w * .40)], (x, *c), X_, mats[1], 28, bone, caps=(False, False))
+        for i in range(8):
+            a = rad(45 * i)
+            turnpart(M, [(.028, 0), (.028, .016), (.016, .02), (0, .02)], (x + out * w * .26, c[0] + rr * .6 * math.cos(a), c[1] + rr * .6 * math.sin(a)), X_ * out, mats[2], 6, bone, caps=(False, False))
+        if k == 0:
+            for i in range(16):
+                a = rad(22.5 * i)
+                e, tt = MUZZLE * math.cos(a) + Z_ * math.sin(a), Z_ * math.cos(a) - MUZZLE * math.sin(a)
+                box(M, (g3(x, *c) + e * (rr + .02) * K, X_, tt, e), (w * .10 * K, .07 * K, .09 * K), mats[2], bone, .012 * K, 1)
+    for i in range(wheels):
+        c = (f0 + r + (f1 - f0 - 2 * r) * (i + .5) / wheels, .06 + .245 * h / 1.2)
+        q = .22 * h / 1.2
+        turnpart(M, [(0, -w * .42), (q * .5, -w * .42), (q * .6, -w * .36), (q, -w * .36), (q, -w * .10), (q * .8, -w * .07), (q * .8, w * .07), (q, w * .10), (q, w * .36), (q * .6, w * .36), (q * .5, w * .42), (0, w * .42)], (x, *c), X_, mats[1], 20, bone, caps=(False, False))
+    for i in range(2):
+        c = (f0 + r + (f1 - f0 - 2 * r) * (i + .5) / 2, h - .20)
+        turnpart(M, [(0, -w * .3), (.08, -w * .3), (.08, w * .3), (0, w * .3)], (x, *c), X_, mats[1], 14, bone, caps=(False, False))
+    cube(M, x, (f0 + f1) / 2, h * .53, w * .46, L * .98, h * .34, mats[1], .02, 1, bone=bone)
+    cube(M, x + out * w * .30, (f0 + f1) / 2, h * .60, w * .16, L * .86, h * .16, mats[0], .02, 1, bone=bone)

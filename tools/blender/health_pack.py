@@ -2624,6 +2624,13 @@ def soldier_materials(**colours):
             r = N.lerp(d, r, .90)
             metal = N.mul(metal, N.inv(N.mul(N.mx(d, cut), .85)))
             h = N.add(N.mul(H, .001), N.add(relief, N.add(N.mul(N.mx(gouge, N.mul(gouge2, .8)), -.00022), N.mul(hair, -.00006))))
+            if G.get("settle"):                                         # snow, sand or dust that came down and stayed: (how much, colour)
+                up = N.xyz(N.geo.outputs["Normal"])[2]
+                q = N.step(.36, .56, N.add(N.mul(up, .60), N.mul(N.sub(N.noise(10, 7, .66), .5), .75)))
+                q = N.math("MULTIPLY", N.mx(q, N.mul(d, .75)), G["settle"][0], clamp=True)
+                q = N.mul(q, N.inv(N.mul(glow, .9)))
+                col = N.mix(q, col, N.mix(mid, tuple(c * .80 for c in G["settle"][1]), G["settle"][1]))
+                r, metal, h = N.lerp(q, r, .92), N.mul(metal, N.inv(q)), N.add(h, N.mul(q, N.add(.0011, N.mul(fine, .0005))))
             return dict(color=col, metal=metal, rough=r, height=h, emit=N.mix(glow, (0, 0, 0), G["glow"]), power=5.0, round=.0014)
         return fn
 

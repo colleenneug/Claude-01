@@ -8,33 +8,37 @@ ALIEN_SKIN = dict(shell=((.017, .021, .040), (.052, .062, .104)), deep=((.0085, 
                   shine=(.38, .38, .50), oil=(.060, .020, .120), burnt=(.030, .012, .040), dust=(.090, .086, .082), dusty=.15, cable=((.0075, .0072, .0095), (.021, .021, .028), (.074, .072, .090)), glow=VIOLET, core=(.80, .56, 1.0))
 
 
+def gemstone(dark, pale, rim, vein, light=.3, scale=1.0):
+    """Clear dark crystal: each stone shades from deep to pale, bright cut edges, a few flaws that hold light."""
+    def fn(N):
+        n1, n2 = N.noise(5 * scale, 2, .5), N.noise(60 * scale, 4, .6)
+        edge = N.mul(N.attr("wear"), N.step(.30, .50, n2))
+        flaw = N.mul(N.step(.012, .002, N.math("ABSOLUTE", N.sub(N.noise(4.2 * scale, 3, .5, dist=1.4), .5))), N.step(.50, .60, N.noise(6 * scale, 2)))
+        deep = N.step(.62, .30, n1)
+        col = N.mix(N.mul(edge, .85), N.mix(deep, pale, dark), rim)
+        glow = N.math("ADD", N.mul(flaw, light * 2.0), N.math("ADD", N.mul(N.inv(deep), light * .22), N.mul(edge, light * .16)), clamp=True)
+        return dict(color=col, metal=0.0, rough=N.add(.06, N.mul(n2, .10)), height=N.mul(N.noise(26 * scale, 2), .0005), emit=N.mix(glow, (0, 0, 0), vein), power=5.0, round=.0008)
+    return fn
+
+
 def alien_mats(c):
-    """c: colours that differ from the usual violet growth; also fire=(low, mid, hot), gem=(dark, pale, rim, veins 0..1), scale."""
+    """c: colours that differ from the usual violet growth; also fire=(low, mid, hot), gem=(dark, pale, rim, light 0..1), scale, gemscale."""
     c = dict(c)
     fire = c.pop("fire", ((.020, .002, .060), VIOLET, (.78, .55, 1.0)))
     gem = c.pop("gem", ((.012, .008, .026), (.060, .032, .115), (.180, .110, .270), .55))
-    scale = c.pop("scale", 1.0)
+    scale, gemscale = c.pop("scale", 1.0), c.pop("gemscale", 1.0)
     G = {**ALIEN_SKIN, **c}
     m = {k: v for k, v in cyber_materials(**G).items() if not k.endswith("_f") and k not in ("cable", "glove", "boot")}
     ren = {"steel": "xsteel", "hose": "xhose", "light": "vein"}
     out = {ren.get(k, k): v for k, v in m.items()}
     out["plasma"] = plasma_glow("Plasma", *fire, scale, .42)
-    out["crystal"] = crystal_glass("DarkCrystal", *gem[:3], G["glow"], 1.3, gem[3])
+    out["crystal"] = material("DarkCrystal", gemstone(*gem[:3], G["glow"], gem[3], gemscale), "hard")
+    lo = tuple(q * .012 for q in G["glow"])
+    def pool(N):                                                              # painted light without a shine on it
+        s1 = N.sheet(1)
+        return dict(color=(.010, .006, .010), rough=.75, emit=N.mix(s1[1], N.mix(s1[3], lo, G["glow"]), G["core"]), power=5.0, round=0)
+    out["pool"] = material("Pool", pool, "hard")
     return out
-
-
-def Strand(pts, front=(0, 1, 0), flat=(1.0, 1.0, .6), n=None, power=2.2):
-    """Living tube along (x, f, z, radius) in real metres; front: the way its armour looks. t = 0..1, u = 0 on the armoured side."""
-    P = np.array(pts, float)
-    k = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P[:, :3], axis=0), axis=1))]
-    k = list(k / k[-1])
-    n = n or max(8, len(pts) * 4)
-    rows = [hermite(k, [list(p) for p in P], i / (n - 1)) for i in range(n)]
-    s = Limb([(i / (n - 1), tuple(g3(*q[:3])), q[3] * flat[0] * K, q[3] * flat[1] * K, q[3] * flat[2] * K, power) for i, q in enumerate(rows)], front=(front[0], -front[1], front[2]))
-    s.fixed = True
-    s.L = float(sum(np.linalg.norm(np.array(a[:3]) - np.array(b[:3])) for a, b in zip(rows, rows[1:])))
-    s.r = lambda t: float(hermite(k, [[p[3]] for p in P], t)[0])
-    return s
 
 
 def core_of(M, s, mat="deep", off=-.010, seg=20, n=None, bone=RT, ends=(True, True)):

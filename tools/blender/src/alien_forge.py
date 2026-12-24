@@ -55,7 +55,7 @@ def furnace(M, S):
             m = mouth_edge(t)
             for j, u in enumerate(us):
                 q = u if u <= 180 else u - 360
-                q = math.copysign(m + (180 - m) * abs(q) / 180, q if j else 1) if m else q
+                q = math.copysign(m + (180 - m) * abs(q) / 180, 1 if j == 0 else -1 if j == 48 else q) if m else q
                 idx[(k, i, j)] = len(V)
                 V.append(s.P(t, q))
     for i in range(len(rows) - 1):
@@ -142,8 +142,8 @@ def melt(M, S):
     # channel and mould in front
     P = [(0, .92, 1.10), (0, 1.22, 1.07), (0, 1.52, .98), (0, 1.80, .80), (0, 1.98, .56)]
     prof = lambda w: [(-w, .13), (-w * .82, .15), (-w * .62, .02), (0, -.04), (w * .62, .02), (w * .82, .15), (w, .13), (w * .85, -.08), (0, -.17), (-w * .85, -.08)]
-    grid_tube(M, rings_along([g3(*p) for p in P], lambda i: [(-a * K, b * K) for a, b in prof(.30 - .03 * i)]), "xsteel", RT)
-    grid_tube(M, rings_along([g3(*p) for p in P] + [g3(0, 2.03, .30)], lambda i: [(a * K, b * K) for a, b in ((-.15 + .012 * i, .02), (0, .055), (.15 - .012 * i, .02), (0, -.03))]), "plasma", RT)
+    grid_tube(M, rings_along([g3(*p) for p in P], lambda i: [(a * K, -b * K) for a, b in prof(.30 - .03 * i)]), "xsteel", RT)
+    grid_tube(M, rings_along([g3(*p) for p in P] + [g3(0, 2.03, .30)], lambda i: [(-a * K, -b * K) for a, b in ((-.15 + .012 * i, .02), (0, .055), (.15 - .012 * i, .02), (0, -.03))]), "plasma", RT)
     for i in range(6):
         a = rad(60 * i)
         c = np.array((0, 2.10, 0))
@@ -228,7 +228,7 @@ def build_alien_forge():
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), ("core", RT, (0, 0, 1.0), (0, 0, 3.6)), ("arm_l", RT, (-1.30, .55, 4.05), (-2.05, 1.55, 3.55)), ("fore_l", "arm_l", (-2.05, 1.55, 3.55), (-.80, 2.25, 2.35)),
              ("arm_r", RT, (1.30, .55, 4.05), (2.05, 1.55, 3.55)), ("fore_r", "arm_r", (2.05, 1.55, 3.55), (.80, 2.25, 2.10))]
     return build_place("Alien Forge", 3.1, {"forge_body": furnace, "forge_parts": lambda M, S: (melt(M, S), arms(M, S), overhead(M, S))}, bones, res=1250,
-                       alien=dict(glow=FIRE, core=(1.0, .62, .20), fire=((.10, .010, .001), (1.0, .23, .015), (1.0, .72, .28)), gem=((.022, .010, .008), (.090, .036, .020), (.300, .140, .070), .60), shell=((.026, .026, .032), (.080, .080, .092)), deep=((.0095, .0090, .0100), (.032, .030, .032)), bronze=((.170, .080, .026), (.360, .190, .070)), oil=(.080, .030, .050), burnt=(.050, .018, .006), scale=.9))
+                       alien=dict(glow=FIRE, core=(1.0, .62, .20), fire=((.10, .010, .001), (1.0, .23, .015), (1.0, .72, .28)), gem=((.022, .010, .008), (.090, .036, .020), (.420, .200, .100), .40), shell=((.026, .026, .032), (.080, .080, .092)), deep=((.0095, .0090, .0100), (.032, .030, .032)), bronze=((.170, .080, .026), (.360, .190, .070)), oil=(.080, .030, .050), burnt=(.050, .018, .006), scale=.9))
 
 
 if __name__ == "__main__":

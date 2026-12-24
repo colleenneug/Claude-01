@@ -32,14 +32,16 @@ def face_art(words=()):
 
 
 def quay(M, S):
-    for x, w in ((-2, (("BERTH 04", .1, .72, .34),)), (2, ())):
+    for x, w in ((-2, ()), (2, ())):
         pan(M, S, x, -.03, 1.12, 3.985, 2.24, "concrete", face_art(w), .06, bev=.012, step=.5, seed=int(3 + x))
-    cube(M, 0, -1.6, 1.2, 7.98, 2.9, 2.36, "concrete", .02)
+    cube(M, 0, -4.19, 1.267, 7.86, 8.22, 2.533, "concrete", .02)
+    for s in (-1, 1):                                                         # ends, where the next piece joins on
+        pan(M, S, s * 3.93, -4.19, 1.265, 8.20, 2.50, "concrete", lambda d: (shutter(d, [("x", -1.4), ("x", 1.4)], (1.2, .75), 3, 5), d.paint("glow", d.y - (-.25 + .22 * noise2(d, .9)) * K, 1.0, .10 * K), weep(d, "stain", [(d.rng.uniform(-4, 4), 1.2) for _ in range(14)], (.4, 1.5), (.02, .09), .8)), .05, "right" if s > 0 else "left", bev=.012, step=.8, seed=50 + s)
     # coping stones with a steel nosing
     for i in range(4):
         x = -3 + 2 * i
         pan(M, S, x, -.36, TOP - .165, 1.985, .84, "concrete", lambda d: (shutter(d, [], None, 1, 4), hazard(d, np.abs(d.y + .30 * K) - .085 * K, .30), d.paint("scuff", blotch(d, d.rng.uniform(-.5, .5) * K, .1 * K, .30 * K), .9, .05 * K)), .165, "up", bev=.018, step=.5, seed=20 + i)
-        pan(M, S, x, .055, TOP - .165, 1.985, .315, "concrete", lambda d: (shutter(d, [], None, 0, 3), weep(d, "run", [(d.rng.uniform(-.9, .9), .14) for _ in range(4)], (.1, .3), (.01, .04), .9)), .02, bev=.012, step=.5, seed=30 + i)
+        pan(M, S, x, .055, TOP - .165, 1.985, .315, "concrete", lambda d: (shutter(d, [], None, 0, 3), d.text(("", "BERTH", "04", "")[i], 0, .0, .19 * K, 0, "decal", .22), weep(d, "run", [(d.rng.uniform(-.9, .9), .14) for _ in range(4)], (.1, .3), (.01, .04), .9)), .02, bev=.012, step=.5, seed=30 + i)
     beam(M, (-3.99, .070, TOP - .030), (3.99, .070, TOP - .030), .10, .10, "rusty", "L", .014, up=(0, 0, -1))
     # deck
     for i in range(4):

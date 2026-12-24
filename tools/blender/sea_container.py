@@ -2624,6 +2624,13 @@ def soldier_materials(**colours):
             r = N.lerp(d, r, .90)
             metal = N.mul(metal, N.inv(N.mul(N.mx(d, cut), .85)))
             h = N.add(N.mul(H, .001), N.add(relief, N.add(N.mul(N.mx(gouge, N.mul(gouge2, .8)), -.00022), N.mul(hair, -.00006))))
+            if G.get("settle"):                                         # snow, sand or dust that came down and stayed: (how much, colour)
+                up = N.xyz(N.geo.outputs["Normal"])[2]
+                q = N.step(.36, .56, N.add(N.mul(up, .60), N.mul(N.sub(N.noise(10, 7, .66), .5), .75)))
+                q = N.math("MULTIPLY", N.mx(q, N.mul(d, .75)), G["settle"][0], clamp=True)
+                q = N.mul(q, N.inv(N.mul(glow, .9)))
+                col = N.mix(q, col, N.mix(mid, tuple(c * .80 for c in G["settle"][1]), G["settle"][1]))
+                r, metal, h = N.lerp(q, r, .92), N.mul(metal, N.inv(q)), N.add(h, N.mul(q, N.add(.0011, N.mul(fine, .0005))))
             return dict(color=col, metal=metal, rough=r, height=h, emit=N.mix(glow, (0, 0, 0), G["glow"]), power=5.0, round=.0014)
         return fn
 
@@ -4894,6 +4901,20 @@ class Globe:
         return unit(self.P(t, u) - self.c)
 
 
+def Strand(pts, front=(0, 1, 0), flat=(1.0, 1.0, .6), n=None, power=2.2):
+    """Living tube along (x, f, z, radius) in real metres; front: the way its armour looks. t = 0..1, u = 0 on the armoured side."""
+    P = np.array(pts, float)
+    k = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P[:, :3], axis=0), axis=1))]
+    k = list(k / k[-1])
+    n = n or max(8, len(pts) * 4)
+    rows = [hermite(k, [list(p) for p in P], i / (n - 1)) for i in range(n)]
+    s = Limb([(i / (n - 1), tuple(g3(*q[:3])), q[3] * flat[0] * K, q[3] * flat[1] * K, q[3] * flat[2] * K, power) for i, q in enumerate(rows)], front=(front[0], -front[1], front[2]))
+    s.fixed = True
+    s.L = float(sum(np.linalg.norm(np.array(a[:3]) - np.array(b[:3])) for a, b in zip(rows, rows[1:])))
+    s.r = lambda t: float(hermite(k, [[p[3]] for p in P], t)[0])
+    return s
+
+
 class Ribs:
     """Folded sheet steel: a flat wall whose ribs are really there. duty: width of the raised flat, of 1."""
 
@@ -6010,8 +6031,8 @@ class _Ch:
 YARD = dict(SHIP_PAINT, dust=0.0, dirt=(.070, .058, .045), dustcol=(.30, .26, .21), dusty=0.0,
             concrete=((.235, .228, .212), (.330, .320, .298), (.120, .112, .098)), brickc=((.235, .070, .036), (.390, .155, .085), (.115, .042, .028)), mortar=(.36, .34, .30),
             plaster=((.60, .58, .53), (.50, .48, .43)), woodc=((.155, .078, .034), (.310, .175, .085), (.070, .034, .016)), rustc=((.075, .030, .014), (.230, .085, .026), (.360, .160, .055)), rustpaint=None,
-            rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, algae=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
-            leaf=((.030, .065, .014), (.085, .130, .030)), paper=((.62, .59, .50), (.50, .46, .37)), tilec=((.50, .53, .50), (.62, .64, .60)), grout=(.16, .15, .13), cloths={}, walls={}, waterc=(.010, .018, .020), screen=((.02, .60, .85), (1.0, .42, .08)))
+            rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, varnish=None, algae=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
+            leaf=((.030, .065, .014), (.085, .130, .030)), paper=((.62, .59, .50), (.50, .46, .37)), tilec=((.50, .53, .50), (.62, .64, .60)), grout=(.16, .15, .13), cloths={}, walls={}, waterc=(.010, .018, .020), snowc=((.70, .77, .84), (.88, .91, .94), (.36, .50, .64)), sandc=((.42, .22, .105), (.56, .32, .165), (.24, .110, .050)), screen=((.02, .60, .85), (1.0, .42, .08)))
 
 
 def weather(N, c, col, r, G, amt=1.0, ao=.050):
@@ -6185,8 +6206,12 @@ def _rock(G):
         col = N.mix(N.mul(N.step(.50, .70, n2), .50), col, k)
         col = N.mix(N.mul(N.step(.52, .66, N.geo.outputs["Pointiness"]), .55), col, tuple(min(1, q * 1.8) for q in b))
         col = N.mix(N.mul(N.mul(N.attr("wear"), N.step(.4, .6, n2)), .5), col, tuple(min(1, q * 1.7) for q in b))
-        crack = N.mul(N.step(.045, .010, N.voronoi(7, "DISTANCE_TO_EDGE")), N.step(.46, .60, N.noise(4, 4)))
+        ridge = lambda sc, d: N.math("ABSOLUTE", N.sub(N.noise(sc, 6, .62, dist=d), .5))
+        crack = N.mx(N.mul(N.step(.0085, .0020, ridge(3.4, 1.4)), N.step(.47, .58, N.noise(3, 4))), N.mul(N.step(.0070, .0020, ridge(9, 1.0)), N.step(.52, .62, N.noise(5, 4))))
         col = N.mix(N.mul(crack, .7), col, k)
+        if G["varnish"]:                                                      # dark mineral streaks washed down from above: (how much, colour)
+            v = N.mul(N.step(.46, .66, N.noise(1, 5, .62, N.coords((30, 30, 1.6)), .3)), N.step(.36, .58, N.noise(2.4, 4, .6)))
+            col = N.mix(N.mul(v, N.mul(N.add(.55, N.mul(n2, .8)), G["varnish"][0])), col, G["varnish"][1])
         r = N.add(.72, N.mul(n2, .25))
         col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
         col, r = weather(N, c, col, r, G, .8)
@@ -6205,19 +6230,24 @@ def _ice(G):
     def fn(N):
         c = _Ch(N)
         a, b, k = G["icec"]
-        n1, n2, n3 = N.noise(4, 6, .62, dist=.8), N.noise(26, 6, .65), N.noise(110, 4)
-        col = N.mix(N.step(.28, .72, n1), a, b)
-        col = N.mix(N.mul(N.step(.66, .40, N.ao(.20)), .80), col, k)
-        flaw = N.math("POWER", N.sub(1, N.math("ABSOLUTE", N.mul(N.sub(N.noise(6, 5, .6, dist=1.2), .5), 2))), 34)
-        col = N.mix(N.math("MULTIPLY", flaw, .75, clamp=True), col, (.86, .93, .96))
-        rim_ = N.step(.51, .60, N.geo.outputs["Pointiness"])
-        col = N.mix(N.mul(rim_, .7), col, (.84, .92, .96))
+        n1, n2, n3 = N.noise(5, 6, .62, dist=.4), N.noise(30, 6, .68), N.noise(120, 4)
+        near = N.ao(.16)
+        col = N.mix(N.step(.30, .70, n1), a, b)
+        col = N.mix(N.mul(N.step(.88, .30, near), .95), col, k)               # blue where light has a long way to go
+        band = N.noise(1, 5, .60, N.coords((1.1, 1.1, 13), (6, -4, 0)), .25)     # summers of dust, frozen in
+        col = N.mix(N.mul(N.step(.56, .64, band), .34), col, tuple(q * .42 for q in b))
+        col = N.mix(N.mul(N.step(.40, .34, band), .40), col, (.86, .92, .95))
+        frac = N.mul(N.step(.010, .002, N.math("ABSOLUTE", N.sub(N.noise(4.5, 5, .55, dist=.7), .5))), N.step(.45, .58, N.noise(4, 3)))
+        col = N.mix(N.mul(frac, .55), col, (.84, .92, .96))
+        edge = N.mx(N.attr("wear"), N.step(.52, .62, N.geo.outputs["Pointiness"]))
+        frost = N.math("ADD", N.mul(edge, N.step(.30, .55, n2)), N.mul(N.step(.50, .66, N.noise(9, 6, .7)), .55), clamp=True)
+        col = N.mix(N.mul(frost, .75), col, (.80, .88, .93))
         up = N.xyz(N.geo.outputs["Normal"])[2]
-        q = N.step(.40, .54, N.add(N.mul(up, .62), N.mul(N.sub(N.noise(9, 6, .65), .5), .60)))
+        q = N.step(.42, .56, N.add(N.mul(up, .62), N.mul(N.sub(N.noise(9, 6, .65), .5), .60)))
         col = N.mix(q, col, N.mix(n2, (.74, .79, .85), (.90, .93, .96)))
-        r = N.lerp(q, N.add(.08, N.mul(n2, .22)), .82)
-        h = N.lerp(q, N.add(N.mul(n1, .0050), N.add(N.mul(n2, .0018), N.mul(flaw, -.0016))), N.add(.0050, N.add(N.mul(n2, .0020), N.mul(n3, .0004))))
-        return dict(color=N.mix(N.mul(c.cut, .8), col, k), rough=r, metal=0.0, height=N.add(h, N.mul(c.H, .001)), emit=N.mix(N.mul(N.inv(q), .035), (0, 0, 0), (.10, .45, .75)), power=5.0, round=.0018)
+        r = N.lerp(q, N.add(N.lerp(frost, .07, .48), N.mul(n2, .16)), .84)
+        h = N.lerp(q, N.add(N.mul(n1, .0070), N.add(N.mul(n2, .0026), N.add(N.mul(frac, -.0022), N.mul(n3, .0004)))), N.add(.0070, N.add(N.mul(n2, .0020), N.mul(n3, .0004))))
+        return dict(color=N.mix(N.mul(c.cut, .8), col, k), rough=r, metal=0.0, height=N.add(h, N.mul(c.H, .001)), emit=N.mix(N.mul(N.mul(N.inv(q), N.step(.92, .40, near)), .030), (0, 0, 0), (.06, .42, .80)), power=5.0, round=.0018)
     return fn
 
 
@@ -6233,6 +6263,20 @@ def _soil(G, name="soil"):
         col = N.mix(N.mul(st, .7), col, tuple(min(1, q * 1.4) for q in b))
         col, r = weather(N, c, col, .94, G, .6)
         return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(n1, .0040), N.add(N.mul(n2, .0026), N.add(N.mul(n3, .0007), N.mul(st, .0030))))), round=0)
+    return fn
+
+
+def _drift(G, name):
+    """Wind-laid snow or sand: soft ripples, fine grain, darker where it has packed into corners."""
+    def fn(N):
+        a, b, k = G[name]
+        n1, n2, n3 = N.noise(4, 5, .6), N.noise(26, 6, .65), N.noise(260, 3)
+        rip = N.noise(1, 3, .5, N.coords((5, 38, 14), (0, 0, 24)), .8)
+        col = N.mix(N.step(.30, .70, n1), a, b)
+        col = N.mix(N.mul(N.step(.52, .72, n2), .30), col, a)
+        col = N.mix(N.mul(N.step(.92, .45, N.ao(.10)), .70), col, k)
+        col = N.mix(N.mul(N.step(.66, .74, n3), .22), col, tuple(min(1, q * 1.25) for q in b))
+        return dict(color=col, rough=N.sub(.93, N.mul(N.step(.66, .74, n3), .35)), metal=0.0, height=N.add(N.mul(n1, .0060), N.add(N.mul(rip, .0030), N.add(N.mul(n2, .0012), N.mul(n3, .0004)))), round=0)
     return fn
 
 
@@ -6313,11 +6357,14 @@ def _water(G):
 
 def _lava(G):
     def fn(N):
-        n1, n2 = N.noise(8, 6, .65, dist=1.0), N.noise(36, 5, .65)
-        v = N.math("ADD", N.mul(n1, 1.0), N.mul(N.sub(n2, .5), .5), clamp=True)
-        em = N.mix(N.step(.40, .64, v), (.50, .040, .002), (1.0, .32, .030))
-        em = N.mix(N.step(.60, .78, v), em, (1.0, .66, .20))
-        return dict(color=(.03, .010, .006), rough=.8, metal=0.0, height=N.mul(v, .006), emit=em, power=5.0, round=0)
+        n1, n2, n3 = N.noise(3.0, 6, .62, dist=1.2), N.noise(17, 6, .68, dist=.6), N.noise(70, 4)
+        v = N.math("ADD", n1, N.mul(N.sub(n2, .5), .55), clamp=True)
+        tear = N.mul(N.step(.020, .004, N.math("ABSOLUTE", N.sub(N.noise(6, 6, .6, dist=1.8), .5))), N.step(.36, .46, n1))       # skin stretched open
+        skin = N.mul(N.step(.50, .40, v), N.inv(tear))
+        em = N.mix(N.step(.36, .56, v), (.150, .0075, .0004), (.520, .070, .0030))
+        em = N.mix(N.math("ADD", N.mul(N.step(.56, .74, v), .9), N.mul(tear, .5), clamp=True), em, (.860, .235, .020))
+        em = N.mix(N.mul(skin, .93), em, (.020, .0008, 0))
+        return dict(color=N.mix(skin, (.030, .010, .006), N.mix(n3, (.010, .009, .009), (.034, .030, .029))), rough=N.lerp(skin, .75, .55), metal=0.0, height=N.add(N.mul(v, .010), N.add(N.mul(skin, .006), N.mul(n3, .0008))), emit=em, power=5.0, round=0)
     return fn
 
 
@@ -6346,7 +6393,7 @@ def _holo(G):
     return fn
 
 
-NATURE = dict(holo=_holo, stem=lambda G: _wood(G, 2), concrete=_concrete, brick=_brick, plaster=_plaster, tile=_tile, wood=lambda G: _wood(G, 0), wood_z=lambda G: _wood(G, 2), wood_f=lambda G: _wood(G, 1), rusty=_rusty, rustbare=lambda G: _rusty({**G, "rustpaint": None}), rock=_rock, ice=_ice, soil=_soil, paper=_paper, photo=_photo, leaf=_leaf, darkglass=_darkglass, water=_water, lava=_lava, screen=_screen)
+NATURE = dict(holo=_holo, stem=lambda G: _wood(G, 2), concrete=_concrete, brick=_brick, plaster=_plaster, tile=_tile, wood=lambda G: _wood(G, 0), wood_z=lambda G: _wood(G, 2), wood_f=lambda G: _wood(G, 1), rusty=_rusty, rustbare=lambda G: _rusty({**G, "rustpaint": None}), rock=_rock, ice=_ice, soil=_soil, snow=lambda G: _drift(G, "snowc"), sand=lambda G: _drift(G, "sandc"), paper=_paper, photo=_photo, leaf=_leaf, darkglass=_darkglass, water=_water, lava=_lava, screen=_screen)
 
 
 def yard_materials(S, use=(), paints=None, lamps_=None, **colours):
@@ -6731,6 +6778,66 @@ def container(M, S, p=(0, 0, 0), yaw=0, mat="enamel", code="EBCU 417 209 3", swi
                 B(w_ + .33 * sx, .096, z - .055, .044, .020, .040, "brass", bev=.005, seg=2)
                 run(M, [D.q(w_ + (.33 + e) * sx, .096, z + o) for e, o in ((-.014, -.036), (-.014, -.006), (0, .004), (.014, -.006), (.014, -.036))], .004, "steel", 6, .006, bone=b)
         D.flat(M, S, .22 if s < 0 else lw - .24, -.004 + .022, hz * .30 + .12, .20, .13, "steel", lambda d: ([d.paint("decal", d.box(-.02 * K + .01 * K * (j % 2), (.045 - .015 * j) * K, (.13 - .02 * (j % 3)) * K, .005 * K), .8) for j in range(6)], d.bolts(.012 * K, .005 * K), d.scrapes(5, (.02 * K, .07 * K), (.001 * K, .002 * K))), .004, b, seed=seed)
+
+
+# ------------------------------------------------------------ heavy machines ---
+def crawler(M, x, f0, f1, h, w, shoe=.24, mats=("rusty", "gun", "steel"), wheels=5, bone=RT, lift=.0, slack=.05, missing=(), out=1):
+    """Tank track from f0 (back) to f1 (front), h high, w wide, centred on x: shoes, drive wheel, idler, road wheels, side frame."""
+    r = h / 2 - .06
+    a0, a1 = np.array((f0 + r, r + .06)), np.array((f1 - r, r + .06))
+    L = np.linalg.norm(a1 - a0)
+    arc = math.pi * r
+    total = 2 * L + 2 * arc
+    n = int(round(total / shoe))
+
+    def at_(s):
+        s %= total
+        if s < L:                                                             # along the ground, front to back
+            return np.array((f1 - r - s, .06)), np.array((-1.0, 0.0))
+        s -= L
+        if s < arc:
+            a = -math.pi / 2 - s / r
+            return a0 + r * np.array((math.cos(a), math.sin(a))), np.array((math.sin(a), -math.cos(a)))
+        s -= arc
+        if s < L:
+            t = s / L
+            return np.array((f0 + r + s, 2 * r + .06 - slack * math.sin(math.pi * t * 2) ** 2)), np.array((1.0, 0.0))
+        s -= L
+        a = math.pi / 2 - s / r
+        return a1 + r * np.array((math.cos(a), math.sin(a))), np.array((math.sin(a), -math.cos(a)))
+    for i in range(n):
+        if i in missing:
+            continue
+        p, t = at_(total * i / n)
+        nn = np.array((t[1], -t[0]))                                          # out of the loop
+        if (p - (a0 + a1) / 2) @ nn < 0:
+            nn = -nn
+        T, N_ = MUZZLE * t[0] + Z_ * t[1], MUZZLE * nn[0] + Z_ * nn[1]
+        c = g3(x, p[0], p[1])
+        box(M, (c, X_, T, N_), (w * K, (total / n - .022) * K, .045 * K), mats[0], bone, .008 * K, 1)
+        box(M, (c + N_ * .045 * K, X_, T, N_), (w * .96 * K, .035 * K, .060 * K), mats[0], bone, .008 * K, 1)
+        for s in (-1, 1):
+            box(M, (c - N_ * .045 * K + X_ * s * w * .16 * K, X_, T, N_), (.045 * K, .11 * K, .070 * K), mats[2], bone, .008 * K, 1)
+    for k, c in enumerate((a0, a1)):                                          # drive wheel with teeth, smooth idler
+        rr = r - .055
+        turnpart(M, [(0, -w * .40), (rr * .35, -w * .40), (rr * .42, -w * .30), (rr * .80, -w * .26), (rr * .98, -w * .30), (rr, -w * .24), (rr, -w * .08), (rr * .9, -w * .06), (rr * .9, w * .06), (rr, w * .08), (rr, w * .24), (rr * .98, w * .30), (rr * .80, w * .26), (rr * .42, w * .30), (rr * .35, w * .40), (0, w * .40)], (x, *c), X_, mats[1], 28, bone, caps=(False, False))
+        for i in range(8):
+            a = rad(45 * i)
+            turnpart(M, [(.028, 0), (.028, .016), (.016, .02), (0, .02)], (x + out * w * .26, c[0] + rr * .6 * math.cos(a), c[1] + rr * .6 * math.sin(a)), X_ * out, mats[2], 6, bone, caps=(False, False))
+        if k == 0:
+            for i in range(16):
+                a = rad(22.5 * i)
+                e, tt = MUZZLE * math.cos(a) + Z_ * math.sin(a), Z_ * math.cos(a) - MUZZLE * math.sin(a)
+                box(M, (g3(x, *c) + e * (rr + .02) * K, X_, tt, e), (w * .10 * K, .07 * K, .09 * K), mats[2], bone, .012 * K, 1)
+    for i in range(wheels):
+        c = (f0 + r + (f1 - f0 - 2 * r) * (i + .5) / wheels, .06 + .245 * h / 1.2)
+        q = .22 * h / 1.2
+        turnpart(M, [(0, -w * .42), (q * .5, -w * .42), (q * .6, -w * .36), (q, -w * .36), (q, -w * .10), (q * .8, -w * .07), (q * .8, w * .07), (q, w * .10), (q, w * .36), (q * .6, w * .36), (q * .5, w * .42), (0, w * .42)], (x, *c), X_, mats[1], 20, bone, caps=(False, False))
+    for i in range(2):
+        c = (f0 + r + (f1 - f0 - 2 * r) * (i + .5) / 2, h - .20)
+        turnpart(M, [(0, -w * .3), (.08, -w * .3), (.08, w * .3), (0, w * .3)], (x, *c), X_, mats[1], 14, bone, caps=(False, False))
+    cube(M, x, (f0 + f1) / 2, h * .53, w * .46, L * .98, h * .34, mats[1], .02, 1, bone=bone)
+    cube(M, x + out * w * .30, (f0 + f1) / 2, h * .60, w * .16, L * .86, h * .16, mats[0], .02, 1, bone=bone)
 
 
 # ============================================================================
