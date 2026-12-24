@@ -5555,7 +5555,8 @@ def tablet(M, S, p, yaw=0, w=.25, l=.18, title="STOCK", pitch=0, seed=0, bone=RT
 
 
 def spanner(M, p, L=.24, yaw=0, mat="steel", bone=RT, th=.007):
-    q = place(p, yaw)
+    q = p if callable(p) else place(p, yaw)
+    p = q(0, 0, 0)
     r = L * .085
     head = [(-L / 2 + r * 1.0, r * .95), (-L / 2 - r * .35, r * .80), (-L / 2 - r * .85, r * .42), (-L / 2 - r * .05, r * .36), (-L / 2 + r * .10, 0), (-L / 2 - r * .05, -r * .36), (-L / 2 - r * .85, -r * .42), (-L / 2 - r * .35, -r * .80), (-L / 2 + r * 1.0, -r * .95)]
     tail = [(L / 2 - r * .9, -r * .42), (L / 2 - r * .2, -r * .85), (L / 2 + r * .6, -r * .6), (L / 2 + r * .9, 0), (L / 2 + r * .6, r * .6), (L / 2 - r * .2, r * .85), (L / 2 - r * .9, r * .42)]
@@ -5567,14 +5568,14 @@ def spanner(M, p, L=.24, yaw=0, mat="steel", bone=RT, th=.007):
 
 
 def driver(M, p, L=.22, yaw=0, mat="red_", bone=RT, r=.014):
-    q = place(p, yaw)
+    q = p if callable(p) else place(p, yaw)
     o = q(-L / 2, 0, r)
     turnpart(M, [(0, 0), (r * .8, .001), (r, .006), (r * .92, L * .20), (r * 1.05, L * .30), (r * .70, L * .42), (r * .62, L * .45), (0, L * .45)], o, q.X, mat, 12, bone)
     turnpart(M, [(r * .24, L * .44), (r * .24, L * .94), (r * .34, L * .96), (r * .16, L)], o, q.X, "steel", 8, bone)
 
 
 def hammer(M, p, L=.32, yaw=0, grip="hose", bone=RT, pitch=0):
-    q = place(p, yaw, pitch)
+    q = p if callable(p) else place(p, yaw, pitch)
     grid_tube(M, rings_along([g3(*q(-L / 2 + L * k, 0, .016)) for k in np.linspace(0, 1, 6)], lambda i: [((.010 + .003 * (i < 2)) * math.cos(a) * K, (.016 + .003 * (i < 2)) * math.sin(a) * K) for a in np.linspace(0, 2 * math.pi, 10, endpoint=False)]), grip, bone)
     turnpart(M, [(0, -.062), (.014, -.060), (.016, -.050), (.016, -.034), (.011, -.028), (.015, -.016), (.015, .016), (.010, .024), (.013, .048), (.004, .078), (0, .078)], q(L / 2 - .006, 0, .016), np.cross(q.Z, q.X), "steel", 12, bone)
 
@@ -6084,7 +6085,7 @@ def _concrete(G):
         pore = N.mul(N.step(.16, .06, N.voronoi(115)), N.step(.50, .62, N.noise(14, 3)))
         col = N.mix(N.mul(pore, .6), col, k)
         if G["algae"]:                                                        # paint "glow": green slime and moss, "scuff": wet
-            gr = N.step(.22, .60, N.mul(c.glow, N.add(.45, N.noise(23, 7, .74, dist=.3))))
+            gr = N.step(.24, .80, N.mul(c.glow, N.add(.22, N.add(N.mul(.62, N.noise(23, 7, .74, dist=.3)), N.mul(.50, N.noise(1, 5, .66, N.coords((58, 58, 5))))))))
             col = N.mix(N.mul(gr, .92), col, N.mix(N.step(.30, .70, n2), *G["algae"]))
             col = N.mix(N.mul(c.scuff, .62), col, tuple(v * .28 for v in a))
         col, r = weather(N, c, col, N.add(.80, N.mul(N.sub(n2, .5), .25)), G)

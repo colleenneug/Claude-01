@@ -2189,7 +2189,7 @@ def invader(D, az, el, width, heading, seed=1, glow=20.0, samples=40, heart=90.0
 
 
 # ---------------------------------------------------------------- fire and smoke
-def plume(D, az, dist, height, r0, drift, colour, fire, seed=1, dense=1.0, haze=0.0, air_=(0, 0, 0), steps=26, spread=.26):
+def plume(D, az, dist, height, r0, drift, colour, fire, seed=1, dense=1.0, haze=0.0, air_=(0, 0, 0), steps=26, spread=.36):
     """A column of smoke: az degrees, dist and height in metres, drift: metres it has blown to the side at the top."""
     B, g = tile_balls(), np.random.default_rng(seed)
     b0 = toward(az, 0) * dist
@@ -2203,7 +2203,7 @@ def plume(D, az, dist, height, r0, drift, colour, fire, seed=1, dense=1.0, haze=
     def dens(px, py, pz, fine=True):
         k = np.clip(pz / height, 0, 1.2)
         lean = drift * k ** 1.35
-        wob = .30 * (r0 + spread * pz) * np.sin(pz / height * 9 + seed) + .16 * r0
+        wob = .16 * (r0 + spread * pz) * (np.sin(pz / height * 7 + seed) + .5 * np.sin(pz / height * 17 + seed * 2.3))
         cx, cy = b0[0] + side[0] * (lean + wob), b0[1] + side[1] * (lean + wob)
         r = r0 * (.75 + .25 * np.exp(-pz / (r0 * 2))) + spread * pz * (1 - .25 * k)
         d = np.hypot(px - cx, py - cy) / r
@@ -2211,8 +2211,8 @@ def plume(D, az, dist, height, r0, drift, colour, fire, seed=1, dense=1.0, haze=
         e = look(B, px * f + off[0], py * f + off[1], pz * f * .8 + off[2])
         if fine:
             e = .60 * e + .28 * look(B, px * f * 2.9 + off[1], py * f * 2.9, pz * f * 2.6) + .12 * look(B, px * f * 8.3, py * f * 8.3 + off[2], pz * f * 7.7)
-        v = 1.0 - d + (e - .50) * 1.75
-        return np.clip(v * 2.2, 0, 1) * (1 - sm(.70, 1.12, k + .25 * (e - .5))) * sm(-20, 30, pz)
+        v = 1.0 - d + (e - .50) * 2.5
+        return np.clip(v * 2.2, 0, 1) * (1 - sm(.38, 1.05, k + .45 * (e - .5))) ** 1.3 * sm(-20, 30, pz)
 
     def go(a, b):
         x, y, z = D.rays(a, b)
@@ -2240,7 +2240,7 @@ def plume(D, az, dist, height, r0, drift, colour, fire, seed=1, dense=1.0, haze=
             below = dens(q[0], q[1], np.maximum(q[2] - s_, 0), False) + dens(q[0], q[1], np.maximum(q[2] - 2.2 * s_, 0), False)
             above = dens(q[0], q[1], q[2] + s_, False) + .6 * dens(q[0] - side[0] * s_, q[1] - side[1] * s_, q[2] + s_ * .6, False)
             a_ = 1 - np.exp(-v[on] * dense * dt[on] / (r0 * .55 + .10 * height))
-            glow = np.exp(-q[2] / (height * .085)) + .20 * np.exp(-q[2] / (height * .55)) * np.exp(-below * .9)
+            glow = np.exp(-q[2] / (height * .055)) + .085 * np.exp(-q[2] / (height * .40)) * np.exp(-below * .9)
             lit = col * (.18 + .82 * np.exp(-above * 1.1))[:, None] + fire * glow[:, None]
             C[on] += (T[on] * a_)[:, None] * lit
             T[on] *= 1 - a_
@@ -2427,7 +2427,7 @@ def fleet(D):
     """Ships over the city: one enormous, some near, many far."""
     out = []
     sc = studio("Fleet")
-    e = warship(3.2, heart=11.0)
+    e = warship(3.2, heart=.85)
     w = bpy.data.worlds.new("Burning")
     w.use_nodes = True
     N = Nodes(w.node_tree)
@@ -2477,10 +2477,10 @@ def make():
            mask=lambda px, py: .55 + .45 * sm(200., 2200., np.hypot(px - 700, py - 1900)))
     log("smoke cloud")
     g = np.random.default_rng(12)
-    for i in range(24):                                                        # columns of smoke from the biggest fires
-        az = -180 + 360 * (i + g.uniform(.15, .85)) / 24
+    for i in range(20):                                                        # columns of smoke from the biggest fires
+        az = -180 + 360 * (i + g.uniform(.15, .85)) / 20
         d = 1700 + 6500 * g.uniform() ** 1.2
-        plume(D, az, d, g.uniform(800, 2600), 40 + 130 * g.uniform() ** 1.6, g.uniform(500, 2400), rgb(.0085, .0075, .0080), FIRE * (.35 + 1.5 * g.uniform() ** 1.8), 100 + i, 1.7, haze=min(.62, d / 9500), air_=FIRE * .075)
+        plume(D, az, d, g.uniform(1100, 3000), 55 + 170 * g.uniform() ** 1.6, g.uniform(500, 2400), rgb(.0085, .0075, .0080), FIRE * (.35 + 1.5 * g.uniform() ** 1.8), 100 + i, 1.7, haze=min(.62, d / 9500), air_=FIRE * .075)
     log("columns")
     n = 420                                                                    # sparks carried up
     v = np.stack([toward(g.uniform(-180, 180), abs(g.normal(0, 13)) - 1) for _ in range(n)])

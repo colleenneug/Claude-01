@@ -126,7 +126,7 @@ def debris(M, S):
 
 def build_alien_growth():
     bones = [(RT, None, (0, 0, 0), (0, 0, .5)), ("heart", RT, (HEART[0], .30, HEART[2]), (HEART[0], .60, HEART[2]))]
-    return build_place("Alien Growth", 2.0, {"growth_wall": lambda M, S: (human(M, S), debris(M, S)), "growth_body": lambda M, S: (growth(M, S), heart(M, S))}, bones, res=1300, use=("concrete", "rusty"), paints=CRADLE_PAINT, alien=dict(scale=1.1, gem=((.012, .008, .026), (.060, .032, .115), (.400, .270, .620), .40)),
+    return build_place("Alien Growth", 2.0, {"growth_wall": lambda M, S: (human(M, S), debris(M, S)), "growth_body": lambda M, S: (growth(M, S), heart(M, S))}, bones, res=1300, use=("concrete", "rusty"), paints=CRADLE_PAINT, alien=dict(scale=1.1, gem=((.012, .008, .026), (.060, .032, .115), (.330, .200, .620), .17)),
                        paint=((.40, .42, .41), (.31, .33, .32)), second=((.080, .115, .130), (.055, .082, .095)), mark=(.055, .058, .062), accent=((.54, .34, .03), (.42, .26, .02)), concrete=((.215, .212, .205), (.310, .305, .292), (.100, .097, .090)), wear=.010)
 
 

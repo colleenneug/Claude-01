@@ -93,9 +93,11 @@ def tankart(zone):
             y = d.y / d.t + .5
             n = noise2(d, .34, 5, .6) * .5
             f = np.maximum(1.25 - y / max(lo, .01) + n * .9, 1.25 - (1 - y) / max(hi, .01) + n * .9)
-            for _ in range(9):                                                # tongues running down with the cold
-                x, w, L = g(-.5, .5) * d.w, g(.05, .22) * K, g(.2, .75)
+            for _ in range(6):                                                # tongues running down with the cold
+                x, w, L = g(-.5, .5) * d.w, g(.05, .16) * K, g(.12, .42)
                 f = np.maximum(f, (1.1 - np.abs(d.x - x) / w * .7) * (y > 1 - L) * np.clip((y - 1 + L) * 4, 0, 1) * .95)
+            if i == 0:                                                        # kept clear so the crew can read it
+                f = f - 1.6 * np.clip(1.15 - np.maximum(np.abs(d.x) / (1.9 * K), np.abs(d.y - d.t * .10 + .15 * K) / (1.0 * K)), 0, .35) / .35
             d.m["trim"] = np.clip(f, 0, 1).astype(np.float32)
             for q in np.arange(-d.t / 2 + .5 * K, d.t / 2, 1.5 * K):          # weld lines round the tank
                 d.raise_(np.abs(d.y - q) - .012 * K, .0004, .001)
@@ -124,9 +126,9 @@ def body(M, S):
     gores(M, 3.34, 5.70, 8, bl, skirt, .07, seed=1)
     gores(M, 5.74, 6.52, 12, en, shellart(size=.06, hatch=0, vent=.3), .07, first=15, seed=2)
     # --- lower tank, inter-tank, upper tank
-    gores(M, 6.86, 9.72, 8, fz, tankart((.62, .10)), .035, .18, seed=3)
-    gores(M, 9.76, 12.60, 8, fz, tankart((.08, .55)), .035, .18, 22.5, seed=4)
-    gores(M, 14.66, 18.46, 8, fz, tankart((.30, .26)), .035, .18, seed=5)
+    gores(M, 6.86, 9.72, 8, fz, tankart((.36, .08)), .035, .18, seed=3)
+    gores(M, 9.76, 12.60, 8, fz, tankart((.08, .34)), .035, .18, 22.5, seed=4)
+    gores(M, 14.66, 18.46, 8, fz, tankart((.20, .18)), .035, .18, seed=5)
     for z in (6.69, 12.77, 14.49, 18.63):
         hoop(M, z, .13, .30, g)
         for a in range(0, 360, 10):

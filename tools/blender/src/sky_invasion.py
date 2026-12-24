@@ -32,7 +32,7 @@ def fleet(D):
     """Ships over the city: one enormous, some near, many far."""
     out = []
     sc = studio("Fleet")
-    e = warship(3.2, heart=11.0)
+    e = warship(3.2, heart=.85)
     w = bpy.data.worlds.new("Burning")
     w.use_nodes = True
     N = Nodes(w.node_tree)
@@ -82,10 +82,10 @@ def make():
            mask=lambda px, py: .55 + .45 * sm(200., 2200., np.hypot(px - 700, py - 1900)))
     log("smoke cloud")
     g = np.random.default_rng(12)
-    for i in range(24):                                                        # columns of smoke from the biggest fires
-        az = -180 + 360 * (i + g.uniform(.15, .85)) / 24
+    for i in range(20):                                                        # columns of smoke from the biggest fires
+        az = -180 + 360 * (i + g.uniform(.15, .85)) / 20
         d = 1700 + 6500 * g.uniform() ** 1.2
-        plume(D, az, d, g.uniform(800, 2600), 40 + 130 * g.uniform() ** 1.6, g.uniform(500, 2400), rgb(.0085, .0075, .0080), FIRE * (.35 + 1.5 * g.uniform() ** 1.8), 100 + i, 1.7, haze=min(.62, d / 9500), air_=FIRE * .075)
+        plume(D, az, d, g.uniform(1100, 3000), 55 + 170 * g.uniform() ** 1.6, g.uniform(500, 2400), rgb(.0085, .0075, .0080), FIRE * (.35 + 1.5 * g.uniform() ** 1.8), 100 + i, 1.7, haze=min(.62, d / 9500), air_=FIRE * .075)
     log("columns")
     n = 420                                                                    # sparks carried up
     v = np.stack([toward(g.uniform(-180, 180), abs(g.normal(0, 13)) - 1) for _ in range(n)])

@@ -375,6 +375,14 @@ def paint_face(F, lips, spec):
     if s["dirt"]:
         d = np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"]
         col = mixc(col, d * (1 - .7 * lip) * .62, (.040, .032, .027))
+    if s.get("ash"):                                                     # fine pale ash: caught on brow, nose and cheekbones, wiped thin round the eyes, streaked where sweat ran
+        up = .35 * f.blob(0, 5.6, 6.5, 2.6) + .55 * f.blob(4.3, -2.2, 2.4, 1.5) + .35 * f.blob(0, -1.6, 1.1, 2.6) + .40 * f.blob(0, -9.2, 2.6, 1.2) + .30
+        d = np.clip(.10 + (n0 - .44) * 2.6 + (n1 - .5) * 1.5 + (n2 - .5) * .9, 0, 1) * up
+        for x0, z1, z0, wd in s.get("tracks", ()):                       # tears or sweat washed a line through it
+            w_ = wd * (1 + .5 * (n1 - .5) * 2)
+            d = d * (1 - .85 * np.exp(-((f.x - x0 - .16 * np.sin(f.z * 1.3 + x0)) / w_) ** 2) * smooth(z0 - .6, z0 + .4, f.z) * smooth(z1 + .2, z1 - .2, f.z))
+        d = d * (1 - .75 * f.blob(3.1, .1, 1.7, 1.0)) * (1 - .55 * lip)
+        col = mixc(col, np.clip(d, 0, 1) * s["ash"], s.get("ash_colour", (.330, .310, .285)))
     # the wet inner edge of the lips lies in shade: no hard glint there
     seam = lip * np.exp(-(((f.z + 6.42) / .24) ** 2))
     shut = np.clip((.80 - F["shade"][..., 0]) / .45, 0, 1) * smooth(3.4, 2.9, f.a) * smooth(1.5, 1.0, np.abs(f.z + 6.4)) * face     # where the lips meet
@@ -555,6 +563,8 @@ def paint_body(F, nails, spec):
     if grime:
         k = (np.clip((n0 - .44) * 4 + (n1 - .5) * 1.6 + (n2 - .5), 0, 1) * min(1, grime * 1.5) + ridge * grime) * arm
         col = mixc(col, np.clip(k * (1 + .5 * max(0, grime - .5) * smooth(.62, .74, x)), 0, 1) * (.60 + .36 * max(0, grime - .62)), (.040, .032, .027))
+    if s.get("ash"):
+        col = mixc(col, np.clip((n0 - .44) * 2.4 + (n1 - .5) * 1.6 + (n2 - .5) * .9 + .12, 0, 1) * s["ash"] * .50, s.get("ash_colour", (.330, .310, .285)))
     if s["dirt"]:
         col = mixc(col, np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"] * (1 - arm) * .62, (.040, .032, .027))
     rough = .50 + .10 * (n1 - .5) + .18 * (n2 - .5) - .22 * nail
@@ -1498,6 +1508,12 @@ def fabric(C, weave=1.0, shine=0.0, quilt=0.0):
         col = N.mix(N.mul(thread, .8), col, C.get("thread", (.28, .28, .27)))
         col = N.mix(N.mul(fray_, .45), col, low_)
         col = N.mix(N.mul(rip, .92), col, (.008, .007, .007))
+        if C.get("ash"):                                                 # it has been falling on them all night: thick on what faces up, thin everywhere else
+            high = N.xyz(N.geo.outputs["Normal"])[2]
+            fall = N.step(.10, .95, N.add(high, N.mul(N.sub(N.noise(9, 6, .65), .5), 1.5)))
+            thin = N.step(.52, .74, N.noise(16, 6, .68))
+            ash_ = N.mul(N.mx(N.mul(fall, .78), N.mul(thin, .34)), C["ash"])
+            col = N.mix(N.mul(ash_, N.lerp(n2, .75, 1.0)), col, C.get("ashcol", (.300, .285, .262)))
         sx = N.xyz(N.n("ShaderNodeUVMap", uv_map="Detail").outputs[0])
         tw = N.math("SINE", N.add(N.mul(sx[0], 4096 * .9), N.mul(sx[1], 2600)))
         r = N.add(N.lerp(N.mul(wet, N.step(.35, .60, n2)), .90 - shine, .50), N.mul(N.sub(n2, .5), .12))

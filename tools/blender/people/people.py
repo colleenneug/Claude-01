@@ -46,6 +46,19 @@ PEOPLE = {
     "ranger_weave": dict(male=.55, age=.55, muscle=.60, weight=.46, race=(.33, .33, .34), face={}, unit={}),
     "field_plate": dict(male=.60, age=.55, muscle=.62, weight=.48, race=(.33, .33, .34), face={}, unit={}),
     "heavy_plate": dict(male=.80, age=.58, muscle=.88, weight=.58, race=(.33, .33, .34), face={}, unit={}),
+    # four people off the street, frightened and worn out
+    "survivor_1": dict(male=.22, age=.55, muscle=.46, weight=.44, race=(.62, .06, .32),
+                       face={"head-oval": .35, "cheek-bones-incr": .25, "eye-bag-incr": .40, "eye-scale-incr": .14, "nose-point-up": .10, "mouth-lowerlip-volume-incr": .15, "chin-width-decr": .15},
+                       unit={"eyebrows-#-inner-up": .72, "eyebrows-#-up": .16, "eye-#-opened-up": .38, "mouth-depression": .16, "mouth-part-later": .22, "nose-#-dilatation": .25, "neck-platysma": .20}),
+    "survivor_2": dict(male=1.0, age=.67, muscle=.55, weight=.70, race=(.05, .12, .83),
+                       face={"head-round": .20, "head-fat-incr": .12, "eye-bag-incr": .55, "nose-width1-incr": .20, "nose-hump-incr": .20, "chin-width-incr": .15, "cheek-volume-incr": .10},
+                       unit={"eyebrows-#-inner-up": .60, "eyebrows-left-up": .10, "eye-#-opened-up": .22, "mouth-depression": .22, "mouth-retraction": .10, "nose-#-dilatation": .15}),
+    "survivor_3": dict(male=.06, age=.83, muscle=.42, weight=.58, race=(0, .55, .45),
+                       face={"head-oval": .20, "cheek-bones-incr": .25, "eye-bag-incr": .55, "eye-eyefold-down": .15, "nose-width3-incr": .10, "neck-scale-horiz-decr": .10},
+                       unit={"eyebrows-#-inner-up": .70, "eye-#-opened-up": .30, "mouth-depression": .24, "mouth-compression": .12}),
+    "survivor_4": dict(male=.92, age=.56, muscle=.44, weight=.34, race=(.10, .22, .68),
+                       face={"head-triangular": .20, "cheek-bones-incr": .30, "cheek-volume-decr": .35, "eye-bag-incr": .45, "nose-scale-vert-incr": .12, "ear-wing-incr": .20, "chin-width-decr": .10},
+                       unit={"eyebrows-#-inner-up": .78, "eyebrows-#-up": .20, "eye-#-opened-up": .45, "mouth-part-later": .30, "mouth-retraction": .10, "nose-#-dilatation": .30, "neck-platysma": .30}),
 }
 # Faces of the people kit. They all share one skull, neck and pair of ears, so any hairstyle fits any of them.
 KIT_BASE = dict(male=.52, age=.56, muscle=.62, weight=.48, race=(.33, .33, .34), face={}, unit={})

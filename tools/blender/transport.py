@@ -5555,7 +5555,8 @@ def tablet(M, S, p, yaw=0, w=.25, l=.18, title="STOCK", pitch=0, seed=0, bone=RT
 
 
 def spanner(M, p, L=.24, yaw=0, mat="steel", bone=RT, th=.007):
-    q = place(p, yaw)
+    q = p if callable(p) else place(p, yaw)
+    p = q(0, 0, 0)
     r = L * .085
     head = [(-L / 2 + r * 1.0, r * .95), (-L / 2 - r * .35, r * .80), (-L / 2 - r * .85, r * .42), (-L / 2 - r * .05, r * .36), (-L / 2 + r * .10, 0), (-L / 2 - r * .05, -r * .36), (-L / 2 - r * .85, -r * .42), (-L / 2 - r * .35, -r * .80), (-L / 2 + r * 1.0, -r * .95)]
     tail = [(L / 2 - r * .9, -r * .42), (L / 2 - r * .2, -r * .85), (L / 2 + r * .6, -r * .6), (L / 2 + r * .9, 0), (L / 2 + r * .6, r * .6), (L / 2 - r * .2, r * .85), (L / 2 - r * .9, r * .42)]
@@ -5567,14 +5568,14 @@ def spanner(M, p, L=.24, yaw=0, mat="steel", bone=RT, th=.007):
 
 
 def driver(M, p, L=.22, yaw=0, mat="red_", bone=RT, r=.014):
-    q = place(p, yaw)
+    q = p if callable(p) else place(p, yaw)
     o = q(-L / 2, 0, r)
     turnpart(M, [(0, 0), (r * .8, .001), (r, .006), (r * .92, L * .20), (r * 1.05, L * .30), (r * .70, L * .42), (r * .62, L * .45), (0, L * .45)], o, q.X, mat, 12, bone)
     turnpart(M, [(r * .24, L * .44), (r * .24, L * .94), (r * .34, L * .96), (r * .16, L)], o, q.X, "steel", 8, bone)
 
 
 def hammer(M, p, L=.32, yaw=0, grip="hose", bone=RT, pitch=0):
-    q = place(p, yaw, pitch)
+    q = p if callable(p) else place(p, yaw, pitch)
     grid_tube(M, rings_along([g3(*q(-L / 2 + L * k, 0, .016)) for k in np.linspace(0, 1, 6)], lambda i: [((.010 + .003 * (i < 2)) * math.cos(a) * K, (.016 + .003 * (i < 2)) * math.sin(a) * K) for a in np.linspace(0, 2 * math.pi, 10, endpoint=False)]), grip, bone)
     turnpart(M, [(0, -.062), (.014, -.060), (.016, -.050), (.016, -.034), (.011, -.028), (.015, -.016), (.015, .016), (.010, .024), (.013, .048), (.004, .078), (0, .078)], q(L / 2 - .006, 0, .016), np.cross(q.Z, q.X), "steel", 12, bone)
 
@@ -6084,7 +6085,7 @@ def _concrete(G):
         pore = N.mul(N.step(.16, .06, N.voronoi(115)), N.step(.50, .62, N.noise(14, 3)))
         col = N.mix(N.mul(pore, .6), col, k)
         if G["algae"]:                                                        # paint "glow": green slime and moss, "scuff": wet
-            gr = N.step(.22, .60, N.mul(c.glow, N.add(.45, N.noise(23, 7, .74, dist=.3))))
+            gr = N.step(.24, .80, N.mul(c.glow, N.add(.22, N.add(N.mul(.62, N.noise(23, 7, .74, dist=.3)), N.mul(.50, N.noise(1, 5, .66, N.coords((58, 58, 5))))))))
             col = N.mix(N.mul(gr, .92), col, N.mix(N.step(.30, .70, n2), *G["algae"]))
             col = N.mix(N.mul(c.scuff, .62), col, tuple(v * .28 for v in a))
         col, r = weather(N, c, col, N.add(.80, N.mul(N.sub(n2, .5), .25)), G)
@@ -6645,9 +6646,11 @@ def tankart(zone):
             y = d.y / d.t + .5
             n = noise2(d, .34, 5, .6) * .5
             f = np.maximum(1.25 - y / max(lo, .01) + n * .9, 1.25 - (1 - y) / max(hi, .01) + n * .9)
-            for _ in range(9):                                                # tongues running down with the cold
-                x, w, L = g(-.5, .5) * d.w, g(.05, .22) * K, g(.2, .75)
+            for _ in range(6):                                                # tongues running down with the cold
+                x, w, L = g(-.5, .5) * d.w, g(.05, .16) * K, g(.12, .42)
                 f = np.maximum(f, (1.1 - np.abs(d.x - x) / w * .7) * (y > 1 - L) * np.clip((y - 1 + L) * 4, 0, 1) * .95)
+            if i == 0:                                                        # kept clear so the crew can read it
+                f = f - 1.6 * np.clip(1.15 - np.maximum(np.abs(d.x) / (1.9 * K), np.abs(d.y - d.t * .10 + .15 * K) / (1.0 * K)), 0, .35) / .35
             d.m["trim"] = np.clip(f, 0, 1).astype(np.float32)
             for q in np.arange(-d.t / 2 + .5 * K, d.t / 2, 1.5 * K):          # weld lines round the tank
                 d.raise_(np.abs(d.y - q) - .012 * K, .0004, .001)
@@ -6676,9 +6679,9 @@ def body(M, S):
     gores(M, 3.34, 5.70, 8, bl, skirt, .07, seed=1)
     gores(M, 5.74, 6.52, 12, en, shellart(size=.06, hatch=0, vent=.3), .07, first=15, seed=2)
     # --- lower tank, inter-tank, upper tank
-    gores(M, 6.86, 9.72, 8, fz, tankart((.62, .10)), .035, .18, seed=3)
-    gores(M, 9.76, 12.60, 8, fz, tankart((.08, .55)), .035, .18, 22.5, seed=4)
-    gores(M, 14.66, 18.46, 8, fz, tankart((.30, .26)), .035, .18, seed=5)
+    gores(M, 6.86, 9.72, 8, fz, tankart((.36, .08)), .035, .18, seed=3)
+    gores(M, 9.76, 12.60, 8, fz, tankart((.08, .34)), .035, .18, 22.5, seed=4)
+    gores(M, 14.66, 18.46, 8, fz, tankart((.20, .18)), .035, .18, seed=5)
     for z in (6.69, 12.77, 14.49, 18.63):
         hoop(M, z, .13, .30, g)
         for a in range(0, 360, 10):

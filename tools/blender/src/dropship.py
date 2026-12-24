@@ -103,7 +103,7 @@ def hull(M, S):
     slab(M, (-6.42, -4.30), 0, .045, en, H(stripe=[("accent", "y", -.86, .10)]))
     slab(M, (-4.28, -1.72), 0, .045, en, H(hatch=.3))
     slab(M, (-1.70, .62), 0, .045, bl, H(vent=.35, hatch=.1, soot=((.3, 0, .07),)))
-    slab(M, (.64, 2.90), 0, .045, en, H(extra=lambda d: chevron(-.52, -.25, .42, "decal")(d), words=[("07", -.05, -.20, .46 * K, 0, "decal", .20)]))
+    slab(M, (.64, 2.90), 0, .045, en, H(extra=lambda d: chevron(-.52, -.25, .42, "decal")(d)))
     slab(M, (2.92, 4.26), 0, .045, en, H(size=.08))
     # --- shoulders
     for a, b, m, k in ((-6.42, -4.30, en, {}), (-4.28, -1.90, en, dict(hatch=.3)), (-1.88, .40, bl, dict(vent=.3)), (.42, 3.02, en, dict(words=[("LIFT HERE", 0, .5, .050 * K, 0)])), (3.04, 4.26, en, dict(size=.08))):
@@ -331,9 +331,9 @@ def bay(M, S):
             f = f0 + .52 + i * .76
             if f > 1.1:
                 continue
-            q = place((s * 1.40, f, z0), 90 * s)                              # q's "front" looks at the wall
+            q = place((s * 1.40, f, z0), -90 * s)                              # q's "front" looks at the wall
             up = i in (3,) and s > 0
-            C = lambda x, y, z, w, l, h, m, bev=.02, seg=2, pitch=0: cube(M, *q(x, y, z), w, l, h, m, bev, seg, yaw=90 * s, pitch=pitch)
+            C = lambda x, y, z, w, l, h, m, bev=.02, seg=2, pitch=0: cube(M, *q(x, y, z), w, l, h, m, bev, seg, yaw=-90 * s, pitch=pitch)
             if up:
                 C(0, -.09, .62, .52, .09, .44, "leather", .035, 3)
             else:
@@ -348,7 +348,7 @@ def bay(M, S):
                 w = .03 * math.sin(i * 2.3 + x + s)
                 ends = [q(x * .10, -.10, 1.34), q(x * .13, -.13, 1.05), q(x * (.16 + w), -.14, .78), q(x * (.10 + w), -.30 if not up else -.16, .50), q(x * (.03 + w), -.46 if not up else -.17, .475 if not up else .40)]
                 strap_(M, ends, .040, "rubber")
-            cube(M, *q(.03, -.42 if not up else -.17, .49 if not up else .40), .07, .05, .025, st, .006, yaw=90 * s)
+            cube(M, *q(.03, -.42 if not up else -.17, .49 if not up else .40), .07, .05, .025, st, .006, yaw=-90 * s)
     # cargo net across the front of the bay, stowage, first aid, ammunition
     crate(M, S, (.55, 2.75, z0), .80, .62, .52, 6, "enamel", (("RATIONS", 0, .0, .09),), seed=4)
     crate(M, S, (.62, 2.78, z0 + .54), .66, .50, .36, -8, "blue", (("MED", 0, .0, .10),), seed=5)
@@ -414,11 +414,11 @@ def ramp(M, S):
         tread(d, np.abs(d.x) - .92 * K, .060 * K, .0012)
         for i in range(6):
             d.raise_(d.box(0, (-1.0 + i * .40) * K, 1.70 * K, .045 * K, 0, .01 * K), .0040, .002)
-        hazard(d, np.maximum(.94 * K - np.abs(d.x), np.abs(d.x) - 1.12 * K), .24 * K)
-        hazard(d, np.maximum(np.abs(d.y - 1.16 * K) - .10 * K, np.abs(d.x) - 1.12 * K), .24 * K)
         d.scuffs(8), d.scrapes(26, (.1 * K, .7 * K), (.002 * K, .008 * K)), d.scorch(.3 * K, .6 * K, .5 * K, .5, 0)
     face(M, S, h + (D * L / 2 + N * .035) * K, X_, D, 2.36 * K, L * K, "gun", top, .03 * K, bone="ramp", bev=.008 * K, step=.35 * K, lip=.02 * K)
     box(M, (h + (D * L / 2 - N * .03) * K, X_, D, N), (2.34 * K, (L - .02) * K, .13 * K), dk, "ramp", .015 * K, 2)
+    for x, l, w, ln in ((-1.03, L / 2 - .10, .22, L - .30), (1.03, L / 2 - .10, .22, L - .30), (0, L - .13, 2.30, .24)):      # painted edges: this is where feet slip
+        face(M, S, h + (X_ * x + D * l + N * .066) * K, X_, D, w * K, ln * K, "enamel", lambda d: (hazard(d, d.rim * 0 - 1, .26), d.scuffs(9), d.scrapes(14, (.05 * K, .3 * K), (.002 * K, .007 * K))), .008 * K, bone="ramp", bev=.003 * K, step=.35 * K, lip=.01 * K)
     face(M, S, h + (D * L / 2 - N * .095) * K, -X_, D, 2.36 * K, L * K, "enamel", plating(.10, wear=1.3, soot=((0, .5, .10),), extra=lambda d: (chevron(0, 0, .42, "decal")(d), hazard(d, np.abs(d.y + 1.18 * K) - .07 * K, .24 * K))), .03 * K, bone="ramp", bev=.010 * K, step=.35 * K, lip=.02 * K)
     for s in (-1, 1):
         beam(M, q(s * 1.19, 0, -.02), q(s * 1.19, L, -.02), .08, .20, g, "box", up=N, bev=.015, bone="ramp")
