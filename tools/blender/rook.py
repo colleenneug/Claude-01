@@ -649,6 +649,7 @@ def tube(M, pts, r, mat, bone, seg=10, n=None, ribs=0, rib_depth=0.18, mirror=Fa
 
 def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), ref=(0, 0, 1), wear=True, caps=(True, True)):
     """Turned part. prof: [(radius, height), ...] from base to tip."""
+    caps = (caps[0] or 0 < prof[0][0] < .00105, caps[1] or 0 < prof[-1][0] < .00105)       # a pin-prick in the middle is never meant to stay open
     o, ax = np.asarray(origin, float), unit(axis)
     ref = vec(*ref)
     if abs(np.dot(ref, ax)) > 0.95:
@@ -6591,8 +6592,8 @@ def cap(D, mat, turned=False, gap=.012, badge=None, under=None):
     pk = Net(rows, us, lambda t, u: K.C(0, 0) - vec(0, 0, .5), False)
     plate(M, pk, (0, 1), (-62, 62), -.001, .0036, mat, H, bev=.0016, step=.013, lip=.004, back=True, art=lambda d: [d.stitch(np.abs(d.rim - .0045 - .0065 * k), d.arc, pitch=.0046, r=.0005) for k in range(5)])
     if turned:                                                           # size strap below the half-moon gap
-        surf_strap(M, K, [(17, -26 + 6.5 * k) for k in range(9)], -.0035, .017, .0024, mat, H, 14)
-        box(M, on(K, 17, 9, .0005), (.016, .020, .0030), "brass", H, .0010, 1)
+        surf_strap(M, K, [(17 + 3.2 * (k / 8) ** 2, 6.5 * k) for k in range(-8, 9)], -.0018, .017, .0024, mat, H, 28)      # both ends run up under the edge
+        box(M, on(K, 17, 9, .0022), (.016, .020, .0030), "brass", H, .0010, 1)
     elif badge:
         badge(K)
     return K

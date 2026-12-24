@@ -258,9 +258,9 @@ def street(M, S):
     bricks_loose(M, 60, pile, 5)
     bricks_loose(M, 26, lambda g: (g.uniform(-3.6, 3.6), g.uniform(.2, 1.8), .045), 9)
     scatter(M, 24, lambda g: (g.uniform(-3.8, 3.8), g.uniform(.1, 1.9), .02), (.03, .10), ("concrete", "brick"), 11)
-    slabpiece(M, (2.55, .85, .72), 1.3, .95, .16, "concrete", 3, 25, 24, -14, 8, rebar=5)
-    slabpiece(M, (3.35, .55, .95), .95, .70, .15, "concrete", 8, -40, -30, 20, 7, rebar=4)
-    slabpiece(M, (1.75, 1.25, .22), .80, .60, .13, "concrete", 12, 60, 10, 12, 7, rebar=3)
+    bigslab(M, (2.55, .85, .72), 1.3, .95, .16, 3, 25, 24, -14, 8, rebar=5)
+    bigslab(M, (3.35, .55, .95), .95, .70, .15, 8, -40, -30, 20, 7, rebar=4)
+    bigslab(M, (1.75, 1.25, .22), .80, .60, .13, 12, 60, 10, 12, 7, rebar=3)
     for a, b in (((3.2, 1.35, .15), (2.2, .35, 1.55)), ((3.75, .9, .1), (3.45, .2, 1.95))):
         beam(M, a, b, .10, .16, "wood_f", "box", bev=.008)
     # drainpipe, box, dish, cables

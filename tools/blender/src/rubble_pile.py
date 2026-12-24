@@ -28,7 +28,7 @@ def mound(M, S):
         return x, f, heap(x, f) + lift
     # the big slabs, leaning on each other
     for i, (x, f, w, l, t, yaw, pitch, roll, n, bars) in enumerate(((-.55, .15, 1.85, 1.30, .19, 18, 24, -16, 9, 7), (.75, -.25, 1.55, 1.25, .18, -34, -18, 27, 8, 6), (.05, -.75, 1.35, 1.0, .19, 64, -30, -8, 8, 5), (1.25, .55, .95, .75, .16, 12, 30, 12, 7, 4), (-1.35, -.35, .95, .80, .17, -52, -12, -28, 7, 4), (-.05, .85, .80, .60, .15, 40, 38, 6, 7, 3))):
-        slabpiece(M, (x, f, heap(x, f) + .16), w, l, t, "concrete", 21 + i, yaw, pitch, roll, n, rebar=bars)
+        bigslab(M, (x, f, heap(x, f) + .16), w, l, t, 21 + i, yaw, pitch, roll, n, rebar=bars)
     # floor tiles still stuck to the largest slab
     q = place((-.55, .15, heap(-.55, .15) + .16), 18, 24, -16)
     for i in range(6):
@@ -113,7 +113,7 @@ def lamp_post(M, S):
 def build_rubble_pile():
     paints = {**CRADLE_PAINT, "white_": ((.50, .48, .42), (.38, .36, .31)), "lampglass": ((.42, .44, .42), (.30, .32, .31))}
     return build_place("Rubble Pile", 2.1, {"rubble_heap": mound, "rubble_lamp": lamp_post}, res=1100, use=("concrete", "brick", "rusty", "soil", "wood", "wood_f"), paints=paints, glass=((.50, .56, .55), .30),
-                       paint=((.42, .43, .42), (.33, .34, .33)), second=((.095, .115, .120), (.065, .080, .085)), mark=(.05, .05, .055), dusty=.30, dustcol=(.30, .27, .22), wear=.008, concrete=((.185, .178, .162), (.270, .260, .240), (.085, .078, .068)), dirt=(.052, .044, .035), walls=dict(tile_=((.120, .150, .155), (.085, .110, .115), (.05, .05, .05)), wall_p=((.40, .37, .28), (.33, .30, .23), (.2, .18, .15))), soil=((.105, .090, .072), (.190, .168, .138), (.055, .047, .038)))
+                       paint=((.42, .43, .42), (.33, .34, .33)), second=((.095, .115, .120), (.065, .080, .085)), mark=(.05, .05, .055), dusty=.30, dustcol=(.30, .27, .22), wear=.008, cracks=1.6, concrete=((.185, .178, .162), (.270, .260, .240), (.085, .078, .068)), dirt=(.052, .044, .035), walls=dict(tile_=((.120, .150, .155), (.085, .110, .115), (.05, .05, .05)), wall_p=((.40, .37, .28), (.33, .30, .23), (.2, .18, .15))), soil=((.105, .090, .072), (.190, .168, .138), (.055, .047, .038)))
 
 
 if __name__ == "__main__":

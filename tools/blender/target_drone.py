@@ -649,6 +649,7 @@ def tube(M, pts, r, mat, bone, seg=10, n=None, ribs=0, rib_depth=0.18, mirror=Fa
 
 def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), ref=(0, 0, 1), wear=True, caps=(True, True)):
     """Turned part. prof: [(radius, height), ...] from base to tip."""
+    caps = (caps[0] or 0 < prof[0][0] < .00105, caps[1] or 0 < prof[-1][0] < .00105)       # a pin-prick in the middle is never meant to stay open
     o, ax = np.asarray(origin, float), unit(axis)
     ref = vec(*ref)
     if abs(np.dot(ref, ax)) > 0.95:

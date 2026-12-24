@@ -649,6 +649,7 @@ def tube(M, pts, r, mat, bone, seg=10, n=None, ribs=0, rib_depth=0.18, mirror=Fa
 
 def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), ref=(0, 0, 1), wear=True, caps=(True, True)):
     """Turned part. prof: [(radius, height), ...] from base to tip."""
+    caps = (caps[0] or 0 < prof[0][0] < .00105, caps[1] or 0 < prof[-1][0] < .00105)       # a pin-prick in the middle is never meant to stay open
     o, ax = np.asarray(origin, float), unit(axis)
     ref = vec(*ref)
     if abs(np.dot(ref, ax)) > 0.95:
@@ -5246,6 +5247,81 @@ def slabpiece(M, p, w, l, t, mat, seed=1, yaw=0, pitch=0, roll=0, n=9, bone=RT, 
         grid_tube(M, rings_along(fillet(Q, .12 * K), lambda i: [(math.cos(k) * .009 * K, math.sin(k) * .009 * K) for k in np.linspace(0, 2 * math.pi, 6, endpoint=False)]), bar, bone)
 
 
+def bigslab(M, p, w, l, t, seed=1, yaw=0, pitch=0, roll=0, n=9, bone=RT, rebar=0, mat="concrete", bar="rusty", sag=.03):
+    """Large piece of a concrete floor: torn edges full of gravel, spalled faces, a slight sag and its steel mesh sticking out."""
+    g = np.random.default_rng(seed)
+    X, F, Z = turn(yaw, pitch, roll)
+    o = g3(*p)
+    P = np.array(shape2d(g, n, w, l))
+    A = np.concatenate([P, P[:1]])
+    d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(A, axis=0), axis=1))])
+    m = max(30, int(d[-1] / .058))
+    at_ = np.linspace(0, d[-1], m, endpoint=False)
+    Q = np.stack([np.interp(at_, d, A[:, i]) for i in (0, 1)], 1)
+    T = np.roll(Q, -1, 0) - np.roll(Q, 1, 0)
+    T /= np.linalg.norm(T, axis=1, keepdims=True)
+    N_ = np.stack([T[:, 1], -T[:, 0]], 1)                                      # outwards (the outline runs anticlockwise)
+    ns = lambda x, y, z, f, k: vnoise(np.stack([x * f, y * f, np.broadcast_to(z, x.shape) * f + seed * 3.7], -1), k)
+    Q = Q + N_ * (.030 * ns(Q[:, 0], Q[:, 1], 0.0, 9, 1) + .016 * ns(Q[:, 0], Q[:, 1], 0.0, 23, 2))[:, None]
+    c = Q.mean(0)
+    Q = Q[np.argsort(np.arctan2(Q[:, 1] - c[1], Q[:, 0] - c[0]))]              # never folds back over itself
+    for _ in range(2):
+        Q = .7 * Q + .15 * (np.roll(Q, 1, 0) + np.roll(Q, -1, 0))
+    N_ = (Q - c) / np.linalg.norm(Q - c, axis=1, keepdims=True)                # every ring moves along the same spokes: nothing can cross
+    rows, wear = [], []
+    ks = (0, .14, .34, .56, .78, .90, 1)
+    side_ = []
+    for k in ks:
+        z = np.full(m, -t / 2 + t * k)
+        off = -.016 * (k in (0, 1)) + (.020 * ns(Q[:, 0], Q[:, 1], z, 13, 7) + .013 * ns(Q[:, 0], Q[:, 1], z, 31, 8) - .10 * t * (k - .5) * (1 if seed % 2 else -1))
+        q = Q + N_ * off[:, None]
+        side_.append(np.stack([q[:, 0], q[:, 1], z - .006 * (k in (0, 1)) * np.sign(k - .5) * (1 + ns(Q[:, 0], Q[:, 1], z, 19, 9))], 1))
+
+    def face_(s, up):
+        q = c + (side_[-1 if up > 0 else 0][:, :2] - c) * s
+        k = ns(q[:, 0], q[:, 1], up * 5.0, 3.1, 4) + .35 * ns(q[:, 0], q[:, 1], up * 5.0, 11, 5)
+        gone = smooth(.20, .34, k)
+        z = up * (t / 2 + .004 * ns(q[:, 0], q[:, 1], up, 6, 6) - .017 * gone)
+        rows.append(np.stack([q[:, 0], q[:, 1], z], 1))
+        wear.append(np.maximum(gone, 1.0 if s > .995 else 0))
+    inner = (.12, .34, .55, .74, .89)
+    for s in inner + (.965,):
+        face_(s, -1)
+    rows += side_
+    wear += [np.ones(m)] * len(ks)
+    for s in (.965,) + inner[::-1]:
+        face_(s, 1)
+    R = np.concatenate(rows + [np.array([[c[0], c[1], -t / 2], [c[0], c[1], t / 2]])])
+    R[:, 2] -= sag * (R[:, 0] / (w / 2)) ** 2
+    V = o + (R[:, :1] * X + R[:, 1:2] * F + R[:, 2:] * Z) * K
+    W = np.concatenate(wear + [np.zeros(2)])
+    B, f, uv = len(rows), [], []
+    arc = np.append(at_, d[-1]) * K
+    for j in range(B - 1):
+        side = len(inner) < j < B - len(inner) - 2
+        for i in range(m):
+            b = (i + 1) % m
+            q = [j * m + i, j * m + b, (j + 1) * m + b, (j + 1) * m + i]
+            f.append(q)
+            uv.append([(arc[i], R[q[0], 2] * K), (arc[i + 1], R[q[1], 2] * K), (arc[i + 1], R[q[2], 2] * K), (arc[i], R[q[3], 2] * K)] if side else [(R[v, 0] * K, R[v, 1] * K) for v in q])
+    for i in range(m):
+        b = (i + 1) % m
+        for q in ([b, i, B * m], [(B - 1) * m + i, (B - 1) * m + b, B * m + 1]):
+            f.append(q)
+            uv.append([(R[v, 0] * K, R[v, 1] * K) for v in q])
+    if np.dot(np.cross(X, F), Z) < 0:
+        f, uv = [q[::-1] for q in f], [q[::-1] for q in uv]
+    M.add(V, f, uv, mat, bone, wear=W)
+    for i in range(rebar):                                                     # the mesh: bars side by side, torn off at different lengths
+        s = 1 if i % 2 else -1
+        b = (-.36 + .72 * (i // 2 + g.uniform(.3, .7)) / max(1, (rebar + 1) // 2)) * l
+        e = Q[np.argmin(np.abs(Q[:, 1] - b) + 9 * (Q[:, 0] * s < .1 * w))]
+        L = g.uniform(.16, .62)
+        pt = lambda a, bb, z: o + (X * a + F * bb + Z * (z - sag * (min(abs(a), w / 2) / (w / 2)) ** 2)) * K
+        q = [pt(e[0] - s * .10, e[1], 0), pt(e[0] + s * L * .45, e[1] + g.uniform(-.02, .02), g.uniform(-.02, .02)), pt(e[0] + s * L * g.uniform(.6, .95), e[1] + g.uniform(-.3, .3) * L, g.uniform(-.55, .45) * L)]
+        grid_tube(M, rings_along(fillet(q, .10 * K), lambda i: [(math.cos(k) * .009 * K, math.sin(k) * .009 * K) for k in np.linspace(0, 2 * math.pi, 6, endpoint=False)]), bar, bone)
+
+
 def scatter(M, n, where, sizes, mats, seed=1, flat=.55, planes=8, cuts=2, bone=RT):
     """Loose pieces. where(g) -> (x, f, z); sizes (small, big)."""
     g = np.random.default_rng(seed)
@@ -6144,7 +6220,7 @@ class _Ch:
 YARD = dict(SHIP_PAINT, dust=0.0, dirt=(.070, .058, .045), dustcol=(.30, .26, .21), dusty=0.0,
             concrete=((.235, .228, .212), (.330, .320, .298), (.120, .112, .098)), brickc=((.235, .070, .036), (.390, .155, .085), (.115, .042, .028)), mortar=(.36, .34, .30),
             plaster=((.60, .58, .53), (.50, .48, .43)), woodc=((.155, .078, .034), (.310, .175, .085), (.070, .034, .016)), rustc=((.075, .030, .014), (.230, .085, .026), (.360, .160, .055)), rustpaint=None,
-            facet=.42, rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, varnish=None, algae=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
+            facet=.42, rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, varnish=None, algae=None, cracks=0, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
             leaf=((.030, .065, .014), (.085, .130, .030)), paper=((.62, .59, .50), (.50, .46, .37)), tilec=((.50, .53, .50), (.62, .64, .60)), grout=(.16, .15, .13), cloths={}, walls={}, waterc=(.010, .018, .020), snowc=((.70, .77, .84), (.88, .91, .94), (.36, .50, .64)), sandc=((.42, .22, .105), (.56, .32, .165), (.24, .110, .050)), screen=((.02, .60, .85), (1.0, .42, .08)))
 
 
@@ -6195,6 +6271,9 @@ def _concrete(G):
         e = N.mx(N.mul(N.mx(c.cvx, N.attr("wear")), N.step(.36, .58, n2)), c.thread)
         col = N.mix(N.mul(e, .85), col, N.mix(N.step(.12, .45, peb), (.40, .37, .32), (.17, .155, .14)))
         pore = N.mul(N.step(.16, .06, N.voronoi(115)), N.step(.50, .62, N.noise(14, 3)))
+        if G["cracks"]:                                                       # a few long wandering cracks
+            line = N.math("ABSOLUTE", N.sub(N.noise(G["cracks"], 6, .62, dist=.5), .5))
+            pore = N.mx(pore, N.mul(N.step(.0105, .0025, line), N.step(.44, .54, N.noise(G["cracks"] * .8, 2))))
         col = N.mix(N.mul(pore, .6), col, k)
         if G["algae"]:                                                        # paint "glow": green slime and moss, "scuff": wet
             gr = N.step(.24, .80, N.mul(c.glow, N.add(.22, N.add(N.mul(.62, N.noise(23, 7, .74, dist=.3)), N.mul(.50, N.noise(1, 5, .66, N.coords((58, 58, 5))))))))
@@ -6927,9 +7006,9 @@ def street(M, S):
     bricks_loose(M, 60, pile, 5)
     bricks_loose(M, 26, lambda g: (g.uniform(-3.6, 3.6), g.uniform(.2, 1.8), .045), 9)
     scatter(M, 24, lambda g: (g.uniform(-3.8, 3.8), g.uniform(.1, 1.9), .02), (.03, .10), ("concrete", "brick"), 11)
-    slabpiece(M, (2.55, .85, .72), 1.3, .95, .16, "concrete", 3, 25, 24, -14, 8, rebar=5)
-    slabpiece(M, (3.35, .55, .95), .95, .70, .15, "concrete", 8, -40, -30, 20, 7, rebar=4)
-    slabpiece(M, (1.75, 1.25, .22), .80, .60, .13, "concrete", 12, 60, 10, 12, 7, rebar=3)
+    bigslab(M, (2.55, .85, .72), 1.3, .95, .16, 3, 25, 24, -14, 8, rebar=5)
+    bigslab(M, (3.35, .55, .95), .95, .70, .15, 8, -40, -30, 20, 7, rebar=4)
+    bigslab(M, (1.75, 1.25, .22), .80, .60, .13, 12, 60, 10, 12, 7, rebar=3)
     for a, b in (((3.2, 1.35, .15), (2.2, .35, 1.55)), ((3.75, .9, .1), (3.45, .2, 1.95))):
         beam(M, a, b, .10, .16, "wood_f", "box", bev=.008)
     # drainpipe, box, dish, cables
