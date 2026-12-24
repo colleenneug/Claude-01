@@ -1372,6 +1372,7 @@ def finish(R, out_dir, tex):
         cutout = name.endswith(("cape", "tabard", "cloth"))
         reach = R.get("reach", {}).get(name) or ((.006, .018) if cutout else (.008, .024))
         m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=reach, folds=R.get("folds", ())), R.get("power", {}).get(name, 5.0), cutout)
+        m.use_backface_culling = name in R.get("solid", ())                   # closed skins that need no inside
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()

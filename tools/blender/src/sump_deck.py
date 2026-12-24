@@ -359,7 +359,7 @@ def water_(S):
 def build_sump_deck():
     b = lambda n, p, d=(0, 0, .3): (n, RT, tuple(p), tuple(np.array(p) + d))
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), b("beacon_1", (-3.86, 2.80, 2.80)), b("beacon_2", (0, BACK_ + .24, 3.67)), b("beacon_3", (3.86, 2.80, 2.80)), b("fan", (2.70, .55, 1.18)), b("wheel", (.88, .03, 1.78))]
-    return build_place("Flooded Lower Deck", 4.6, {"sump_shell": lambda M, S: (shell_(M, S), catwalk(M, S)), "sump_pumps": lambda M, S: (pump_flat(M, S), pump_tall(M, S), pipes(M, S), loose(M, S), leaks(M, S), water_(S))}, bones, glass=((.006, .016, .015), .80), res=760, use=("concrete", "wood", "rusty", "darkglass"),
+    return build_place("Flooded Lower Deck", 4.6, {"sump_shell": lambda M, S: (shell_(M, S), catwalk(M, S)), "sump_pumps": lambda M, S: (pump_flat(M, S), pump_tall(M, S), pipes(M, S), loose(M, S), leaks(M, S), water_(S))}, bones, glass=((.006, .016, .015), .80, .16), res=760, use=("concrete", "wood", "rusty", "darkglass"),
                        paints={**CRADLE_PAINT, "teal_": ((.075, .215, .200), (.050, .155, .148)), "rust_": ((.300, .130, .060), (.200, .085, .040)), "white_": ((.62, .61, .57), (.50, .49, .45)), "brass_": ((.50, .35, .12), (.38, .26, .08)), "copper_": ((.42, .20, .10), (.30, .14, .07))},
                        walls={"foam_": ((.56, .66, .66), (.40, .50, .51), (.8, .85, .85)), "slime_": ((.030, .060, .018), (.055, .090, .030), (.05, .09, .03))}, algae=((.030, .052, .016), (.075, .105, .032)),
                        accent=((.56, .040, .022), (.44, .028, .016)), concrete=((.150, .148, .140), (.225, .220, .206), (.066, .064, .058)), dusty=.10, dirt=(.050, .044, .034), paint=((.085, .130, .175), (.060, .095, .130)))

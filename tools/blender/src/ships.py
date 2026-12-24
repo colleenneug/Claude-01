@@ -256,7 +256,7 @@ def glass_skin(grids, tint, name="CanopyGlass"):
     m.use_nodes = True
     b = m.node_tree.nodes["Principled BSDF"]
     b.inputs["Base Color"].default_value = (*tint[0], 1)
-    b.inputs["Roughness"].default_value = .04
+    b.inputs["Roughness"].default_value = tint[2] if len(tint) > 2 else .04
     b.inputs["Alpha"].default_value = tint[1]
     if hasattr(m, "blend_method"):
         m.blend_method = "BLEND"

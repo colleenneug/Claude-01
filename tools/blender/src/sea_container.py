@@ -62,8 +62,10 @@ def bag_(M, x, f, z, yaw, seed):
 def build_sea_container():
     paints = {"red_": CRADLE_PAINT["red_"], "yellow_": CRADLE_PAINT["yellow_"], "green_": ((.110, .170, .085), (.075, .120, .060)), "brass": ((.42, .31, .12), (.32, .22, .08))}
     bones = [(RT, None, (0, 0, 0), (0, 0, .5)), ("door_r", RT, (3.02, 1.10, .2), (3.02, 1.10, 1.2)), ("door_l", RT, (3.02, -1.10, .2), (3.02, -1.10, 1.2))]
-    return build_place("Shipping Container", 3.05, {"container_walls": outside, "container_frame": frame, "container_cargo": cargo}, bones, res=1150, use=("wood", "wood_f", "paper"), paints=paints,
+    R = build_place("Shipping Container", 3.05, {"container_walls": outside, "container_frame": frame, "container_cargo": cargo}, bones, res=1150, use=("wood", "wood_f", "paper"), paints=paints,
                        cloths=dict(sack=((.300, .245, .160), (.400, .335, .230))), paint=((.335, .095, .050), (.250, .068, .038)), second=((.060, .135, .200), (.042, .095, .150)), mark=(.60, .57, .50), aged=(.44, .20, .13), dusty=.15, dustcol=(.33, .31, .27), wear=.012)
+    R["solid"] = ("container_walls",)
+    return R
 
 
 if __name__ == "__main__":

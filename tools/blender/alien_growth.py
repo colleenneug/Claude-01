@@ -3486,6 +3486,7 @@ def finish(R, out_dir, tex):
         cutout = name.endswith(("cape", "tabard", "cloth"))
         reach = R.get("reach", {}).get(name) or ((.006, .018) if cutout else (.008, .024))
         m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=reach, folds=R.get("folds", ())), R.get("power", {}).get(name, 5.0), cutout)
+        m.use_backface_culling = name in R.get("solid", ())                   # closed skins that need no inside
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()
@@ -5218,7 +5219,7 @@ def glass_skin(grids, tint, name="CanopyGlass"):
     m.use_nodes = True
     b = m.node_tree.nodes["Principled BSDF"]
     b.inputs["Base Color"].default_value = (*tint[0], 1)
-    b.inputs["Roughness"].default_value = .04
+    b.inputs["Roughness"].default_value = tint[2] if len(tint) > 2 else .04
     b.inputs["Alpha"].default_value = tint[1]
     if hasattr(m, "blend_method"):
         m.blend_method = "BLEND"

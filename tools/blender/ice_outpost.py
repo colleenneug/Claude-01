@@ -3486,6 +3486,7 @@ def finish(R, out_dir, tex):
         cutout = name.endswith(("cape", "tabard", "cloth"))
         reach = R.get("reach", {}).get(name) or ((.006, .018) if cutout else (.008, .024))
         m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=reach, folds=R.get("folds", ())), R.get("power", {}).get(name, 5.0), cutout)
+        m.use_backface_culling = name in R.get("solid", ())                   # closed skins that need no inside
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()
@@ -4689,7 +4690,7 @@ def glass_skin(grids, tint, name="CanopyGlass"):
     m.use_nodes = True
     b = m.node_tree.nodes["Principled BSDF"]
     b.inputs["Base Color"].default_value = (*tint[0], 1)
-    b.inputs["Roughness"].default_value = .04
+    b.inputs["Roughness"].default_value = tint[2] if len(tint) > 2 else .04
     b.inputs["Alpha"].default_value = tint[1]
     if hasattr(m, "blend_method"):
         m.blend_method = "BLEND"
@@ -6835,7 +6836,7 @@ def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, bl
             for a, o, tz, joint in cols:
                 z = z0 + dz
                 s = out(a, z0 + h / 2) + (out(a, z) - out(a, z0 + h / 2)) * .75 + o + .4 * swing * h * math.sin(math.pi * min(1, max(0, dz / h))) * .5
-                q = (min(s - .02, s * 0 - depth) if kind == 0 else s - depth * .45 if kind == 1 else s - c * .8 if kind == 2 else s)
+                q = (min(s - .02, s * 0 - depth) if kind == 0 else max(s - depth * .45, min(s, -depth) + .02) if kind == 1 else s - c * .8 if kind == 2 else s)
                 V.append((a, q, z + warp(a) + float(np.clip(tz, -.3 * h, .3 * h)) * (kind > 1)))
                 wear.append(1.0 if kind == 2 or (kind == 3 and (dz <= c * 1.01 or dz >= h - c * 1.01)) else .6 if joint and kind == 3 else 0.0)
         V = np.array(V)
@@ -6869,6 +6870,10 @@ def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, bl
                 for i in range(R // 2):
                     q = [i * W + j, (i + 1) * W + j, (R - 2 - i) * W + j, (R - 1 - i) * W + j]
                     if len(set(q)) == 4 and i + 1 < R - 2 - i:
+                        F.append(q[::-1] if j else q)
+                        uv.append([(P[v][0] + P[v][1], P[v][2]) for v in F[-1]])
+                    elif i + 1 == R - 2 - i:                                  # an odd number of rows leaves a corner in the middle
+                        q = q[:3]
                         F.append(q[::-1] if j else q)
                         uv.append([(P[v][0] + P[v][1], P[v][2]) for v in F[-1]])
         M.add(P, F, uv, mat, bone, wear)
