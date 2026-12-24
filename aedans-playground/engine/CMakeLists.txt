@@ -13,6 +13,7 @@ add_library(playground_engine STATIC
   src/EnvironmentAsset.cpp
   src/Physics.cpp
   src/SceneSerializer.cpp
+  src/Animation.cpp
   src/Gltf.cpp
   src/GltfImplementation.cpp
   src/Particles.cpp

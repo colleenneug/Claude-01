@@ -38,7 +38,13 @@
 //                 coordinates (per-triangle, averaged per vertex: close to,
 //                 but not exactly, the MikkTSpace tangents of the spec);
 //    no indices   0, 1, 2, ...;  no texture coordinates: (0, 0).
-//  NOT SUPPORTED (yet): skins, morph targets, animation, cameras, lights,
+//  SKINS AND ANIMATION (engine/Animation.h): every node is kept as the
+//    model's Skeleton, skins (joints and inverse bind matrices) and
+//    JOINTS_0 / WEIGHTS_0 are read, and so are the file's animations as
+//    AnimationClips. A file with clips and no triangles is allowed: an
+//    animation library for a character in another file. Model::extract
+//    with a Pose bends skinned meshes and moves rigid ones with their node.
+//  NOT SUPPORTED (yet): morph targets, cameras, lights,
 //    vertex colours, second UV sets, per-texture samplers (one renderer-wide
 //    sampler is used), alpha blending and masking (drawn opaque, with a
 //    warning), emissive, and any extension a file marks as REQUIRED (Draco,
@@ -52,6 +58,7 @@
 
 #include "playground/core/Result.h"
 #include "playground/core/Types.h"
+#include "playground/engine/Animation.h"
 #include "playground/engine/Assets.h"
 #include "playground/render/FrameData.h"
 #include "playground/render/Renderer.h"
@@ -101,13 +108,23 @@ struct ModelData {
   // One primitive drawn at one place. A mesh used by two nodes is drawn twice.
   struct Draw {
     u32 primitive = 0;
-    glm::mat4 transform{1.0f};  // model -> world: the product of the node and all its parents
+    glm::mat4 transform{1.0f};  // model -> world in the rest pose: the product of the node and all its parents
+    u32 node = 0;               // the node it hangs from (Skeleton index)
+    i32 skin = -1;              // a skinned draw: into `skins` (its transform is then identity, as glTF says)
+  };
+  // A skin: the joints a skinned mesh follows. JOINTS_0 index into `joints`.
+  struct SkinData {
+    std::vector<u32> joints;               // Skeleton nodes
+    std::vector<glm::mat4> inverseBind;    // one per joint: model space -> that joint's space at bind time
   };
 
   std::vector<render::ImageData> images;  // RGBA8, decoded
   std::vector<MaterialData> materials;    // the file's, then one default
   std::vector<Primitive> primitives;
   std::vector<Draw> draws;
+  Skeleton skeleton;                      // every node of the file
+  std::vector<SkinData> skins;
+  std::vector<AnimationClip> animations;
   Bounds bounds;  // of every draw, transformed
 };
 
@@ -117,7 +134,17 @@ struct ModelData {
 // (the message names the file and the problem), Errc::Unsupported for a
 // required extension we do not have, Errc::IoFailure for a missing buffer or
 // image file. Thread-safe: runs on worker threads.
-[[nodiscard]] Result<ModelData> decodeGltf(std::span<const std::byte> file, const std::filesystem::path& path);
+struct GltfOptions {
+  // Images larger than this on either side are halved (a 2x2 box filter)
+  // until they fit, as they load: lighter textures for slow GPUs. 0: as stored.
+  u32 maxTextureSize = 0;
+};
+[[nodiscard]] Result<ModelData> decodeGltf(std::span<const std::byte> file, const std::filesystem::path& path,
+                                           const GltfOptions& options = {});
+
+// Halves an RGBA8 image (each pixel the average of a 2x2 block; an odd last
+// row or column folds into its neighbour). Used for GltfOptions::maxTextureSize.
+[[nodiscard]] render::ImageData halveImage(const render::ImageData& image);
 
 // A model on the GPU: meshes, textures and materials, owned. Move-only.
 class Model {
@@ -126,6 +153,8 @@ class Model {
     render::MeshHandle mesh;
     u32 material = 0;
     glm::mat4 transform{1.0f};
+    u32 node = 0;
+    i32 skin = -1;
   };
 
   Model() = default;
@@ -136,7 +165,15 @@ class Model {
   ~Model();  // destroys its meshes and textures in the renderer
 
   // Adds every draw to `frame`, placed by `transform` (model -> world).
-  void extract(const glm::mat4& transform, render::FrameData& frame) const;
+  // With a pose (one transform per skeleton node, e.g. Animator::pose()),
+  // skinned meshes bend to it and rigid meshes move with their nodes; the
+  // joint matrices go into frame.joints. Without one, the rest pose.
+  void extract(const glm::mat4& transform, render::FrameData& frame, const Pose* pose = nullptr) const;
+
+  [[nodiscard]] const Skeleton& skeleton() const noexcept { return skeleton_; }
+  [[nodiscard]] std::span<const AnimationClip> animations() const noexcept { return animations_; }
+  [[nodiscard]] const AnimationClip* animation(std::string_view name) const noexcept;  // null if none
+  [[nodiscard]] bool skinned() const noexcept { return !skins_.empty(); }
 
   [[nodiscard]] std::span<const Draw> draws() const noexcept { return draws_; }
   [[nodiscard]] std::span<const render::Material> materials() const noexcept { return materials_; }
@@ -153,7 +190,11 @@ class Model {
   std::vector<render::TextureHandle> textures_;
   std::vector<render::Material> materials_;
   std::vector<Draw> draws_;
+  Skeleton skeleton_;
+  std::vector<ModelData::SkinData> skins_;
+  std::vector<AnimationClip> animations_;
   Bounds bounds_;
+  mutable std::vector<glm::mat4> scratch_;  // extract's node transforms (the main thread's only)
 };
 
 // The finalize half: uploads `data` through `renderer` (main thread). On
@@ -162,6 +203,6 @@ class Model {
 
 // decodeGltf + uploadModel, for AssetManager::registerType<Model>. The
 // renderer must outlive every Model loaded with it.
-[[nodiscard]] AssetLoader<Model, ModelData> gltfLoader(render::Renderer& renderer);
+[[nodiscard]] AssetLoader<Model, ModelData> gltfLoader(render::Renderer& renderer, GltfOptions options = {});
 
 }  // namespace playground::engine

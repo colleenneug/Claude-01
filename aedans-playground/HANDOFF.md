@@ -14,7 +14,23 @@ long-term plan is in `ROADMAP.md`; how to build, run and troubleshoot is in
   `claude/relaxed-cray-5kc2fl` plus the rest of the port, below). There are 51 commits, from `d065ae6`
   (2026-11-15) to this one. No pull request is open.
 
-**Latest: the Erebus Cradle port is complete** (branch
+**Latest: skeletal animation and character models** (graphics step "Meshy
+characters", steps 1 and 2 of 3). The engine now draws skinned glTF models:
+`engine/Animation.h` (skeletons, clips, sampling, crossfading `Animator`,
+clips bound by node name so each animation can come from its own file),
+skins and clips read by `engine/Gltf.cpp`, GPU skinning in `pbr.vert` and
+`shadow.vert` (each vertex's four joints read by buffer address:
+`render::SkinVertex`, `FrameData::joints`, `MeshInstance::firstJoint`; no
+new pipelines). `app/CharacterModels.h` draws players ("strider"), crew and
+Cybers as models wherever `assets/models/characters/<id>/body.glb` exists,
+and as boxes otherwise; LOW graphics caps their textures at 1024 px
+(`GltfOptions::maxTextureSize`). `--model` previews play a model's first
+animation. `tools/strip_gltf_animation.py` cuts Meshy's per-animation
+files down to the motion. New suite `animation_tests` (CC-BY Khronos
+sample in `tests/assets`), and a GPU skinning case in `mesh_tests`. Step 3,
+the first Meshy-made Strider, waits for a working Meshy API key.
+
+ (branch
 `claude/scifi-game-classes-c2ljc6`, `66df5f0` … this commit). On top of
 Part 3 stage 1 below: **space** (`SpaceFlight`, `SpaceScene`), **the Cradle**
 (`Stations.cpp`) and docking, landing and the airlock; **open-world planets**

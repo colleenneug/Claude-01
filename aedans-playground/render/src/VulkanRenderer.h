@@ -51,6 +51,8 @@ inline constexpr u32 kMaxSprites = 1u << 22;
 // Mesh draw lists start with room for this many draws and double when outgrown.
 inline constexpr u32 kInitialMeshDrawCapacity = 256;
 inline constexpr u32 kMaxMeshDraws = 1u << 20;
+inline constexpr u32 kInitialJointCapacity = 256;  // joint matrices: one character's skeleton is ~25-70
+inline constexpr u32 kMaxJoints = 1u << 18;
 inline constexpr u32 kMaxMeshes = 1u << 16;
 // Particles and HUD rectangles: buffers start this size and double; hard ceilings as for sprites.
 inline constexpr u32 kInitialParticleCapacity = 1024;
@@ -180,6 +182,7 @@ class VulkanRenderer final : public Renderer {
     u32 opaqueCount = 0;           // sprites [0, opaqueCount) are opaque...
     u32 blendedCount = 0;          // ...the next blendedCount are translucent, back to front
     gpu::Buffer meshDraws;         // this frame's MeshDrawGpu[], persistently mapped
+    gpu::Buffer joints;            // this frame's joint palettes (FrameData::joints), mat4[], found by address
     std::vector<MeshCommand> meshCommands;  // one per entry of meshDraws, in order
     u32 singleSidedCount = 0;      // meshCommands [0, n) are culled; the rest are double-sided...
     u32 glowStart = 0;             // ...up to here; from here on, MeshInstance::glow (added, no depth)

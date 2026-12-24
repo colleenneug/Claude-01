@@ -36,12 +36,19 @@ class Mesh {
   [[nodiscard]] u32 vertexCount() const noexcept { return vertexCount_; }
   [[nodiscard]] u32 indexCount() const noexcept { return indexCount_; }
   [[nodiscard]] const Aabb& bounds() const noexcept { return bounds_; }  // model space
+  // A skinned mesh's SkinVertex[] on the GPU, found by address (0: not skinned).
+  [[nodiscard]] VkDeviceAddress skinAddress() const noexcept { return skin_.deviceAddress(); }
+  [[nodiscard]] bool skinned() const noexcept { return skinAddress() != 0; }
+  // How long a joint palette this mesh needs: its largest joint index + 1.
+  [[nodiscard]] u32 jointCount() const noexcept { return jointCount_; }
 
  private:
   gpu::Buffer vertices_;
   gpu::Buffer indices_;
+  gpu::Buffer skin_;  // empty unless MeshData::skin was given
   u32 vertexCount_ = 0;
   u32 indexCount_ = 0;
+  u32 jointCount_ = 0;
   Aabb bounds_;
 };
 

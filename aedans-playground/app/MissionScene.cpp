@@ -90,6 +90,7 @@ MissionScene::~MissionScene() {
 }
 
 Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
+  characters_ = desc.characters;
   content_ = desc.content;
   if (!content_) {
     auto loaded = erebus::ContentLibrary::load(desc.contentRoot);
@@ -571,6 +572,141 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
     if (op.shots != lastShots_[i]) fired_[i] = 0.06f;
     lastShots_[i] = op.shots;
   }
+  updateCharacters(dt);
+}
+
+// --- People and Cybers as 3D models (CharacterModels.h) -------------------------
+
+namespace {
+
+constexpr f32 kOperativeHeight = 1.8f;
+
+const Character* crewCharacter(CharacterModels& characters, const StationCrew::Person& p) {
+  if (!p.id.empty()) {
+    if (const Character* own = characters.get(p.id)) return own;
+    if (characters.exists(p.id)) return nullptr;  // their own is loading: boxes until it is ready
+  }
+  return characters.get("crew");
+}
+
+}  // namespace
+
+void MissionScene::updateCharacters(f32 dt) {
+  if (characters_ == nullptr) return;
+  // The other players: every one a Strider.
+  const usize players = world_->operatives().size();
+  operativeRigs_.resize(players);
+  operativeSpeed_.resize(players, 0.0f);
+  const Character* strider = characters_->get("strider");
+  for (usize i = 0; i < players; ++i) {
+    const erebus::Operative& op = world_->operative(i);
+    const glm::vec3 moved = op.feet - op.previousFeet;
+    const f32 speed = glm::length(glm::vec2(moved.x, moved.z)) * 120.0f;  // a world step is 1/120 s
+    operativeSpeed_[i] += (speed - operativeSpeed_[i]) * std::min(1.0f, dt * 8.0f);  // steadier between steps
+    if (strider == nullptr || i == local_) continue;
+    operativeRigs_[i].attach(*strider);
+    operativeRigs_[i].update(dt, motionFor(operativeSpeed_[i], op.downed()), operativeSpeed_[i]);
+  }
+  // A station's people.
+  const auto& people = crew_.people();
+  crewRigs_.resize(people.size());
+  crewAsModel_.assign(people.size(), false);
+  crewLast_.resize(people.size(), glm::vec3(0.0f));
+  for (usize i = 0; i < people.size(); ++i) {
+    const StationCrew::Person& p = people[i];
+    const f32 speed = dt > 0.0f ? glm::length(glm::vec2(p.pos.x - crewLast_[i].x, p.pos.z - crewLast_[i].z)) / dt : 0.0f;
+    crewLast_[i] = p.pos;
+    const Character* character = crewCharacter(*characters_, p);
+    if (character == nullptr) continue;
+    crewAsModel_[i] = true;
+    crewRigs_[i].attach(*character);
+    crewRigs_[i].update(dt, p.route.size() >= 2 ? motionFor(std::min(speed, 3.0f), false) : Motion::Idle, speed);
+  }
+  // The Cybers, by kind.
+  const auto hostiles = world_->hostiles();
+  hostileRigs_.resize(hostiles.size());
+  for (usize i = 0; i < hostiles.size(); ++i) {
+    const erebus::Hostile& h = hostiles[i];
+    if (!h.alive() || h.type == nullptr) continue;
+    const Character* character = characters_->get(h.type->id);
+    if (character == nullptr) continue;
+    hostileRigs_[i].attach(*character);
+    const f32 speed = glm::length(glm::vec2(h.vel.x, h.vel.z));
+    const bool dying = h.state == erebus::HostileState::Dying;
+    hostileRigs_[i].update(dt, motionFor(speed, dying), speed);
+  }
+}
+
+void MissionScene::extractCharacters(render::FrameData& frame, f32 alpha) const {
+  // Anyone without a model ready keeps their boxes (Figures.h).
+  const auto hostiles = world_->hostiles();
+  for (usize i = 0; i < hostiles.size(); ++i) {
+    const erebus::Hostile& h = hostiles[i];
+    const bool asModel = characters_ != nullptr && h.alive() && h.type != nullptr && i < hostileRigs_.size() &&
+                         hostileRigs_[i].character() != nullptr && hostileRigs_[i].character()->id == h.type->id;
+    if (!asModel) {
+      appendHostile(frame.meshes, viewModel_, h);
+      continue;
+    }
+    hostileRigs_[i].extract(frame, h.pos, turnForHostile(h.yaw), h.type->height * (h.isBoss ? h.bossScale : 1.0f));
+  }
+  for (usize i = 0; i < world_->operatives().size(); ++i) {
+    // Ourselves only in PHASE STEP's third person, and only once the view
+    // is well out behind us (swinging back in, it would pass through our head).
+    const bool self = i == local_;
+    // (Or out in front of us, AEGIS BARRIER's cover.)
+    // (Its view swings round us, so we show once it is clear of our head.)
+    if (self && phaseView_ < kPhaseShowBody && aegisView_ < kAegisShowBody) continue;
+    const erebus::Operative& op = world_->operative(i);
+    if (op.out) continue;
+    // Another player as the Strider model (CharacterModels.h), unless PHASE
+    // STEP's daggers or AEGIS BARRIER's armour are out: those are built onto
+    // the box figure. Our own body (only ever seen in those abilities' third
+    // person) stays the box figure for the same reason.
+    const bool effects = op.phase.stage == erebus::PhaseStage::Dash || aegisShell(i).x > 0.0f;
+    if (!self && !effects && characters_ != nullptr && i < operativeRigs_.size() &&
+        operativeRigs_[i].character() != nullptr) {
+      operativeRigs_[i].extract(frame, op.feet, turnForOperative(op.yaw), kOperativeHeight);
+      continue;
+    }
+    // Squad mates wear the Division's cyan; in the Pit, anyone not on your
+    // side is amber.
+    const bool friendly = self || !world_->pvp() || (op.team != 0 && op.team == world_->operative(local_).team);
+    const erebus::Weapon* gun = op.active >= 0 ? &op.guns[static_cast<usize>(op.active)] : nullptr;
+    const bool daggers = op.phase.stage == erebus::PhaseStage::Dash;  // PHASE STEP: daggers out
+    appendOperative(frame.meshes, viewModel_,
+                    {.feet = self ? phaseBody(alpha) : op.feet,
+                     .yaw = daggers ? op.phase.facing() : op.yaw,
+                     .pitch = daggers ? 0.0f : op.pitch,
+                     // PHASE STEP: the Wraith's own gunmetal, lit violet.
+                     // Our own body wears the record's paint and lights its
+                     // visor in the HUD's colour (the CHARACTER tab).
+                     .tint = daggers                                   ? glm::vec3(0.16f, 0.16f, 0.19f)
+                             : self && glm::length(ownPaint_) > 0.0f ? ownPaint_
+                                                                       : operativeColour(std::hash<std::string>{}(op.name) + i * 97u),
+                     .light = daggers    ? kPhaseGlow
+                              : self     ? gHudAccent
+                              : friendly ? glm::vec3(0.35f, 0.95f, 1.0f)
+                                         : glm::vec3(1.0f, 0.70f, 0.30f),
+                     .weapon = gun != nullptr ? gun->def : nullptr,
+                     .downed = op.downed(),
+                     .walk = i < walk_.size() ? walk_[i] : 0.0f,
+                     .fired = daggers ? 0.0f : i < fired_.size() ? fired_[i] : 0.0f,
+                     .daggers = daggers,
+                     .slash = phaseSlash(op.phase),
+                     .bladeGlow = kPhaseGlow,
+                     // AEGIS BARRIER: the see-through armour, climbing or held.
+                     .aegis = aegisShell(i).x,
+                     .aegisGlow = aegisShell(i).y,
+                     .aegisTime = static_cast<f32>(world_->missionSeconds()),
+                     .aegisTint = kAegisGlow,
+                     .armour = self ? ownArmour_ : u8{0}});
+  }
+  const auto& people = crew_.people();
+  for (usize i = 0; i < people.size() && i < crewAsModel_.size(); ++i) {
+    if (crewAsModel_[i]) crewRigs_[i].extract(frame, people[i].pos, turnForCrew(people[i].yaw), people[i].height);
+  }
+  crew_.append(frame.meshes, viewModel_, crewAsModel_.empty() ? nullptr : &crewAsModel_);
 }
 
 // Game::addImpact: capped, as thirty sparks in one square metre read as one light.
@@ -1093,50 +1229,7 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
   };
   // The Cybers, the other players and a station's people, as Erebus Cradle
   // builds them (Figures.h).
-  for (const erebus::Hostile& h : world_->hostiles()) appendHostile(frame.meshes, viewModel_, h);
-  for (usize i = 0; i < world_->operatives().size(); ++i) {
-    // Ourselves only in PHASE STEP's third person, and only once the view
-    // is well out behind us (swinging back in, it would pass through our head).
-    const bool self = i == local_;
-    // (Or out in front of us, AEGIS BARRIER's cover.)
-    // (Its view swings round us, so we show once it is clear of our head.)
-    if (self && phaseView_ < kPhaseShowBody && aegisView_ < kAegisShowBody) continue;
-    const erebus::Operative& op = world_->operative(i);
-    if (op.out) continue;
-    // Squad mates wear the Division's cyan; in the Pit, anyone not on your
-    // side is amber.
-    const bool friendly = self || !world_->pvp() || (op.team != 0 && op.team == world_->operative(local_).team);
-    const erebus::Weapon* gun = op.active >= 0 ? &op.guns[static_cast<usize>(op.active)] : nullptr;
-    const bool daggers = op.phase.stage == erebus::PhaseStage::Dash;  // PHASE STEP: daggers out
-    appendOperative(frame.meshes, viewModel_,
-                    {.feet = self ? phaseBody(alpha) : op.feet,
-                     .yaw = daggers ? op.phase.facing() : op.yaw,
-                     .pitch = daggers ? 0.0f : op.pitch,
-                     // PHASE STEP: the Wraith's own gunmetal, lit violet.
-                     // Our own body wears the record's paint and lights its
-                     // visor in the HUD's colour (the CHARACTER tab).
-                     .tint = daggers                                   ? glm::vec3(0.16f, 0.16f, 0.19f)
-                             : self && glm::length(ownPaint_) > 0.0f ? ownPaint_
-                                                                       : operativeColour(std::hash<std::string>{}(op.name) + i * 97u),
-                     .light = daggers    ? kPhaseGlow
-                              : self     ? gHudAccent
-                              : friendly ? glm::vec3(0.35f, 0.95f, 1.0f)
-                                         : glm::vec3(1.0f, 0.70f, 0.30f),
-                     .weapon = gun != nullptr ? gun->def : nullptr,
-                     .downed = op.downed(),
-                     .walk = i < walk_.size() ? walk_[i] : 0.0f,
-                     .fired = daggers ? 0.0f : i < fired_.size() ? fired_[i] : 0.0f,
-                     .daggers = daggers,
-                     .slash = phaseSlash(op.phase),
-                     .bladeGlow = kPhaseGlow,
-                     // AEGIS BARRIER: the see-through armour, climbing or held.
-                     .aegis = aegisShell(i).x,
-                     .aegisGlow = aegisShell(i).y,
-                     .aegisTime = static_cast<f32>(world_->missionSeconds()),
-                     .aegisTint = kAegisGlow,
-                     .armour = self ? ownArmour_ : u8{0}});
-  }
-  crew_.append(frame.meshes, viewModel_);
+  extractCharacters(frame, alpha);
   // Game::collect's items, as it draws them: each a lit box that bobs and
   // slowly spins about a tilted axis, so it reads as an item and not scenery.
   const f32 time = static_cast<f32>(world_->missionSeconds());

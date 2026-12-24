@@ -35,6 +35,9 @@ struct MeshDrawGpu {
   glm::vec4 emissive;   // rgb: emissive factor
   glm::vec4 surface;    // x MaterialType (as a float), y wear, z cap extent, w anisotropy
   glm::vec4 secondaryColour;  // rgb: Planet's continents
+  // A skinned mesh: x, y the address of its SkinVertex[] (low, high 32
+  // bits), z, w the address of its joint palette (mat4[]). All 0: not skinned.
+  glm::uvec4 skin;
 };
 static_assert(offsetof(MeshDrawGpu, normalMatrix) == 64);
 static_assert(offsetof(MeshDrawGpu, baseColourFactor) == 128);
@@ -43,7 +46,8 @@ static_assert(offsetof(MeshDrawGpu, textures) == 160);
 static_assert(offsetof(MeshDrawGpu, emissive) == 176);
 static_assert(offsetof(MeshDrawGpu, surface) == 192);
 static_assert(offsetof(MeshDrawGpu, secondaryColour) == 208);
-static_assert(sizeof(MeshDrawGpu) == 224);
+static_assert(offsetof(MeshDrawGpu, skin) == 224);
+static_assert(sizeof(MeshDrawGpu) == 240);
 
 // Must match the uniform block (set 0, binding 0) in shaders/frame.glsl (std140).
 // sprite.vert declares only the first member, which is allowed.

@@ -121,6 +121,7 @@ struct ParticleInstance {
 
 struct FrameData {
   std::vector<MeshInstance> meshes;         // opaque 3D meshes, any order (the depth buffer sorts them)
+  std::vector<glm::mat4> joints;            // skinned meshes' joint palettes (MeshInstance::firstJoint)
   std::vector<SpriteInstance> sprites;      // equal depth: drawn in order, later on top
   std::optional<glm::mat4> viewProjection;  // world -> clip (reverse-Z); empty = pixels
   glm::vec2 viewportSize{0.0f};             // framebuffer pixels, filled in before extraction

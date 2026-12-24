@@ -91,6 +91,7 @@
 #include <cstddef>
 #include <format>
 #include <limits>
+#include <cstring>
 #include <span>
 #include <utility>
 
@@ -1154,6 +1155,7 @@ Status VulkanRenderer::checkLimits(const FrameData& frameData) {
   };
   if (Status s = over(frameData.sprites.size(), kMaxSprites, "sprites"); !s) return s;
   if (Status s = over(frameData.meshes.size(), kMaxMeshDraws, "meshes"); !s) return s;
+  if (Status s = over(frameData.joints.size(), kMaxJoints, "joint matrices"); !s) return s;
   if (Status s = over(frameData.pointLights.size(), kMaxPointLights, "point lights"); !s) return s;
   if (Status s = over(frameData.particles.size(), kMaxParticles, "particles"); !s) return s;
   return over(frameData.overlay.size(), kMaxOverlayRects, "HUD rectangles");
@@ -1184,6 +1186,24 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
     frame.meshDraws = std::move(*grown);  // the fence says the GPU is done with the old one
   }
 
+  // The joint palettes of skinned meshes, as given; each skinned draw points
+  // at its own run of them.
+  VkDeviceAddress jointsAddress = 0;
+  if (!frameData.joints.empty()) {
+    if (Status s = ensureCapacity(frame.joints, frameData.joints.size(), sizeof(glm::mat4), kInitialJointCapacity,
+                                  "joint palettes");
+        !s) {
+      return s;
+    }
+    const auto bytes = std::as_bytes(std::span(frameData.joints));
+    std::memcpy(frame.joints.mapped().data(), bytes.data(), bytes.size());
+    if (Status s = frame.joints.flush(0, bytes.size()); !s) return s;
+    jointsAddress = frame.joints.deviceAddress();
+  }
+  const auto split = [](VkDeviceAddress address) {
+    return glm::uvec2(static_cast<u32>(address & 0xFFFFFFFFu), static_cast<u32>(address >> 32));
+  };
+
   // Front to back into write-combined memory, as for sprites. A stale or
   // invalid mesh handle (destroyed, never created) is skipped, not drawn.
   // Three passes: culled meshes first, then double-sided ones, then the
@@ -1204,6 +1224,14 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
     // stretched along x) the plain matrix would tilt them off the surface.
     const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(instance.transform)));
     const SurfaceGpu surface = packSurface(material);
+    // Skinned: only with a skin on the mesh and a whole palette in the frame
+    // (a joint index past the palette would read outside it); else as stored.
+    glm::uvec4 skin(0u);
+    if (instance.firstJoint != kNotSkinned && mesh->skinned() && jointsAddress != 0 &&
+        u64{instance.firstJoint} + mesh->jointCount() <= frameData.joints.size()) {
+      skin = glm::uvec4(split(mesh->skinAddress()),
+                        split(jointsAddress + u64{instance.firstJoint} * sizeof(glm::mat4)));
+    }
     out[written] = MeshDrawGpu{
         .model = instance.transform,
         .normalMatrix = glm::mat4(normalMatrix),
@@ -1215,8 +1243,16 @@ Status VulkanRenderer::writeMeshes(Frame& frame, const FrameData& frameData) {
         .emissive = glm::vec4(material.emissiveFactor, 0.0f),
         .surface = surface.surface,
         .secondaryColour = surface.secondaryColour,
+        .skin = skin,
     };
-    const Aabb worldBounds = mesh->bounds().transformed(instance.transform);
+    // A posed body reaches past its bind pose (an arm swung out): its box
+    // grows by half on every side, for the shadow cascades' culling.
+    Aabb modelBounds = mesh->bounds();
+    if (skin.z != 0u || skin.w != 0u) {
+      const glm::vec3 pad = (modelBounds.max - modelBounds.min) * 0.5f;
+      modelBounds = Aabb{modelBounds.min - pad, modelBounds.max + pad};
+    }
+    const Aabb worldBounds = modelBounds.transformed(instance.transform);
     frame.meshCommands.push_back({.vertices = mesh->vertexBuffer(), .indices = mesh->indexBuffer(),
                                   .indexCount = mesh->indexCount(),
                                   .castsShadow = instance.castsShadow && !instance.glow,

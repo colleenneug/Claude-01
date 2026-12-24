@@ -50,6 +50,7 @@
 #include "playground/engine/Cutscene.h"
 #include "playground/engine/Editor.h"
 #include "playground/engine/EnvironmentAsset.h"
+#include "playground/engine/Animation.h"
 #include "playground/engine/Gltf.h"
 #include "playground/engine/Physics.h"
 #include "playground/physics/PhysicsWorld.h"
@@ -132,6 +133,9 @@ class ModelScene final : public Scene {
   ecs::World world_;
   engine::Editor editor_;
   std::unordered_map<std::string, engine::AssetHandle<engine::Model>> models_;  // by MeshRenderer::model
+  // A model with animations plays its first one, looping (a character
+  // preview: --model path/to/body.glb).
+  std::unordered_map<const engine::Model*, engine::Animator> animators_;
   std::unordered_map<u32, u32> reported_;  // entity index -> generation whose model's ready/failed was logged
   std::optional<engine::AssetHandle<engine::EnvironmentAsset>> environment_;
   bool environmentReported_ = false;
