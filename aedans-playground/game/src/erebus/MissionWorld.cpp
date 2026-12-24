@@ -193,7 +193,8 @@ Status MissionWorld::build(JobSystem* jobs, std::span<const Loadout> players) {
                 sh.enemyId);
       continue;
     }
-    addHostile(*type, sh.position, sh.group, sh.wakeOn);
+    const usize index = addHostile(*type, sh.position, sh.group, sh.wakeOn);
+    if (sh.marsh) hostiles_[index].bury();
   }
   spawnWaves();
   waveTotal_ = hostiles_.size();
@@ -259,11 +260,18 @@ void MissionWorld::spawnWaves() {
       log::warn(Category::Game, "mission \"{}\": no enemy \"{}\" in the content; wave skipped", mission_.id, w.enemyId);
       continue;
     }
+    glm::vec3 group(0.0f);
     for (i32 i = 0; i < w.count; ++i) {
-      const glm::vec3 at = site_.arena ? arenaSpawnPoint(site_, static_cast<i32>(hostiles_.size()), w.count, w.radius)
-                                       : site_.playerSpawn + glm::vec3(std::cos(static_cast<f32>(i)) * w.radius, 0.0f,
-                                                                       std::sin(static_cast<f32>(i)) * w.radius);
-      addHostile(*type, at, "");
+      glm::vec3 at = site_.arena ? arenaSpawnPoint(site_, static_cast<i32>(hostiles_.size()), w.count, w.radius)
+                                 : site_.playerSpawn + glm::vec3(std::cos(static_cast<f32>(i)) * w.radius, 0.0f,
+                                                                 std::sin(static_cast<f32>(i)) * w.radius);
+      if (w.marsh) {
+        // Under the marsh they wait in threes, a few metres apart.
+        if (i % 3 == 0) group = at;
+        at = group + glm::vec3(std::cos(static_cast<f32>(i) * 2.1f) * 2.5f, 0.0f, std::sin(static_cast<f32>(i) * 2.1f) * 2.5f);
+      }
+      const usize index = addHostile(*type, at, "");
+      if (w.marsh) hostiles_[index].bury();  // under the marsh till somebody comes near
     }
   }
 }
@@ -558,7 +566,8 @@ void MissionWorld::step(f32 dt, std::span<const PlayerCommand> commands) {
   updateHostiles(dt);
   if (historyLimit_ > 0) {
     std::vector<glm::vec3> at(hostiles_.size());
-    for (usize h = 0; h < hostiles_.size(); ++h) at[h] = hostiles_[h].pos;
+    // Where it was drawn: a diving Drone's height (lift) counts.
+    for (usize h = 0; h < hostiles_.size(); ++h) at[h] = hostiles_[h].pos + glm::vec3(0.0f, hostiles_[h].lift, 0.0f);
     history_.push_back(std::move(at));
     while (history_.size() > historyLimit_) history_.pop_front();
   }
@@ -1176,6 +1185,26 @@ void MissionWorld::breachBurst(usize player) {
 // Each Cyber goes for the nearest player who is up; what it lands is that
 // player's to take, less their armour. Nothing lands in a cutscene.
 void MissionWorld::updateHostiles(f32 dt) {
+  // Out of the marsh: one that somebody comes near comes up, and the two
+  // nearest still under it come up with it (THE CAUSEWAY: "in threes").
+  for (usize i = 0; i < hostiles_.size(); ++i) {
+    if (!hostiles_[i].buried || !hostiles_[i].alive()) continue;
+    const bool near = std::any_of(players_.begin(), players_.end(), [&](const Operative& op) {
+      return op.up() && glm::length(glm::vec2(op.feet.x - hostiles_[i].pos.x, op.feet.z - hostiles_[i].pos.z)) <
+                            kCyber.marshNotice;
+    });
+    if (!near) continue;
+    const glm::vec3 at = hostiles_[i].pos;
+    hostiles_[i].comeUp();
+    for (int k = 0; k < 2; ++k) {
+      Hostile* next = nullptr;
+      for (Hostile& o : hostiles_) {
+        if (!o.buried || !o.alive() || glm::length(o.pos - at) > kCyber.marshCall) continue;
+        if (next == nullptr || glm::length(o.pos - at) < glm::length(next->pos - at)) next = &o;
+      }
+      if (next != nullptr) next->comeUp();
+    }
+  }
   for (Hostile& h : hostiles_) {
     if (!h.alive()) continue;
     usize target = players_.size();
@@ -1199,9 +1228,23 @@ void MissionWorld::updateHostiles(f32 dt) {
         if (glm::length(o.pos - h.pos) < kCyber.swarmCall) o.state = HostileState::Chase;
       }
     }
-    if (!attacked || target >= players_.size()) continue;
-    emit({.kind = MissionEvent::Kind::HostileAttack, .text = h.type->ranged ? "ranged" : "melee", .at = h.bodyCentre()});
-    if (cutscenePlaying() || complete_ || failed_) continue;
+    // A swing, a dive or a Warden's shot that missed is still heard.
+    const bool struck = attacked || (h.sinceAttack == 0.0f && h.state == HostileState::Attack);
+    if (!struck || target >= players_.size()) continue;
+    emit({.kind = MissionEvent::Kind::HostileAttack,
+          .text = h.slammed ? "slam" : h.type->ranged ? "ranged" : "melee",
+          .at = h.bodyCentre()});
+    if (!attacked || cutscenePlaying() || complete_ || failed_) continue;
+    if (h.slammed) {
+      // The shockwave: everyone within slamRadius, full at its fists, half at the edge.
+      for (usize i = 0; i < players_.size(); ++i) {
+        if (!players_[i].up()) continue;
+        const f32 d = glm::length(glm::vec2(players_[i].feet.x - h.pos.x, players_[i].feet.z - h.pos.z));
+        if (d > kCyber.slamRadius) continue;
+        hurtPlayer(i, h.type->damage * (1.0f - 0.5f * d / kCyber.slamRadius), h.pos);
+      }
+      continue;
+    }
     hurtPlayer(target, h.type->damage, h.pos);
   }
   // ...and spreads out as it pours in, rather than stacking up in one spot.
@@ -1346,10 +1389,16 @@ void MissionWorld::updateTriggers() {
     if (!inside) continue;
     triggerFired_[i] = true;
     emit({.kind = MissionEvent::Kind::TriggerFired, .text = t.id});
+    i32 underMarsh = 0;
     for (Hostile& h : hostiles_) {
       if (h.wakeOn != t.id) continue;
       h.wakeOn.clear();
-      h.stunT = 0.0f;
+      if (h.buried) {
+        // Up out of the marsh in threes, a beat between each three.
+        h.stunT = kCyber.marshStagger * static_cast<f32>(underMarsh++ / 3);
+        continue;
+      }
+      h.wake();  // gets up (CyberMoves::wakeSeconds), then hunts
     }
     startCutscene(t.id);
   }
@@ -1390,7 +1439,7 @@ void MissionWorld::spawnReinforcements(const SiteObjective& o) {
       if (clear) break;
     }
     const usize index = addHostile(*t, at, o.reinforceGroup);
-    hostiles_[index].state = HostileState::Chase;
+    hostiles_[index].arrive();  // off a landing ship, then straight for you
   }
 }
 
@@ -1830,6 +1879,16 @@ WorldSnapshot MissionWorld::snapshot(u32 tick, std::span<const u32> lastCommands
                              .aimPoint = h.aimPoint,
                              .lungeDir = h.lungeDir,
                              .climbing = h.climbing,
+                             .swingT = h.swingT,
+                             .diveT = h.diveT,
+                             .lift = h.lift,
+                             .slamT = h.slamT,
+                             .sinceSlam = h.sinceSlam,
+                             .wakeT = h.wakeT,
+                             .arriveT = h.arriveT,
+                             .riseT = h.riseT,
+                             .trackPoint = h.trackPoint,
+                             .buried = h.buried,
                              .state = h.state,
                              .asleep = h.asleep(),
                              .boss = h.isBoss});
@@ -2025,6 +2084,16 @@ void MissionWorld::applySnapshot(const WorldSnapshot& snap, usize local) {
     h.aimPoint = f.aimPoint;
     h.lungeDir = f.lungeDir;
     h.climbing = f.climbing;
+    h.swingT = f.swingT;
+    h.diveT = f.diveT;
+    h.lift = f.lift;
+    h.slamT = f.slamT;
+    h.sinceSlam = f.sinceSlam;
+    h.wakeT = f.wakeT;
+    h.arriveT = f.arriveT;
+    h.riseT = f.riseT;
+    h.trackPoint = f.trackPoint;
+    h.buried = f.buried;
   }
   supplies_.clear();
   for (const WorldSnapshot::Supply& s : snap.supplies) supplies_.push_back({.pos = s.pos, .health = s.health});
@@ -2312,18 +2381,25 @@ void MissionWorld::setRewind(usize player, u32 ticksBack) {
 std::vector<glm::vec3> MissionWorld::rewindHostiles(u32 ticksBack) {
   std::vector<glm::vec3> now(hostiles_.size());
   for (usize h = 0; h < hostiles_.size(); ++h) now[h] = hostiles_[h].pos;
+  rewoundLift_.resize(hostiles_.size());
+  for (usize h = 0; h < hostiles_.size(); ++h) rewoundLift_[h] = hostiles_[h].lift;
   if (history_.empty()) return now;
   const usize back = std::min<usize>(ticksBack, history_.size());
   const std::vector<glm::vec3>& then = history_[history_.size() - back];
   for (usize h = 0; h < hostiles_.size() && h < then.size(); ++h) {
     // A Cyber that was not there yet, or has died since, is not moved.
-    if (hostiles_[h].blocksShots()) hostiles_[h].pos = then[h];
+    if (!hostiles_[h].blocksShots()) continue;
+    hostiles_[h].pos = then[h];  // its height then is in `then`
+    hostiles_[h].lift = 0.0f;
   }
   return now;
 }
 
 void MissionWorld::restoreHostiles(const std::vector<glm::vec3>& now) {
-  for (usize h = 0; h < hostiles_.size() && h < now.size(); ++h) hostiles_[h].pos = now[h];
+  for (usize h = 0; h < hostiles_.size() && h < now.size(); ++h) {
+    hostiles_[h].pos = now[h];
+    if (h < rewoundLift_.size()) hostiles_[h].lift = rewoundLift_[h];
+  }
 }
 
 }  // namespace playground::game::erebus

@@ -213,6 +213,7 @@ class MissionScene final : public Scene {
   engine::EmitterId phaseSparks_, phaseMotes_, phaseSmoke_;  // PHASE STEP's
   engine::EmitterId breachSparks_, breachTrail_;              // SYSTEMS BREACH's
   engine::EmitterId aegisMotes_, aegisShards_;                // AEGIS BARRIER's
+  engine::EmitterId cyberDust_;                               // the Colossus's slam
 
   class ErebusAudio* audio_ = nullptr;
   f32 stepClock_ = 0.0f;
@@ -289,6 +290,7 @@ class MissionScene final : public Scene {
   };
   std::vector<PhaseFlash> phaseFlashes_;
   std::vector<u8> phaseLegSeen_;
+  f32 slamShake_ = 0.0f;  // the Colossus's slam nearby: the ground shakes, fading
   f32 phaseShake_ = 0.0f, phaseKick_ = 0.0f;  // our own teleports: the view shakes and widens, fading
   f32 phaseTint_ = 0.0f;                      // the violet at the screen's edges while it runs
   // SYSTEMS BREACH: each player's stage last step; our own keys already
