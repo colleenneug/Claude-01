@@ -7995,7 +7995,8 @@ def shell_(M, S):
             if i == 1:
                 d.text("SUMP 2", 0, .30 * d.t, .24 * K, 0, "decal", .17)
         pan(M, S, x, BACK_ - .02, 2.55, 1.31, 2.76, cols[i], boxpaint([], .45, patches=1, extra=plate_), .05, "front", bev=.010, seed=70 + i)
-    pan(M, S, 0, BACK_ - .16, 2.0, 8.0, 4.0, "gun", skin(1.0, tone=.4), .08, "front", bev=.01)
+    pan(M, S, 0, BACK_ - .16, 2.0, 8.0, 4.0, "gun", skin(1.0, tone=.4), .08, "front", bev=.01,
+        rear=("rust_", boxpaint([("SUMP 04", -2.2, .5, .42, 0)], .5, patches=4, extra=lambda d: ([d.groove(np.abs(d.x - x * K), .012 * K, .002, .8) for x in (-2.66, -1.33, 0, 1.33, 2.66)], d.groove(np.abs(d.y), .012 * K, .002, .8)))))
     for s in (-1, 1):                                                         # portal frames
         for x in (s * 3.86,):
             beam(M, (x, BACK_ + .10, -.02), (x, BACK_ + .10, ROOF), .26, .26, "rusty", "I", .02, up=MUZZLE)
