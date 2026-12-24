@@ -1447,7 +1447,8 @@ FONT = {
     "K": "00 06|46 03 40", "L": "06 00 40", "M": "00 06 23 46 40", "N": "00 06 40 46", "O": "10 30 41 45 36 16 05 01 10",
     "P": "00 06 36 45 44 33 03", "R": "00 06 36 45 44 33 03|23 40", "S": "45 36 16 05 04 13 33 42 41 30 10 01", "T": "06 46|26 20",
     "U": "06 01 10 30 41 46", "V": "06 20 46", "X": "00 46|06 40", "Y": "06 23 46|23 20", "-": "13 33", "/": "00 46", ".": "20 21",
-    "W": "06 10 24 30 46", "J": "46 41 30 10 01", "Q": "10 30 41 45 36 16 05 01 10|22 40", "Z": "06 46 00 40", ":": "24 25|21 22", "!": "26 23|20 21"}
+    "W": "06 10 24 30 46", "J": "46 41 30 10 01", "Q": "10 30 41 45 36 16 05 01 10|22 40", "Z": "06 46 00 40", ":": "24 25|21 22", "!": "26 23|20 21",
+    "%": "00 46|05 06 16 15 05|30 31 41 40 30", "+": "21 25|03 43", "(": "36 25 21 30", ")": "16 25 21 10"}
 
 
 def _seg_dist(x, y, pts, closed=False):
@@ -7331,7 +7332,7 @@ def canister(M, S):
 def backside(d):
     d.groove(np.abs(d.rim - .0060 * K), .0007 * K, .0010)
     d.sink(d.box(0, .010 * K, .090 * K, .070 * K, 0, .006 * K), .0022, .0014)
-    d.text("DECODING CORE", 0, .0290 * K, .0074 * K, 0, "decal", .18)
+    d.text("DECODING CORE", 0, .0290 * K, .0062 * K, 0, "decal", .18)
     d.text("LISTENING STATION 4", 0, .0165 * K, .0048 * K, 0, "decal", .17)
     d.text("DO NOT TURN CRYSTAL BY HAND", 0, .0070 * K, .0034 * K, 0, "decal", .16)
     warn(d, 0, -.0125, .0085)
@@ -7424,7 +7425,7 @@ def fittings(M, S):
         p = np.array(P[-1]) + t * .0120 + (u * math.cos(a) + np.array((0, 0, 1)) * math.sin(a)) * .0042
         run(M, [tuple(p), tuple(p + t * .0075)], .0009, "goldb", 6)
     # plate on the base
-    wrap(M, Barrel((0, 0, 0), Z_, .0770), .0220, .0450, -26, 26, "machined", lambda d: (d.text("CORE 7", -.012 * K, 0, .0095 * K, 0, "decal", .18), d.text("40 KV", .0200 * K, .0035 * K, .0050 * K, 0, "decal", .17), d.text("HELIUM", .0200 * K, -.0045 * K, .0040 * K, 0, "decal", .17), d.bolts(.0030 * K, .0014 * K), d.scuffs(6, (.006 * K, .03 * K))), .0, .0014, .0005, .012, .0014, seed=9)
+    wrap(M, Barrel((0, 0, 0), Z_, .0770), .0220, .0450, -26, 26, "machined", lambda d: (d.text("CORE 7", -.0145 * K, 0, .0070 * K, 0, "decal", .18), d.text("40 KV", .0195 * K, .0035 * K, .0044 * K, 0, "decal", .17), d.text("HELIUM", .0195 * K, -.0042 * K, .0036 * K, 0, "decal", .17), d.bolts(.0030 * K, .0014 * K), d.scuffs(6, (.006 * K, .03 * K))), .0, .0014, .0005, .012, .0014, seed=9)
 
 
 def build_decoding_core():
@@ -7435,9 +7436,9 @@ def build_decoding_core():
         def fn(N):
             n1, n2 = N.noise(16, 5, .6, dist=.8), N.noise(60, 4, .6)
             flaw = N.math("POWER", N.sub(1, N.math("ABSOLUTE", N.mul(N.sub(N.noise(11, 4, .55, dist=1.3), .5), 2))), 26)
-            em = N.mix(N.math("ADD", N.mul(N.step(.38, .80, n1), .42), N.mul(flaw, .9), clamp=True), (.030, .004, .075), VIOLET)
-            em = N.mix(N.mul(N.attr("wear"), .55), em, (.72, .42, 1.0))
-            return dict(color=N.mix(n1, (.045, .010, .100), (.160, .050, .300)), metal=.05, rough=N.add(.05, N.mul(n2, .10)), height=N.mul(n2, .0002), emit=em, power=5.0, round=.0004)
+            em = N.mix(N.math("ADD", N.mul(N.step(.40, .85, n1), .40), N.mul(flaw, .8), clamp=True), (.022, .002, .070), (.30, .045, .80))
+            em = N.mix(N.mul(N.attr("wear"), .75), em, (.50, .22, .95))                      # the ground edges carry the light
+            return dict(color=N.mix(n1, (.045, .010, .100), (.160, .050, .300)), metal=.05, rough=N.add(.05, N.mul(n2, .10)), height=N.mul(n2, .0002), emit=em, power=1.6, round=.0004)
         return fn
     NATURE["gemv"] = gemv
     NATURE["scope"] = lambda G: lambda N: dict(color=(.012, .010, .016), metal=0.0, rough=.14, height=0.0, emit=N.mix(_Ch(N).glow, (.004, .001, .010), (.62, .25, 1.0)), power=5.0, round=0)

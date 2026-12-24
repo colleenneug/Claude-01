@@ -132,7 +132,7 @@ def case(M, S):
     c = L(0, D - .0030, .0022)
     box(M, (g3(*c), L.X, L.F, L.Z), (.020 * K, .0030 * K, .0044 * K), "black_", "lid", .0007 * K, 2)
     # label on the front of the tray, status light
-    pan(M, S, -.026, D / 2 + .0001, .0036, .038, .0034, "white_", lambda d: d.text("RANGE 7 - PASS", 0, 0, .0021 * K, 0, "decal", .17), .0002, bev=.00008, step=.01, lip=.0004)
+    pan(M, S, -.026, D / 2 + .0001, .0036, .038, .0034, "blue", lambda d: d.text("RANGE 7 - PASS", 0, 0, .0021 * K, 0, "decal", .17), .0002, bev=.00008, step=.01, lip=.0004)
     turnpart(M, [(.0013, 0), (.0013, .0004), (.0008, .0009), (0, .0010)], (.034, D / 2 - .0001, .0036), MUZZLE, "cyanl", 14, wear=False)
 
 

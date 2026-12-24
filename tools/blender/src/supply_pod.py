@@ -307,7 +307,10 @@ def build_supply_pod():
             r = soil(N)
             c = N.xyz()
             d = N.math("SQRT", N.add(N.mul(c[0], c[0]), N.mul(c[1], c[1])))
-            k = N.mul(N.sub(1.0, N.step(.30 * K, 1.05 * K, N.add(d, N.mul(N.sub(N.noise(4, 5, .65), .5), .9 * K)))), .86)
+            v = N.n("ShaderNodeCombineXYZ")
+            N.put(v.inputs[0], N.mul(N.math("ARCTAN2", c[1], c[0]), 2.2)), N.put(v.inputs[1], N.mul(d, .7))
+            ray = N.noise(1, 4, .6, v.outputs[0])                             # thrown outward in tongues
+            k = N.mul(N.sub(1.0, N.step(.78 * K, 1.75 * K, N.add(d, N.mul(N.sub(ray, .5), 2.6 * K)))), .90)
             r["color"] = N.mix(k, r["color"], (.013, .011, .010))
             return r
         return fn

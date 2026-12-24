@@ -11,7 +11,7 @@ ID = "build_order"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 W, T, Z0, H = .118, .034, .030, .300                                           # slab: across, thick, foot, height
-FIRE = (1.0, .235, .022)
+FIRE = (1.0, .165, .012)
 
 
 def glyph(d, x, y, s, g, v):
@@ -25,7 +25,7 @@ def glyph(d, x, y, s, g, v):
                 break
         P.append(c)
     q = lambda p: (x + (p[0] - 1) * s * .36, y + (p[1] - 1.5) * s * .30)
-    sd = d.path([q(p) for p in P]) - s * .050
+    sd = d.path([q(p) for p in P]) - s * .046
     d.sink(sd, .0035, .0012), d.paint("glow", sd + s * .010, v, .0008)
     if g.random() < .45:
         c = q((int(g.integers(0, 3)), int(g.integers(0, 4))))
@@ -37,27 +37,27 @@ def script(seed, side):
     """Columns of signs strung on lines of light that run the whole length of the slab."""
     def art(d):
         g = np.random.default_rng(seed)
-        n = 4
-        xs = [(-.0375 + .025 * i) * K for i in range(n)]
+        n = 3
+        xs = [(-.029 + .029 * i) * K for i in range(n)]
         for i, x in enumerate(xs):
-            wob = lambda y, i=i: .0022 * K * np.sin(y / K * 38 + i * 1.7) * (1 if i in (1, 2) else .5)
-            line = np.abs(d.x - x - wob(d.y)) - (.00055 if i % 2 else .00085) * K
+            wob = lambda y, i=i: .0022 * K * np.sin(y / K * 38 + i * 1.7) * (1 if i == 1 else .5)
+            line = np.abs(d.x - x - wob(d.y)) - (.00080 if i % 2 else .00120) * K
             v = .75 + .25 * np.sin(d.y / K * 25 + i * 2)
             d.sink(line, .0028, .0010)
             d.m["glow"] = np.maximum(d.m.get("glow", 0), (d.cov(line, .0008) * v).astype(np.float32))
             y = -.125 * K + g.uniform(0, .012) * K
             while y < .122 * K:
-                s = g.uniform(.0125, .0165) * K
-                off = (.0095 if g.random() < .5 else -.0095) * K * (-1 if x > .03 * K else 1 if x < -.03 * K else 1)
-                if abs(x + off) < .047 * K:
-                    glyph(d, x + off, y, s, g, float(g.choice([1.0, 1.0, .75, .40, .12], p=[.42, .2, .18, .12, .08])))
+                s = g.uniform(.0185, .0235) * K
+                off = (.0128 if (int(round(y / K * 1000)) + i) % 2 else -.0128) * K
+                if abs(x + off) < .0445 * K:
+                    glyph(d, x + off, y, s, g, float(g.choice([1.0, 1.0, .75, .40, .12], p=[.45, .25, .18, .08, .04])))
                     link = d.path([(x, y), (x + off * .55, y)]) - .0005 * K
                     d.sink(link, .0025, .0010), d.paint("glow", link, .7)
-                y += s * g.uniform(1.25, 1.75)
+                y += s * g.uniform(.62, .95)
         if side > 0:                                                          # the order itself: a ring with a claw in it
             cy = .018 * K
             r = np.hypot(d.x, d.y - cy)
-            hole = r - .0265 * K
+            hole = r - .0285 * K
             for k in ("glow", "cut"):
                 if k in d.m:
                     d.m[k] = d.m[k] * (1 - d.cov(hole, .001))
@@ -125,8 +125,8 @@ def frame(M, S):
             run(M, P, .0011, "copper", 5, ends=(False, False))
         run(M, [(x + s * .0115, 0, .116), (x + s * .021, .004, .121), (x + s * .026, .008, .114)], .0011, "copper", 5, .003)
     # tag wired to the foot by whoever found it
-    pan(M, S, .046, .0325, .0150, .040, .0165, "paperish", lambda d: (d.text("ORDER 0", 0, .0030 * K, .0046 * K, 0, "decal", .17), d.text("DO NOT READ ALOUD", 0, -.0036 * K, .0026 * K, 0, "decal", .16), d.scuffs(4, (.004 * K, .012 * K))), .0008, bev=.0002, step=.01, lip=.0006, tilt=8, spin=-7)
-    run(M, [(.029, .0310, .0205), (.024, .0315, .0290), (.030, .0290, .0305), (.030, .0318, .0215)], .0006, "copper", 5, .002)
+    pan(M, S, .024, .0325, .0150, .040, .0165, "paperish", lambda d: (d.text("ORDER 0", 0, .0030 * K, .0046 * K, 0, "decal", .17), d.text("DO NOT READ ALOUD", 0, -.0036 * K, .0026 * K, 0, "decal", .16), d.scuffs(4, (.004 * K, .012 * K))), .0008, bev=.0002, step=.01, lip=.0006, tilt=8, spin=-7)
+    run(M, [(.007, .0310, .0205), (.002, .0315, .0290), (.008, .0290, .0305), (.008, .0318, .0215)], .0006, "copper", 5, .002)
     # rivets and hammer marks along the foot
     for x in (-.074, -.030, .0, .074):
         turnpart(M, [(0, 0), (.0040, 0), (.0040, .0010), (.0026, .0024), (0, .0028)], (x, .030, .0085), MUZZLE, "worn", 10)
@@ -138,13 +138,13 @@ def build_build_order():
             c = _Ch(N)
             n1, n2, n3 = N.noise(9, 5, .6, dist=.6), N.noise(40, 5, .6), N.noise(3.2, 4, .55, dist=1.2)
             flaw = N.math("POWER", N.sub(1, N.math("ABSOLUTE", N.mul(N.sub(N.noise(7, 4, .55, dist=1.1), .5), 2))), 52)
-            col = N.mix(n1, (.010, .009, .013), (.050, .040, .052))
-            col = N.mix(N.mul(N.attr("wear"), N.step(.35, .60, n2)), col, (.21, .17, .19))
-            halo = N.mul(c.glow, N.add(.70, N.mul(n1, .5)))
-            deep = N.mul(N.step(.55, .80, n3), .060)                           # a little fire far inside
-            em = N.mix(N.math("ADD", N.math("MULTIPLY", flaw, .35), deep, clamp=True), (0, 0, 0), FIRE)
-            em = N.mix(halo, em, N.mix(N.step(.75, 1.0, halo), FIRE, (1.0, .46, .10)))
-            return dict(color=col, metal=.10, rough=N.add(.06, N.mul(n2, .15)), height=N.add(c.H, N.mul(n2, .0003)), emit=em, power=5.0, round=.0008)
+            col = N.mix(n1, (.007, .006, .009), (.030, .024, .032))
+            col = N.mix(N.mul(flaw, .55), col, (.085, .066, .080))                                # old healed breaks deep in the glass
+            col = N.mix(N.mul(N.mul(N.attr("wear"), N.step(.45, .70, n2)), .55), col, (.120, .098, .112))
+            halo = c.glow
+            em = N.mix(N.math("ADD", N.mul(flaw, .018), N.mul(N.step(.58, .85, n3), .022), clamp=True), (0, 0, 0), FIRE)
+            em = N.mix(halo, em, N.mix(N.step(.70, 1.0, halo), FIRE, (1.0, .30, .040)))
+            return dict(color=col, metal=.10, rough=N.add(.05, N.mul(n2, .10)), height=N.add(c.H, N.mul(n2, .0003)), emit=em, power=3.0, round=.0008)
         return fn
 
     def forged(base, hot):
