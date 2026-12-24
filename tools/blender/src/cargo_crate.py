@@ -72,12 +72,37 @@ def side(words=(), sym=None, seed=0, top=.13, ribs=None, haz=False):
     return art
 
 
+def cells(M, S):
+    """The load: eight fuel cells standing in cut foam, one of them already gone."""
+    q = place((0, 0, 0))
+    R, C = .1060, [(x, f) for f in (-.125, .125) for x in (-.405, -.135, .135, .405)]
+    ring = lambda x, f, r, n=26: [(x + r * math.cos(2 * math.pi * i / n), f + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+    foam(M, q, rounded(L - .112, W - .112, .010, 3), [(ring(x, f, R + .003), .16) for x, f in C], ZS - .052, "foamk")
+    for i, (x, f) in enumerate(C):
+        if i == 5:
+            continue
+        z, p = ZS - .200, (x, f, ZS - .200)
+        turnpart(M, [(R, 0), (R, .128), (R + .0022, .132), (R + .0022, .142), (R, .146), (R * .95, .160), (R * .80, .168), (R * .50, .172)], p, Z_, "cellw", 32, caps=(False, False))
+        turnpart(M, [(R * .52, .170), (R * .50, .176), (R * .30, .178), (.022, .178), (.022, .170), (0, .170)], p, Z_, "steel", 24, caps=(False, True))
+        turnpart(M, [(.0125, .168), (.0125, .180), (.0095, .183), (0, .183)], p, Z_, "glowc", 14, wear=False, caps=(False, True))       # charge light
+        a0 = rad(35 + 71 * i)
+        for k in (0, 1):                                                        # folding grip
+            a = a0 + math.pi * k
+            c = (x + .064 * math.cos(a), f + .064 * math.sin(a), z)
+            t = (-math.sin(a) * .030, math.cos(a) * .030)
+            run(M, [(c[0] - t[0], c[1] - t[1], z + .166), (c[0] - t[0], c[1] - t[1], z + .182), (c[0] + t[0], c[1] + t[1], z + .182), (c[0] + t[0], c[1] + t[1], z + .166)], .0042, "red_", 7, .010)
+
+
 def body(M, S):
     zc = FT + HB / 2
-    cube(M, 0, 0, zc, L - .016, W - .016, HB, "enamel", .016, 3)
+    cube(M, 0, 0, FT + .030, L - .016, W - .016, .060, "enamel", .012, 2)
+    for e in (-1, 1):                                                         # double walls round the load
+        cube(M, 0, e * (W / 2 - .031), zc, L - .016, .046, HB, "enamel", .012, 2)
+        cube(M, e * (L / 2 - .031), 0, zc, .046, W - .10, HB, "enamel", .010, 2)
+    cells(M, S)
     # sides, ends (each pressed from one sheet)
     pan(M, S, 0, W / 2 - .008, zc, L - .10, HB - .040, "enamel", side([("DIVISION", -.335, -.002, .034), ("CONVOY 12", -.335, -.044, .027), ("GROSS 212 KG", .280, .108, .0190), ("NO OPEN FLAME", .280, .080, .0178), ("LOT 5581", .280, .053, .0178), ("FUEL CELLS  8 X 40 L", .335, -.008, .0190)], (.0, .040, .092), top=.115, ribs=(12, -.50, .50, -.170, -.030)), .008, bev=.003, step=.06, lip=.008)
-    pan(M, S, 0, -W / 2 + .008, zc, L - .10, HB - .040, "enamel", side([("CAUSEWAY RUN", .28, .042, .036), ("THIS SIDE TO CAB", .28, -.002, .022)], (-.33, .040, .088), top=.16, ribs=(12, -.50, .50, -.170, -.030)), .008, "back", bev=.003, step=.06, lip=.008)
+    pan(M, S, 0, -W / 2 + .008, zc, L - .10, HB - .040, "enamel", side([("CAUSEWAY RUN", .025, .042, .036), ("THIS SIDE TO CAB", .025, -.002, .022)], (-.33, .040, .088), top=.16, ribs=(12, -.50, .50, -.170, -.030)), .008, "back", bev=.003, step=.06, lip=.008)
     for s, look in ((1, "right"), (-1, "left")):
         pan(M, S, s * (L / 2 - .008), 0, zc, W - .10, HB - .040, "enamel", side([("12", 0, -.095, .105)], None, top=.10 if s > 0 else .19, haz=True), .008, look, bev=.003, step=.06, lip=.008)
         # drop handle in its bracket
@@ -140,6 +165,7 @@ def lid(M, S):
         pan(M, S, 0, s, zc, w, HL - .034, "enamel", side([("FLAMMABLE", 0, 0, .029)] if s > 0 else [], None, top=0), .007, look, bev=.003, step=.06, lip=.006, bone=b)
     for s, look in ((L / 2 - .008, "right"), (-L / 2 + .008, "left")):
         pan(M, S, s, 0, zc, W - .10, HL - .034, "enamel", side([], None, top=0, haz=False), .007, look, bev=.003, step=.06, lip=.006, bone=b)
+    cube(M, 0, 0, ZS - .001, L - .13, W - .13, .010, "foamk", .003, 1, bone=b)                     # pad that holds the cells down
     # rubber seal in the seam
     P = rounded(L - .012, W - .012, .018, 4)
     run(M, [(x, f, ZS + .0015) for x, f in P + P[:1]], .0042, "hose", 6, ends=(False, False))
@@ -242,14 +268,15 @@ def build_cargo_crate():
             return dict(color=col, rough=.86, metal=0.0, height=N.mul(w, .0009), round=0)
         return fn
     NATURE["webb"] = webb
-    paints = {"yellow_": ((.58, .36, .030), (.46, .27, .022)), "red_": ((.42, .035, .028), (.32, .025, .020))}
+    NATURE["foamk"] = lambda G: lambda N: dict(color=N.mix(N.noise(60, 4), (.030, .031, .033), (.058, .060, .063)), rough=.94, metal=0.0, height=N.mul(N.noise(220, 3), .0006), round=0)
+    paints = {"cellw": ((.52, .52, .48), (.42, .42, .39)), "yellow_": ((.58, .36, .030), (.46, .27, .022)), "red_": ((.42, .035, .028), (.32, .025, .020))}
 
     def all_(M, S):
         body(M, S), lid(M, S), strap(M, S)
         for x in (-.42, -.14, .14, .42):
             for s, look in ((1, "f"), (-1, "b")):
                 clamp_(M, x, s * (W / 2 + .004), s, look)
-    return build_place("Cargo Crate", .72, {"cargo_all": all_}, [(RT, None, (0, 0, 0), (0, 0, .3)), ("lid", RT, (0, -W / 2, ZS), (0, -W / 2, ZS + .2)), ("strap", RT, (-.30, .1, .60), (-.30, .1, .75))], res=1500, use=("webb",), paints=paints,
+    return build_place("Cargo Crate", .72, {"cargo_all": all_}, [(RT, None, (0, 0, 0), (0, 0, .3)), ("lid", RT, (0, -W / 2, ZS), (0, -W / 2, ZS + .2)), ("strap", RT, (-.30, .1, .60), (-.30, .1, .75))], res=1500, use=("webb", "foamk"), paints=paints, lamps_={"glowc": (.10, .75, 1.0)},
                        paint=((.112, .122, .066), (.086, .094, .050)), aged=(.19, .19, .13), second=((.090, .098, .056), (.068, .074, .042)), mark=(.66, .65, .56), accent=((.600, .380, .030), (.480, .290, .022)), streak=(.52, (.135, .098, .062)), rust=((.165, .122, .078), (.088, .064, .041)), wear=.010, grime=1.0, dusty=.40)
 
 
