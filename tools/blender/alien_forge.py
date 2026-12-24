@@ -7803,8 +7803,10 @@ def overhead(M, S):
 def build_alien_forge():
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), ("core", RT, (0, 0, 1.0), (0, 0, 3.6)), ("arm_l", RT, (-1.30, .55, 4.05), (-2.05, 1.55, 3.55)), ("fore_l", "arm_l", (-2.05, 1.55, 3.55), (-.80, 2.25, 2.35)),
              ("arm_r", RT, (1.30, .55, 4.05), (2.05, 1.55, 3.55)), ("fore_r", "arm_r", (2.05, 1.55, 3.55), (.80, 2.25, 2.10))]
-    return build_place("Alien Forge", 3.1, {"forge_body": furnace, "forge_parts": lambda M, S: (melt(M, S), arms(M, S), overhead(M, S))}, bones, res=1250,
-                       alien=dict(glow=FIRE, core=(1.0, .62, .20), fire=((.10, .010, .001), (1.0, .23, .015), (1.0, .72, .28)), gem=((.022, .010, .008), (.090, .036, .020), (.420, .200, .100), .18), shell=((.026, .026, .032), (.080, .080, .092)), deep=((.0095, .0090, .0100), (.032, .030, .032)), bronze=((.170, .080, .026), (.360, .190, .070)), oil=(.080, .030, .050), burnt=(.050, .018, .006), scale=.9))
+    R = build_place("Alien Forge", 3.1, {"forge_body": furnace, "forge_parts": lambda M, S: (melt(M, S), arms(M, S), overhead(M, S))}, bones, res=1250,
+                    alien=dict(glow=FIRE, core=(1.0, .62, .20), fire=((.10, .010, .001), (1.0, .23, .015), (1.0, .72, .28)), gem=((.022, .010, .008), (.090, .036, .020), (.420, .200, .100), .18), shell=((.026, .026, .032), (.080, .080, .092)), deep=((.0095, .0090, .0100), (.032, .030, .032)), bronze=((.170, .080, .026), (.360, .190, .070)), oil=(.080, .030, .050), burnt=(.050, .018, .006), scale=.9))
+    R["power"] = {"forge_body": 2.2, "forge_parts": 2.2}                       # bright, but the swirl of the melt stays visible
+    return R
 
 
 if __name__ == "__main__":

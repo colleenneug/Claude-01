@@ -44,17 +44,12 @@ def swept_back(L, s):
     hair_short(L, s, top=.100, side=.040, part=0, sweep=.22, volume=.014, mess=.09, fringe=-1.0, back=.062, seed=7, lift=.75, hug=.75, only=lambda c: not SIDES(c))
 
 
-def tight_curls(L, s):
-    hair_crop(L, s, .0135, top=1.7, curl=.9)
-
-
-def afro(L, s):
-    """A round cloud: layer upon layer of short curls, each further out."""
-    g = np.random.default_rng(31)
+def coils(L, s, layers, seed, size=(.0042, .0068), wide=.0112):
+    """Layer upon layer of small round curls, each further out. layers: (gap between them, nearest, furthest)."""
+    g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
-    hair_crop(L, s, .016, top=1.4, curl=.9)
-    for layer, (gap, lo, hi) in enumerate(((.0085, .016, .030), (.0074, .028, .044), (.0064, .040, .056))):
-        for p, n, c in L.roots(inside, gap, 40 + layer):
+    for layer, (gap, lo, hi) in enumerate(layers):
+        for p, n, c in L.roots(inside, gap, seed + 9 + layer):
             if SIDES(c):
                 continue
             e = min(1.0, .30 + .45 * float(inside(c[None])[0]))
@@ -62,9 +57,21 @@ def afro(L, s):
             o = p + unit(n + vec(0, .10, .15)) * r
             a = unit(np.cross(n, g.normal(0, 1, 3)))
             b = np.cross(n, a)
-            k, t0 = g.uniform(.0042, .0068), g.uniform(0, 7)
+            k, t0 = g.uniform(*size), g.uniform(0, 7)
             pts = [o + (a * math.cos(t0 + t * 5.2) + b * math.sin(t0 + t * 5.2)) * k + n * (.0100 * t - .004) for t in np.linspace(0, 1, 5)]
-            L.card(pts, [n] * 5, .0112, .0092, int(g.choice((0, 0, 1, 1, 2, 2, 3))), True, arch=.2, soft=.80, flip=g.random() < .5, tilt=g.normal(0, .4))
+            L.card(pts, [n] * 5, wide, wide * .82, int(g.choice((0, 0, 1, 1, 2, 2, 3))), True, arch=.2, soft=.80, flip=g.random() < .5, tilt=g.normal(0, .4))
+
+
+def tight_curls(L, s):
+    """Close-cut coils: round curls sitting on a short dark crop."""
+    hair_crop(L, s, .0065, top=1.2, curl=.9)
+    coils(L, s, ((.0072, .004, .008), (.0066, .008, .014), (.0064, .013, .020)), 57, size=(.0034, .0054), wide=.0084)
+
+
+def afro(L, s):
+    """A round cloud of curls."""
+    hair_crop(L, s, .016, top=1.4, curl=.9)
+    coils(L, s, ((.0085, .016, .030), (.0074, .028, .044), (.0064, .040, .056)), 31)
 
 
 def top_knot(L, s):
