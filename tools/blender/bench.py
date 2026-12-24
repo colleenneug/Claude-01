@@ -6914,9 +6914,11 @@ def blanket(M, S):
     a = rad(LEAN)
     up, out = np.array((-math.sin(a), math.cos(a))), np.array((math.cos(a), math.sin(a)))
     c = np.array((BF - .035, .725))
-    rf, rb = .100, .070                                                       # clear of the cushion in front, of the rails behind
-    mid, wide = (rf - rb) / 2, (rf + rb) / 2
-    path = [c + out * rf + up * h for h in (-.06, 0, .06, .12, .16, .185)] + [c + out * (mid + wide * math.cos(b)) + up * (.192 + .036 * math.sin(b)) for b in np.linspace(.2, math.pi - .2, 11)] + [c - out * rb + up * h for h in (.185, .14, .08, 0, -.08, -.16)] + [c - out * (rb - .004) + up * h for h in (-.24, -.30)]
+    o = np.array((BF - .015, .715))                                           # the back cushion's own middle: h up along it, d out of it
+    front = [(-.05, .081), (.01, .081), (.07, .081), (.125, .079), (.160, .072), (.183, .058), (.196, .040), (.2015, .020), (.200, .002), (.192, -.010)]
+    hang = [(-.314, .870), (-.325, .835), (-.332, .80), (-.336, .74), (-.337, .66), (-.338, .58), (-.338, .50), (-.338, .42)]
+    P = [tuple(o + up * h + out * d) for h, d in front] + hang                # lies on the cushion's top edge, leans on the rail, then hangs straight down
+    path = [hermite(list(np.linspace(0, 1, len(P))), [list(p) for p in P], u) for u in np.linspace(0, 1, 60)]
     draped(M, path, tuple(c), -.44, .62, ("wool", "wool2", "wool3"), .034, 5, .05, .008, 50, 46, ((.045, .075), (.09, .17), (.185, .215), (.80, .83), (.845, .925), (.94, .97)), .042, 3.4)
 
 

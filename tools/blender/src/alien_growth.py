@@ -30,6 +30,19 @@ def human(M, S):
             d.paint("thread", q - g(.010, .022) * K, .9, .010 * K)
     pan(M, S, 0, -.11, H / 2, 3.996, H - .004, "concrete", art, .11, bev=.012, step=.35)
     cube(M, 0, -.17, H / 2, 3.99, .14, H - .02, "concrete", .012)
+
+    def rear(d):                                                              # the room next door: it has begun to come through here too (x runs the other way)
+        shutter(d, [("y", -.38), ("y", .56), ("x", -.98), ("x", .34)], (1.33, .8), 5, 5)
+        g = d.rng.uniform
+        weep(d, "stain", [(g(-1.9, 1.9), 1.45) for _ in range(9)], (.4, 1.5), (.02, .08), .6)
+        d.text("B-07", 1.30 * K, .95 * K, .26 * K, 0, "decal", .20)
+        d.scorch(-.62 * K, -.32 * K, .60 * K, .70, 0)
+        for a in np.linspace(0, 6.28, 12)[:-1]:
+            r1 = g(.7, 1.5)
+            q = d.path([((-.62 + math.cos(a + .12 * math.sin(k * 3 + a)) * r1 * k + g(-.03, .03)) * K, (-.32 + math.sin(a + .12 * math.sin(k * 3 + a)) * r1 * k + g(-.03, .03)) * K) for k in np.linspace(.08, 1, 8)])
+            d.groove(q, .009 * K, .0060, .9)
+        d.scuffs(9, (.10 * K, .5 * K))
+    pan(M, S, 0, -.237, H / 2, 3.98, H - .03, "concrete", rear, .035, "back", bev=.010, step=.35)
     pan(M, S, 0, -.02, .09, 3.99, .18, "concrete", lambda d: shutter(d, [], None, 1, 4), .06, bev=.012, step=.5)
     # pipes along the top, one torn down by the growth
     for z, r in ((2.80, .045), (2.67, .030)):
@@ -87,6 +100,11 @@ def growth(M, S):
         vein_tree(M, (p[0] / K + o * math.cos(rad(a)), p[2] / K + o * math.sin(rad(a))), a, .55 + 1.7 * s.r(t), .0060 + .010 * s.r(t), on, 40 + i, inside=inside, forks=2 if s.r(t) < .15 else 1)
     for i, (x, z, n, c) in enumerate(((1.50, 1.12, .52, 6), (.30, 1.30, .30, 5), (1.78, 2.72, .36, 5), (-.05, .36, .34, 5), (-.30, 2.66, .24, 4), (1.30, .22, .40, 5), (-1.02, .86, .20, 4), (-.62, 1.64, .18, 3), (.72, 2.12, .26, 4))):
         cluster(M, (x, hi(x, z) - .02, z), (.15 * math.sin(i * 3), 1, .10 + .2 * math.cos(i * 2)), c, n, 60 + i)
+    behind = lambda x, z: (x, -.274, z)                                       # and its first veins and crystals on the far side of the wall
+    for i, (a, L) in enumerate(((20, .85), (75, .70), (135, 1.05), (190, 1.25), (250, .75), (310, .80))):
+        vein_tree(M, (hx + .12 * math.cos(rad(a)), hz + .12 * math.sin(rad(a))), a, L, .013, behind, 90 + i, inside=lambda x, z: -1.92 < x < 1.92 and .05 < z < H - .08)
+    for i, (dx, dz, n) in enumerate(((0, 0, .34), (.26, .20, .20), (-.24, .13, .24), (.08, -.28, .22), (-.42, -.22, .15))):
+        cluster(M, (hx + dx, -.255, hz + dz), (.25 * math.sin(i * 2.2), -1, .12), (7, 4, 5, 4, 3)[i], n, 80 + i)
     # cables that plug the growth into the building
     hoses(M, [(1.95, .30, 1.60), (1.50, .44, 1.30), (1.10, .46, 1.28), (hx + .30, .46, hz + .04)], 4, .026, 1, .05, light=.5)
     hoses(M, [(hx - .26, .46, hz + .12), (.18, .42, 1.42), (-.10, .30, 1.86), (-.06, .22, 2.40), (.30, .20, 2.74), (.80, .24, 2.60)], 3, .021, 2, .04)
@@ -128,7 +146,7 @@ def build_alien_growth():
     bones = [(RT, None, (0, 0, 0), (0, 0, .5)), ("heart", RT, (HEART[0], .30, HEART[2]), (HEART[0], .60, HEART[2]))]
     R = build_place("Alien Growth", 2.0, {"growth_wall": lambda M, S: (human(M, S), debris(M, S)), "growth_body": lambda M, S: (growth(M, S), heart(M, S))}, bones, res=1300, use=("concrete", "rusty"), paints=CRADLE_PAINT, alien=dict(scale=1.1, gem=((.012, .008, .026), (.060, .032, .115), (.330, .200, .620), .17)),
                     paint=((.40, .42, .41), (.31, .33, .32)), second=((.080, .115, .130), (.055, .082, .095)), mark=(.055, .058, .062), accent=((.54, .34, .03), (.42, .26, .02)), concrete=((.215, .212, .205), (.310, .305, .292), (.100, .097, .090)), wear=.010)
-    R["power"] = {"growth_wall": 2.8, "growth_body": 2.8}                       # bright, but the runes and veins stay readable
+    R["power"] = {"growth_wall": 2.6, "growth_body": 2.0}                       # bright, but the runes and veins stay readable
     return R
 
 
