@@ -41,10 +41,10 @@ def rock_(M, S):
     zs = beds_between(LEDGE - .1, TOP, .50, 3)
     fold = lambda a: .22 * math.sin(a * .45 + 1) + .05 * (a - LEN / 2) * .6
     push = lambda a, z: lean(a, z) - (.55 if in_crack(a, z) else 0)
-    strata(M, WALL, LEN, zs, "rock", push, 1.3, (.45, 2.6), .17, .085, .22, fold, .06, 4, cell=.30)
+    strata(M, WALL, LEN, zs, "rock", push, 1.3, (.45, 2.6), .17, .085, .22, fold, .06, 4, cell=.30, back=True)
     # the drop: the same beds going down under the ledge
     drop = lambda a, o, z: (-6.0 + a, EDGE(-6.0 + a) + o, z)
-    strata(M, drop, 12.0, beds_between(0, LEDGE + .04, .60, 8), "rock", lambda a, z: -.25 + .30 * math.sin(a * .7 + z * 1.1) + .18 * (LEDGE - z) * math.sin(a * .5) * .5, 1.7, (.6, 3.0), .20, .085, .20, lambda a: .06 * math.sin(a * .6), .07, 11, cell=.36)
+    strata(M, drop, 12.0, beds_between(0, LEDGE + .04, .60, 8), "rock", lambda a, z: -.25 + .30 * math.sin(a * .7 + z * 1.1) + .18 * (LEDGE - z) * math.sin(a * .5) * .5, 1.7, (.6, 3.0), .20, .085, .20, lambda a: .06 * math.sin(a * .6), .07, 11, cell=.36, back=True)
     # floor of the ledge
     g = np.random.default_rng(2)
     hi = lambda x, f: LEDGE + .05 + .10 * fbm(np.array([[x * .9, f * .9, 0]], float), 4, 5)[0] + .30 * max(0, 1 - (f - BACK_(x)) / .9) - .16 * smooth(.75, .30, EDGE(x) - f)

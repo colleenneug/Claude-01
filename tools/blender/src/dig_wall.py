@@ -20,7 +20,7 @@ def cut_rock(M, S):
     for k, (z0, z1, f) in enumerate(STEPS):
         wall = lambda a, o, z, f=f: (-4.0 + a, f + o + .10 * math.sin(a * .9 + k), z)
         out = lambda a, z, k=k, z0=z0: .10 - .15 * (z - z0) + .16 * math.sin(a * .8 + 2 * k) + .04 * math.sin(a * 13 + z * 3)
-        strata(M, wall, 8.0, beds_between(z0 - (.05 if k else 0), z1, .34, 20 + k), "rock", out, 1.9, (.45, 2.4), .075, .050, .18, lambda a: .035 * a - .14, .05, 30 + k, cell=.24)
+        strata(M, wall, 8.0, beds_between(z0 - (.05 if k else 0), z1, .34, 20 + k), "rock", out, 1.9, (.45, 2.4), .075, .050, .18, lambda a: .035 * a - .14, .05, 30 + k, cell=.24, back=True)
         back = STEPS[k + 1][2] if k < 2 else -4.3
         hi = lambda x, y, z1=z1, back=back, k=k: z1 + .035 * (x + 4) - .14 + .05 + .05 * fbm(np.array([[x * 1.4, y * 1.4, k]], float), 4, 5)[0] + .38 * math.exp(-max(0, y - back - .10) / .26) * (.6 + .4 * math.sin(x * 1.7 + k))
         ed = lambda u, v, f=f, back=back, k=k: (-4 + 8 * u, back - .25 + (f - .10 - back + .25 + .08 * math.sin(u * 21 + k) + .05 * math.sin(u * 47)) * v)

@@ -6365,11 +6365,22 @@ def crate(M, S, p, w, l, h, yaw=0, mat="enamel", words=(), stripe=None, bone=RT,
             d.m["tone"] = np.full_like(d.x, .5)
             taken = art(d, side) if art else 0                                # art may keep part of the right-hand side for itself
             taken = taken if isinstance(taken, float) else 0
-            for t in (words if side % 2 == 0 else words[:1]):                 # stencils shrink until they fit
-                room = d.w * (.92 - taken)
-                hh = min(t[3] * K, room / (len(t[0]) * .86 + .25), d.t * (.46 if len(words) > 1 and side % 2 == 0 else .62))
+            lines = words if side % 2 == 0 else words[:1]
+            room = d.w * (.92 - taken)
+            tall = [min(t[3] * K, room / (len(t[0]) * .86 + .25), d.t * (.46 if len(lines) > 1 else .62)) for t in lines]      # stencils shrink until they fit
+            low = d.t * (.24 if stripe else 0)                                # the hazard stripe keeps the bottom
+            fit = min(1, (d.t * .84 - low) / (sum(tall) * 1.28 - .28 * tall[-1])) if lines else 1
+            y = [t[2] * d.t / 2 for t in lines]
+            if len(lines) > 1 and (stripe and y[-1] - tall[-1] / 2 < -.25 * d.t or any(y[i] - y[i + 1] < (tall[i] + tall[i + 1]) / 2 + .24 * tall[i] for i in range(len(lines) - 1))):      # lines that touch are spread out evenly
+                tall = [q * fit for q in tall]
+                top = (sum(tall) * 1.28 - .28 * tall[-1]) / 2 + low / 2
+                y = []
+                for q in tall:
+                    y.append(top - q / 2)
+                    top -= q * 1.28
+            for t, hh, yy in zip(lines, tall, y):
                 free = max(0, (room - hh * .86 * len(t[0])) / 2)
-                d.text(t[0], min(max(t[1] * d.w / 2 + d.w * taken / 2, -free), free) - d.w * taken / 2, t[2] * d.t / 2, hh, 0, t[4] if len(t) > 4 else "decal")
+                d.text(t[0], min(max(t[1] * d.w / 2 + d.w * taken / 2, -free), free) - d.w * taken / 2, yy, hh, 0, t[4] if len(t) > 4 else "decal")
             if stripe:
                 hazard(d, np.abs(d.y + d.t * .36) - d.t * .085, .09)
             d.groove(np.abs(np.abs(d.y) - d.t * .27), .006 * K, .0010, .5) if side % 2 else None

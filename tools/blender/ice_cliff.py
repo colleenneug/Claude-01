@@ -5836,11 +5836,22 @@ def crate(M, S, p, w, l, h, yaw=0, mat="enamel", words=(), stripe=None, bone=RT,
             d.m["tone"] = np.full_like(d.x, .5)
             taken = art(d, side) if art else 0                                # art may keep part of the right-hand side for itself
             taken = taken if isinstance(taken, float) else 0
-            for t in (words if side % 2 == 0 else words[:1]):                 # stencils shrink until they fit
-                room = d.w * (.92 - taken)
-                hh = min(t[3] * K, room / (len(t[0]) * .86 + .25), d.t * (.46 if len(words) > 1 and side % 2 == 0 else .62))
+            lines = words if side % 2 == 0 else words[:1]
+            room = d.w * (.92 - taken)
+            tall = [min(t[3] * K, room / (len(t[0]) * .86 + .25), d.t * (.46 if len(lines) > 1 else .62)) for t in lines]      # stencils shrink until they fit
+            low = d.t * (.24 if stripe else 0)                                # the hazard stripe keeps the bottom
+            fit = min(1, (d.t * .84 - low) / (sum(tall) * 1.28 - .28 * tall[-1])) if lines else 1
+            y = [t[2] * d.t / 2 for t in lines]
+            if len(lines) > 1 and (stripe and y[-1] - tall[-1] / 2 < -.25 * d.t or any(y[i] - y[i + 1] < (tall[i] + tall[i + 1]) / 2 + .24 * tall[i] for i in range(len(lines) - 1))):      # lines that touch are spread out evenly
+                tall = [q * fit for q in tall]
+                top = (sum(tall) * 1.28 - .28 * tall[-1]) / 2 + low / 2
+                y = []
+                for q in tall:
+                    y.append(top - q / 2)
+                    top -= q * 1.28
+            for t, hh, yy in zip(lines, tall, y):
                 free = max(0, (room - hh * .86 * len(t[0])) / 2)
-                d.text(t[0], min(max(t[1] * d.w / 2 + d.w * taken / 2, -free), free) - d.w * taken / 2, t[2] * d.t / 2, hh, 0, t[4] if len(t) > 4 else "decal")
+                d.text(t[0], min(max(t[1] * d.w / 2 + d.w * taken / 2, -free), free) - d.w * taken / 2, yy, hh, 0, t[4] if len(t) > 4 else "decal")
             if stripe:
                 hazard(d, np.abs(d.y + d.t * .36) - d.t * .085, .09)
             d.groove(np.abs(np.abs(d.y) - d.t * .27), .006 * K, .0010, .5) if side % 2 else None
@@ -6791,10 +6802,10 @@ def beds_between(z0, z1, thick, seed=1, vary=.72):
     return z
 
 
-def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, block=(.5, 2.2), step=.20, rough=.05, swing=.16, warp=lambda a: 0.0, missing=.05, seed=1, bone=RT, round_=.22, cell=.42, hole=None, ends=True):
+def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, block=(.5, 2.2), step=.20, rough=.05, swing=.16, warp=lambda a: 0.0, missing=.05, seed=1, bone=RT, round_=.22, cell=.42, hole=None, ends=True, back=False):
     """A wall of bedded rock. place(a, o, z): a along the wall, o outward -> real (x, f, z).
     zs: bed limits; out(a, z): how far the wall stands out there; block: length of the blocks a bed breaks into;
-    step: how unevenly they stand; missing: share of blocks that fell out; warp(a): folds of the beds; hole(a, z) True: leave out."""
+    step: how unevenly they stand; missing: share of blocks that fell out; warp(a): folds of the beds; hole(a, z) True: leave out; back: close it behind too."""
     g = np.random.default_rng(seed)
     for k, (z0, z1) in enumerate(zip(zs, zs[1:])):
         h = z1 - z0
@@ -6846,6 +6857,12 @@ def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, bl
                     continue
                 F.append([i * W + j, i * W + j + 1, (i + 1) * W + j + 1, (i + 1) * W + j])
                 uv.append([(cols[j][0] * K, run_[i]), (cols[j + 1][0] * K, run_[i]), (cols[j + 1][0] * K, run_[i + 1]), (cols[j][0] * K, run_[i + 1])])
+        if back:
+            R = len(rows) - 1
+            for j in range(W - 1):
+                if not (hole and hole((cols[j][0] + cols[j + 1][0]) / 2, z0 + h / 2)):
+                    F.append([R * W + j, R * W + j + 1, j + 1, j])
+                    uv.append([(cols[j][0] * K, run_[R]), (cols[j + 1][0] * K, run_[R]), (cols[j + 1][0] * K, run_[R] + h * K), (cols[j][0] * K, run_[R] + h * K)])
         if ends:
             for j in (0, W - 1):                                              # close both ends of the course
                 R = len(rows)
@@ -7334,7 +7351,7 @@ def relief(P):
         d -= deep * np.sqrt(k) * np.clip((z - low) / .8, 0, 1)
     d += .38 * np.exp(-(z / .9) ** 2)
     layer = np.sin(z * 5.2 + .9 * np.sin(x * .7))                               # softer summers melted back into fine ledges
-    return d - .035 * np.clip(layer * 3 - 1.6, 0, 1)
+    return np.maximum(d - .035 * np.clip(layer * 3 - 1.6, 0, 1), -2.70 + .05 * np.sin(x * 9 + z * 5))      # the deepest cleft still has ice behind it
 
 
 TOPS = Cleft(-7, 7, 0, 1, 1.0, 3, .34, .06, 12, .1)
@@ -7356,9 +7373,9 @@ def ice_(M, S):
 
 def rock_(M, S):
     """The mountain coming through: a buttress on the left, a rib on the right, the bed underneath."""
-    strata(M, lambda a, o, z: (-7.2 + a, o, z), 3.3, beds_between(0, 5.6, .85, 5), "rock", lambda a, z: front(-7.2 + a) + 1.05 - .17 * z + .40 * math.sin(a * 1.4 + z * .4) - 1.0 * max(0, a - 2.1) ** 1.5, 2.2, (.6, 2.2), .22, .12, .2, lambda a: .42 * a, .06, 7, cell=.28)
-    strata(M, lambda a, o, z: (3.4 + a, o, z), 3.7, beds_between(0, 3.0, .75, 6), "rock", lambda a, z: front(3.4 + a) + 1.0 - .26 * z + .35 * math.sin(a * 1.9 + 1) - 1.0 * max(0, .8 - a), 2.0, (.6, 2.2), .22, .12, .2, lambda a: -.16 * a, .06, 9, cell=.28)
-    strata(M, lambda a, o, z: (-4.0 + a, o, z), 7.8, beds_between(0, 1.15, .6, 8), "rock", lambda a, z: front(-4.0 + a) * .6 + .55 - .3 * z + .4 * math.sin(a * 1.2), 1.6, (.6, 2.2), .24, .12, .2, lambda a: .05 * math.sin(a), .14, 10, cell=.30)
+    strata(M, lambda a, o, z: (-7.2 + a, o, z), 3.3, beds_between(0, 5.6, .85, 5), "rock", lambda a, z: front(-7.2 + a) + 1.05 - .17 * z + .40 * math.sin(a * 1.4 + z * .4) - 1.0 * max(0, a - 2.1) ** 1.5, 2.2, (.6, 2.2), .22, .12, .2, lambda a: .42 * a, .06, 7, cell=.28, back=True)
+    strata(M, lambda a, o, z: (3.4 + a, o, z), 3.7, beds_between(0, 3.0, .75, 6), "rock", lambda a, z: front(3.4 + a) + 1.0 - .26 * z + .35 * math.sin(a * 1.9 + 1) - 1.0 * max(0, .8 - a), 2.0, (.6, 2.2), .22, .12, .2, lambda a: -.16 * a, .06, 9, cell=.28, back=True)
+    strata(M, lambda a, o, z: (-4.0 + a, o, z), 7.8, beds_between(0, 1.15, .6, 8), "rock", lambda a, z: front(-4.0 + a) * .6 + .55 - .3 * z + .4 * math.sin(a * 1.2), 1.6, (.6, 2.2), .24, .12, .2, lambda a: .05 * math.sin(a), .14, 10, cell=.30, back=True)
     g = np.random.default_rng(3)
     for i in range(20):
         x = g.uniform(-6.8, 6.8)

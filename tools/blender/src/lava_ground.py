@@ -118,31 +118,32 @@ def rocks_(M, S):
         q = place((x, f, .66), g.uniform(0, 360), 90 + g.uniform(-10, 10), 0)
         L = g.uniform(.45, 1.0)
         splinter(M, [[q(.22 * math.cos(rad(60 * j)), .22 * math.sin(rad(60 * j)), z) for j in range(6)] for z in (-L / 2, L / 2)], "rock", .018, 800 + i, jit=.012)
-    # ash, lying in the lee of everything that stands up, thin and torn at its edge
+    # ash, lying in the lee of everything that stands up, the stones it sinks between draw its edge
     for i, (x, f, w, l, h) in enumerate(((-2.2, -1.15, 1.75, .60, .15), (1.3, 3.25, 1.25, .60, .16), (-3.1, 3.1, .95, .95, .13), (3.3, 1.60, .70, .65, .15), (-.7, 2.75, .85, .62, .10), (-.5, -3.2, 1.1, .62, .13), (3.2, 3.2, .85, .80, .14), (-3.45, .1, .55, .75, .13))):
         a0 = g.uniform(0, 6.28)
 
         def rim(a, a0=a0):
-            return 1 + .20 * math.sin(3 * a + a0) + .13 * math.sin(5 * a + 2 * a0) + .08 * math.sin(11 * a + a0)
+            return 1.12 + .13 * math.sin(2 * a + a0) + .07 * math.sin(5 * a + 2 * a0)
 
         def ed(u, v, x=x, f=f, w=w, l=l, rim=rim):
             p, q = 2 * u - 1, 2 * v - 1
             p, q = p * math.sqrt(1 - q * q / 2), q * math.sqrt(1 - p * p / 2)
             k = rim(math.atan2(q, p)) * math.hypot(p, q) / max(1e-6, math.hypot(p, q))
-            return x + w * p * k, f + l * q * k
+            return max(-3.84, min(3.84, x + w * p * k)), max(-3.84, min(3.84, f + l * q * k))
 
         def hgt(a, b, x=x, f=f, w=w, l=l, h=h, rim=rim):
             p, q = (a - x) / w, (b - f) / l
             d = math.hypot(p, q) / rim(math.atan2(q, p))
             n = fbm(np.array([[a * 2.2, b * 2.2, 0]], float), 4, 2)[0]
-            return .47 + h * max(0, 1 - d * d) * (1 + .7 * n) + .03 * n - .07 * smooth(.75, 1.0, d)
-        field(M, 0, 1, 0, 1, hgt, "sand", 26, 20, edge=ed)
+            m = fbm(np.array([[a * 9.0, b * 9.0, 4]], float), 3, 5)[0]
+            return .415 + (h * 1.15 + .075) * max(0, 1 - d * d) ** .8 * (1 + .55 * n) + .045 * n + .014 * m - .16 * smooth(3.45, 3.84, max(abs(a), abs(b)))
+        field(M, 0, 1, 0, 1, hgt, "sand", 34, 26, edge=ed)
 
 
 def build_lava_ground():
     bones = [(RT, None, (0, 0, 0), (0, 0, .5)), ("melt", RT, (0, 0, 0), (0, 0, .3))]
     return build_place("Lava Ground", 4.2, {"lava_crust": lambda M, S: (crust_(M, S), vent(M, S)), "lava_rocks": lambda M, S: (rocks_(M, S), melt(M, S))}, bones, res=850, use=("rock", "lava", "sand"),
-                       rock=((.0070, .0064, .0068), (.019, .0168, .0165), (.0030, .0027, .0030)), strata=0.0, sandc=((.030, .028, .027), (.056, .052, .050), (.012, .011, .0105)))
+                       rock=((.0070, .0064, .0068), (.019, .0168, .0165), (.0030, .0027, .0030)), strata=0.0, sandc=((.0150, .0138, .0135), (.0300, .0275, .0265), (.0075, .0068, .0066)))
 
 
 if __name__ == "__main__":

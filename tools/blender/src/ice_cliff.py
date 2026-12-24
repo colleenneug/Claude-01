@@ -35,7 +35,7 @@ def relief(P):
         d -= deep * np.sqrt(k) * np.clip((z - low) / .8, 0, 1)
     d += .38 * np.exp(-(z / .9) ** 2)
     layer = np.sin(z * 5.2 + .9 * np.sin(x * .7))                               # softer summers melted back into fine ledges
-    return d - .035 * np.clip(layer * 3 - 1.6, 0, 1)
+    return np.maximum(d - .035 * np.clip(layer * 3 - 1.6, 0, 1), -2.70 + .05 * np.sin(x * 9 + z * 5))      # the deepest cleft still has ice behind it
 
 
 TOPS = Cleft(-7, 7, 0, 1, 1.0, 3, .34, .06, 12, .1)
@@ -57,9 +57,9 @@ def ice_(M, S):
 
 def rock_(M, S):
     """The mountain coming through: a buttress on the left, a rib on the right, the bed underneath."""
-    strata(M, lambda a, o, z: (-7.2 + a, o, z), 3.3, beds_between(0, 5.6, .85, 5), "rock", lambda a, z: front(-7.2 + a) + 1.05 - .17 * z + .40 * math.sin(a * 1.4 + z * .4) - 1.0 * max(0, a - 2.1) ** 1.5, 2.2, (.6, 2.2), .22, .12, .2, lambda a: .42 * a, .06, 7, cell=.28)
-    strata(M, lambda a, o, z: (3.4 + a, o, z), 3.7, beds_between(0, 3.0, .75, 6), "rock", lambda a, z: front(3.4 + a) + 1.0 - .26 * z + .35 * math.sin(a * 1.9 + 1) - 1.0 * max(0, .8 - a), 2.0, (.6, 2.2), .22, .12, .2, lambda a: -.16 * a, .06, 9, cell=.28)
-    strata(M, lambda a, o, z: (-4.0 + a, o, z), 7.8, beds_between(0, 1.15, .6, 8), "rock", lambda a, z: front(-4.0 + a) * .6 + .55 - .3 * z + .4 * math.sin(a * 1.2), 1.6, (.6, 2.2), .24, .12, .2, lambda a: .05 * math.sin(a), .14, 10, cell=.30)
+    strata(M, lambda a, o, z: (-7.2 + a, o, z), 3.3, beds_between(0, 5.6, .85, 5), "rock", lambda a, z: front(-7.2 + a) + 1.05 - .17 * z + .40 * math.sin(a * 1.4 + z * .4) - 1.0 * max(0, a - 2.1) ** 1.5, 2.2, (.6, 2.2), .22, .12, .2, lambda a: .42 * a, .06, 7, cell=.28, back=True)
+    strata(M, lambda a, o, z: (3.4 + a, o, z), 3.7, beds_between(0, 3.0, .75, 6), "rock", lambda a, z: front(3.4 + a) + 1.0 - .26 * z + .35 * math.sin(a * 1.9 + 1) - 1.0 * max(0, .8 - a), 2.0, (.6, 2.2), .22, .12, .2, lambda a: -.16 * a, .06, 9, cell=.28, back=True)
+    strata(M, lambda a, o, z: (-4.0 + a, o, z), 7.8, beds_between(0, 1.15, .6, 8), "rock", lambda a, z: front(-4.0 + a) * .6 + .55 - .3 * z + .4 * math.sin(a * 1.2), 1.6, (.6, 2.2), .24, .12, .2, lambda a: .05 * math.sin(a), .14, 10, cell=.30, back=True)
     g = np.random.default_rng(3)
     for i in range(20):
         x = g.uniform(-6.8, 6.8)

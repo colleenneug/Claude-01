@@ -14,10 +14,10 @@ def beds_between(z0, z1, thick, seed=1, vary=.72):
     return z
 
 
-def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, block=(.5, 2.2), step=.20, rough=.05, swing=.16, warp=lambda a: 0.0, missing=.05, seed=1, bone=RT, round_=.22, cell=.42, hole=None, ends=True):
+def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, block=(.5, 2.2), step=.20, rough=.05, swing=.16, warp=lambda a: 0.0, missing=.05, seed=1, bone=RT, round_=.22, cell=.42, hole=None, ends=True, back=False):
     """A wall of bedded rock. place(a, o, z): a along the wall, o outward -> real (x, f, z).
     zs: bed limits; out(a, z): how far the wall stands out there; block: length of the blocks a bed breaks into;
-    step: how unevenly they stand; missing: share of blocks that fell out; warp(a): folds of the beds; hole(a, z) True: leave out."""
+    step: how unevenly they stand; missing: share of blocks that fell out; warp(a): folds of the beds; hole(a, z) True: leave out; back: close it behind too."""
     g = np.random.default_rng(seed)
     for k, (z0, z1) in enumerate(zip(zs, zs[1:])):
         h = z1 - z0
@@ -69,6 +69,12 @@ def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, bl
                     continue
                 F.append([i * W + j, i * W + j + 1, (i + 1) * W + j + 1, (i + 1) * W + j])
                 uv.append([(cols[j][0] * K, run_[i]), (cols[j + 1][0] * K, run_[i]), (cols[j + 1][0] * K, run_[i + 1]), (cols[j][0] * K, run_[i + 1])])
+        if back:
+            R = len(rows) - 1
+            for j in range(W - 1):
+                if not (hole and hole((cols[j][0] + cols[j + 1][0]) / 2, z0 + h / 2)):
+                    F.append([R * W + j, R * W + j + 1, j + 1, j])
+                    uv.append([(cols[j][0] * K, run_[R]), (cols[j + 1][0] * K, run_[R]), (cols[j + 1][0] * K, run_[R] + h * K), (cols[j][0] * K, run_[R] + h * K)])
         if ends:
             for j in (0, W - 1):                                              # close both ends of the course
                 R = len(rows)

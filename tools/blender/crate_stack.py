@@ -5836,11 +5836,22 @@ def crate(M, S, p, w, l, h, yaw=0, mat="enamel", words=(), stripe=None, bone=RT,
             d.m["tone"] = np.full_like(d.x, .5)
             taken = art(d, side) if art else 0                                # art may keep part of the right-hand side for itself
             taken = taken if isinstance(taken, float) else 0
-            for t in (words if side % 2 == 0 else words[:1]):                 # stencils shrink until they fit
-                room = d.w * (.92 - taken)
-                hh = min(t[3] * K, room / (len(t[0]) * .86 + .25), d.t * (.46 if len(words) > 1 and side % 2 == 0 else .62))
+            lines = words if side % 2 == 0 else words[:1]
+            room = d.w * (.92 - taken)
+            tall = [min(t[3] * K, room / (len(t[0]) * .86 + .25), d.t * (.46 if len(lines) > 1 else .62)) for t in lines]      # stencils shrink until they fit
+            low = d.t * (.24 if stripe else 0)                                # the hazard stripe keeps the bottom
+            fit = min(1, (d.t * .84 - low) / (sum(tall) * 1.28 - .28 * tall[-1])) if lines else 1
+            y = [t[2] * d.t / 2 for t in lines]
+            if len(lines) > 1 and (stripe and y[-1] - tall[-1] / 2 < -.25 * d.t or any(y[i] - y[i + 1] < (tall[i] + tall[i + 1]) / 2 + .24 * tall[i] for i in range(len(lines) - 1))):      # lines that touch are spread out evenly
+                tall = [q * fit for q in tall]
+                top = (sum(tall) * 1.28 - .28 * tall[-1]) / 2 + low / 2
+                y = []
+                for q in tall:
+                    y.append(top - q / 2)
+                    top -= q * 1.28
+            for t, hh, yy in zip(lines, tall, y):
                 free = max(0, (room - hh * .86 * len(t[0])) / 2)
-                d.text(t[0], min(max(t[1] * d.w / 2 + d.w * taken / 2, -free), free) - d.w * taken / 2, t[2] * d.t / 2, hh, 0, t[4] if len(t) > 4 else "decal")
+                d.text(t[0], min(max(t[1] * d.w / 2 + d.w * taken / 2, -free), free) - d.w * taken / 2, yy, hh, 0, t[4] if len(t) > 4 else "decal")
             if stripe:
                 hazard(d, np.abs(d.y + d.t * .36) - d.t * .085, .09)
             d.groove(np.abs(np.abs(d.y) - d.t * .27), .006 * K, .0010, .5) if side % 2 else None
@@ -6824,13 +6835,13 @@ def stack(M, S):
     crate(M, S, (-.33, .02, .138), .66, .98, .56, 0, "enamel", [("CRADLE 04", -.15, .1, .085), ("DRY STORES", -.15, -.42, .045)], True, art=label, seed=1)
     crate(M, S, (.345, .02, .138), .64, .98, .46, 0, "olive_", [("DIV 12", -.18, .15, .095), ("88 KG", -.18, -.45, .050)], art=label, seed=2)
     crate(M, S, (-.37, .10, .712), .54, .70, .42, 3, "blue", [("WATER", -.12, .1, .080), ("POTABLE", -.12, -.42, .040)], art=label, seed=3)
-    crate(M, S, (.33, .00, .612), .60, .80, .40, -4, "red_", [("MEDICAL", 0, .05, .080)], seed=4, art=lambda d, s: (d.paint("decal", np.minimum(d.box(-.38 * d.w, 0, .10 * K, .032 * K), d.box(-.38 * d.w, 0, .032 * K, .10 * K)), 1.0) if s == 0 else None))
+    crate(M, S, (.33, .00, .612), .60, .80, .40, -4, "red_", [("MEDICAL", .30, .05, .052)], seed=4, art=lambda d, s: (d.paint("decal", np.minimum(d.box(-.38 * d.w, 0, .080 * K, .026 * K), d.box(-.38 * d.w, 0, .026 * K, .080 * K)), 1.0) if s == 0 else None))
     crate(M, S, (.27, .05, 1.026), .56, .62, .34, 5, "enamel", [("FILTERS", -.10, .1, .065), ("LOT 88", -.10, -.42, .036)], art=label, seed=5)
     crate(M, S, (-.40, .06, 1.146), .44, .46, .30, -9, "yellow_", [("CELLS", 0, .1, .062), ("6.8 CSE", 0, -.42, .034)], seed=6)
     # ratchet straps: over the top and down to the pallet
-    webbing(M, [(-.52, .515, .16), (-.52, .515, .702), (-.52, .462, .716), (-.52, .456, 1.134), (-.52, .30, 1.150), (-.52, -.22, 1.150), (-.52, -.248, 1.134), (-.52, -.262, .716), (-.52, -.475, .702), (-.52, -.475, .16)], .045, X_)
+    webbing(M, [(-.595, .522, .16), (-.595, .522, .702), (-.595, .462, .716), (-.595, .456, 1.134), (-.595, .30, 1.150), (-.595, -.22, 1.150), (-.595, -.248, 1.134), (-.595, -.262, .716), (-.595, -.482, .702), (-.595, -.482, .16)], .045, X_)
     webbing(M, [(.58, .515, .16), (.58, .515, .602), (.58, .412, .616), (.58, .404, 1.02), (.50, .35, 1.030), (.49, .35, 1.372), (.49, -.24, 1.376), (.50, -.27, 1.03), (.58, -.41, 1.016), (.58, -.412, .616), (.58, -.475, .602), (.58, -.475, .16)], .045, X_)
-    for x, f, z in ((-.52, .468, .93), (.58, .528, .37)):                       # ratchets
+    for x, f, z in ((-.595, .472, .93), (.58, .528, .37)):                       # ratchets
         cube(M, x, f + .012, z, .062, .022, .110, "steel", .005)
         for s in (-1, 1):
             cube(M, x + s * .032, f + .026, z, .006, .046, .120, "steel", .002)
