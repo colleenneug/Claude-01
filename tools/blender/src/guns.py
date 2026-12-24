@@ -24,7 +24,15 @@ class Duct:
         self.bend, self.n, self.f0, self.L = bend, n, P[0, 0], self.t[-1]
 
     def at(self, t):
-        return hermite(self.t, self.v, t) if self.bend else np.array([np.interp(t, self.t, c) for c in self.v.T])
+        if self.bend:
+            return hermite(self.t, self.v, t)
+        if STYLE.flow:                                                   # flat at every station, smooth between them
+            i = int(min(max(np.searchsorted(self.t, t, side="right") - 1, 0), len(self.t) - 2))
+            k = min(max((t - self.t[i]) / max(self.t[i + 1] - self.t[i], 1e-9), 0.0), 1.0)
+            v = self.v[i] + (self.v[i + 1] - self.v[i]) * k * k * (3 - 2 * k)
+            v[0] = np.interp(t, self.t, self.v[:, 0])
+            return v
+        return np.array([np.interp(t, self.t, c) for c in self.v.T])
 
     def frame(self, t):
         """centre, along, across (up for a line that runs forward)."""
@@ -39,9 +47,10 @@ class Duct:
 
     def x(self, q, v):
         hw, dn, up, ct, cb = q[2:]
-        if self.n:
+        n = self.n or STYLE.n
+        if n:
             m, r = (up - dn) / 2, (up + dn) / 2
-            return hw * max(0.0, 1 - min(1, abs((v - m) / r)) ** self.n) ** (1 / self.n)
+            return hw * max(0.0, 1 - min(1, abs((v - m) / r)) ** n) ** (1 / n)
         return hw - max(0.0, ct - (up - v)) - max(0.0, cb - (v + dn))
 
     def ring(self, t, e=.0012, grow=0.0):
@@ -49,13 +58,14 @@ class Duct:
         q, c, T, V = self.frame(t)
         hw, dn, up, ct, cb = q[2:]
         hw, dn, up = hw + grow, dn + grow, up + grow
-        if self.n:
+        n = self.n or STYLE.n
+        if n:
             m, r = (up - dn) / 2, (up + dn) / 2
             out = []
             for j in range(32):
                 a = 2 * math.pi * j / 32
                 s, k = math.sin(a), math.cos(a)
-                out.append(c + X_ * math.copysign(abs(s) ** (2 / self.n), s) * hw + V * (m + math.copysign(abs(k) ** (2 / self.n), k) * r))
+                out.append(c + X_ * math.copysign(abs(s) ** (2 / n), s) * hw + V * (m + math.copysign(abs(k) ** (2 / n), k) * r))
             return out, [0.0] * 32
         ct, cb = max(ct, .0004), max(cb, .0004)
         C = [(hw - cb, -dn), (hw, -dn + cb), (hw, up - ct), (hw - ct, up)]
@@ -75,6 +85,8 @@ class Duct:
         ts = sorted({t0, t1, *(q for q in self.t if t0 < q < t1)}) if rows is None else list(np.linspace(t0, t1, rows))
         k = min(e, (t1 - t0) * .2)
         if rows is None:
+            if STYLE.flow:
+                ts = [a + (b - a) * i / 5 for a, b in zip(ts, ts[1:]) for i in range(5)] + [t1]
             ts = [t0, t0 + k, t0 + 2.2 * k] + [q for q in ts if t0 + 2.5 * k < q < t1 - 2.5 * k] + [t1 - 2.2 * k, t1 - k, t1]
         R, W = [], []
         for i, t in enumerate(ts):
@@ -127,13 +139,16 @@ class Maker:
         self.name = name
         self.th, self.wide, self.line, self.trim, self.bolt, self.edge, self.bev = 1.0, 1.0, .0050, .0022, .0021, "jog", .0016
         self.roles, self.words, self.colours, self.extras = {}, ("CRADLE ISSUE", "SER 0417"), {}, None
+        self.n, self.flow, self.bevk, self.warp = None, False, 1.0, None       # round sections, flowing lengths, softer edges, a pull on the whole shape
+        self.parts, self.ink, self.materials, self.bones = {}, {}, None, {}    # own versions of shared parts and brush strokes; own metals
+        self.seg = 1
         self.__dict__.update(k)
 
     def mat(self, role):
         return self.roles.get(role, role)
 
-    def outline(self, pts):
-        """Redraw one edge of a panel in the maker's hand. pts: [(0..1, value), ...]."""
+    def outline(self, pts, inward=1, base=None):
+        """Redraw one edge of a panel in the maker's hand. pts: [(0..1, value), ...]; inward: sign that shrinks the panel; base: a straight edge."""
         if pts is None or self.edge == "jog" or len(pts) < 3:
             return pts
         if self.edge == "plain":
@@ -150,11 +165,14 @@ class Maker:
         return art_jog(self.line if line is None else line, self.trim if trim is None else trim, self.bolt if bolts is None else bolts, **k)
 
 
+STYLE = Maker()                                                          # whoever is at the bench; build_gun() sets it
+
+
 def panel(M, S, d, t0, t1, v0, v1, role, art=None, th=.0032, off=.0006, top=None, bot=None, front=None, back=None, bone=GB, side=0, x=0.0, h=None, step=.012, bev=None, lip=.004):
     """Armour panel on the flank of a Duct. top, bot: [(t, height), ...]; front, back: [(height, t), ...]. side: 0 both, 1 left only, -1 right only."""
-    H = lambda e: S.outline(sorted([((t1 - t) / (t1 - t0), v) for t, v in e])) if e else None
-    K = lambda e: S.outline(sorted([((v - v0) / (v1 - v0), -t) for v, t in e])) if e else None
-    return plate(M, SideOf(d, x), (v0, v1), (-t1, -t0), off, th * S.th, S.mat(role), bone, H(bot), H(top), K(front), K(back), h, bev or min(S.bev, th * S.th * .6), step, lip,
+    H = lambda e, i, b: S.outline(sorted([((t1 - t) / (t1 - t0), v) for t, v in e]) if e else None, i, b)
+    K = lambda e, i, b: S.outline(sorted([((v - v0) / (v1 - v0), -t) for v, t in e]) if e else None, i, b)
+    return plate(M, SideOf(d, x), (v0, v1), (-t1, -t0), off, th * S.th, S.mat(role), bone, H(bot, 1, v0), H(top, -1, v1), K(front, 1, -t1), K(back, -1, -t0), h, bev or min(S.bev, th * S.th * .6), step, lip,
                  mirror={0: True, 1: False, -1: "R"}[side], sided=side == 0, art=art or S.art())
 
 
@@ -165,7 +183,7 @@ def _cut_edges(M, bm, mat, bone, bev, seg, mirror, sharp):
     edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > rad(sharp)]
     for q in bmesh.ops.bevel(bm, geom=edges, offset=bev, segments=seg, profile=0.5, affect="EDGES", clamp_overlap=True)["faces"]:
         q[lay] = 1
-    wide = [q for q in bm.faces if not q[lay] and min(e.calc_length() for e in q.edges) > bev * 1.2 and q.calc_area() > (bev * 4.5) ** 2]
+    wide = [q for q in bm.faces if not q[lay] and q.calc_area() > (bev * 4.5) ** 2 and (min(e.calc_length() for e in q.edges) > bev * 1.2 or q.calc_area() > (bev * 14) ** 2)]
     if wide:
         bmesh.ops.inset_individual(bm, faces=wide, thickness=bev * .9, use_even_offset=True)
     big = [q for q in bm.faces if len(q.verts) > 4]
@@ -182,7 +200,7 @@ def slab(M, pts, x0, x1, mat, bone=GB, bev=.0012, seg=2, mirror=False):
     r = bmesh.ops.extrude_face_region(bm, geom=[f])
     bmesh.ops.translate(bm, verts=[v for v in r["geom"] if isinstance(v, bmesh.types.BMVert)], vec=(x1 - x0, 0, 0))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    _cut_edges(M, bm, mat, bone, min(bev, abs(x1 - x0) * .45), seg, mirror, 24)
+    _cut_edges(M, bm, mat, bone, min(bev * STYLE.bevk, abs(x1 - x0) * .45), max(seg, STYLE.seg), mirror, 24)
 
 
 def block(M, x, f, z, w, l, h, mat, bone=GB, bev=.0012, seg=2, tilt=0, mirror=False, taper=(1, 1)):
@@ -195,7 +213,7 @@ def block(M, x, f, z, w, l, h, mat, bone=GB, bev=.0012, seg=2, tilt=0, mirror=Fa
         p, q, r = v.co.x * w * (1 + (taper[0] - 1) * k), v.co.y * l * (1 + (taper[1] - 1) * k), v.co.z * h
         v.co = Vector(at(x, f, z) + X_ * p + at(0, -c, -s) * q + at(0, -s, c) * r)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    _cut_edges(M, bm, mat, bone, min(bev, min(w, l, h) * .4), seg, mirror, 30)
+    _cut_edges(M, bm, mat, bone, min(bev * STYLE.bevk, min(w, l, h) * .4), max(seg, STYLE.seg), mirror, 30)
 
 
 def turned(M, prof, f, z, mat, bone=GB, seg=28, x=0.0, axis=None, mirror=False, **k):
@@ -409,15 +427,27 @@ def maker_materials(S, **colours):
 
 
 def build_gun(name, make, bones, S=None, **colours):
-    """make(M, S, glasses) adds the parts; bones: [(name, parent, head (f, z), tail (f, z)), ...]."""
-    S = S or Maker()
+    """make(M, S, glasses) adds the parts; bones: [(name, parent, head (f, z) or (x, f, z), tail), ...]."""
+    global STYLE
+    S = STYLE = S or globals().get("MAKER") or Maker()
+    S.bones = {n: (a[-2:], b[-2:]) for n, p, a, b in bones}
+    joint = lambda q: at(*q) if len(q) == 3 else at(0, *q)                    # (f, z), or (x, f, z) for parts off the middle line
+    for stroke, own in S.ink.items():
+        setattr(Canvas, stroke, lambda d, *a, _own=own, _plain=getattr(Canvas, stroke), **k: (_own(_plain, d, *a, **k), d)[1])
+    for part, own in S.parts.items():
+        globals()[part] = lambda M, S, *a, _own=own, _plain=globals()[part], **k: _own(_plain, M, S, *a, **k)
     new_scene(name)
     CANVASES.reset()
-    CANVASES.res = float(os.environ.get("KIT_RES", 3600))
-    mats = maker_materials(S, **colours)
+    CANVASES.res = float(os.environ.get("KIT_RES", globals().get("RES", 3600)))
+    mats = (S.materials or maker_materials)(S, **colours)
     M, glasses = Mesh(), []
     M.fine = 1.0
     make(M, S, glasses)
+    if S.warp:
+        M.v = [np.asarray(S.warp(np.asarray(v, float)), float) for v in M.v]
+        glasses = [([S.warp(np.asarray(v, float)) for v in pts], b) for pts, b in glasses]
+        straight = joint
+        joint = lambda q: np.asarray(S.warp(straight(q)), float)
     parts = M.build(name.replace(" ", ""), mats)
     own = ID
     sets = {own: [(o, None) for o in parts.values()]}
@@ -425,7 +455,7 @@ def build_gun(name, make, bones, S=None, **colours):
     CANVASES.finish(every, mats.values())
     for o in every:
         even_normals(o)
-    rig = machine_rig(name.replace(" ", ""), [(n, p, at(0, *a) * ZOOM, at(0, *b) * ZOOM) for n, p, a, b in bones])
+    rig = machine_rig(name.replace(" ", ""), [(n, p, joint(a) * ZOOM, joint(b) * ZOOM) for n, p, a, b in bones])
     ready = {}
     if glasses:
         g = glass_panes(glasses)
@@ -689,3 +719,25 @@ def bolt_arm(M, S, f, z, x, drop=.026, out=.030, r=.0088, sweep=-.006):
         q = 2 * math.pi * i / 16
         e = t * math.cos(q) + u * math.sin(q)
         box(M, (b + d * .0095 + e * r, np.cross(d, e), d, e), (.0017, .0080, .0012), S.mat("gun"), "bolt", .0003, 1)
+
+
+# ------------------------------------------------- flat work for crates and tools ---
+def face(M, S, c, right, up, w, h, role, art=None, th=.006, off=.0004, cut=0.0, bone=GB, bev=.0016, step=.05, lip=.006, mirror=False, seed=None):
+    """Flat panel w x h centred on c with its picture upright; cut: chamfered corners (one number, or four from bottom left, clockwise)."""
+    r, u = np.asarray(right, float), np.asarray(up, float)
+    n = np.cross(r, u)
+    k = (cut,) * 4 if np.isscalar(cut) else cut
+    U0 = sorted({(0.0, -w / 2 + k[0]), (k[0] / h, -w / 2), (1 - k[1] / h, -w / 2), (1.0, -w / 2 + k[1])}) if max(k) else None
+    U1 = sorted({(0.0, w / 2 - k[3]), (k[3] / h, w / 2), (1 - k[2] / h, w / 2), (1.0, w / 2 - k[2])}) if max(k) else None
+    return plate(M, Flat((np.asarray(c, float), r, u, n)), (-h / 2, h / 2), (-w / 2, w / 2), off, th, S.mat(role), bone, U0=U0, U1=U1, bev=bev, step=step, lip=lip, mirror=mirror, art=art or S.art(), seed=seed)
+
+
+def extrude(M, S, pts, org, a, b, depth, role, bone=GB, bev=.002, seg=2, mirror=False):
+    """Any flat outline [(along a, along b), ...] pushed out by depth along a x b, with worn bevels."""
+    a, b, o = np.asarray(a, float), np.asarray(b, float), np.asarray(org, float)
+    bm = bmesh.new()
+    f = bm.faces.new([bm.verts.new(o + a * p + b * q) for p, q in pts])
+    r = bmesh.ops.extrude_face_region(bm, geom=[f])
+    bmesh.ops.translate(bm, verts=[v for v in r["geom"] if isinstance(v, bmesh.types.BMVert)], vec=np.cross(a, b) * depth)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    _cut_edges(M, bm, S.mat(role), bone, min(bev, abs(depth) * .45), seg, mirror, 24)
