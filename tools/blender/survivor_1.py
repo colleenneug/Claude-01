@@ -5699,10 +5699,11 @@ def undershirt(M, person, mats, mat, hole, r_in=.0615, reach=.05, off=.0022, vee
     """What shows in an open collar: a close-fitting shirt with a ribbed neckband. -> object for the garments list"""
     P = person.P
     own = NeckLine(person, r_in, r_in - .003, r_in + .002, vee, 34)
+    under = NeckLine(person, r_in - .0045, r_in - .0075, r_in - .0025, vee, 34)       # the cloth runs up behind the band, so no skin shows between
     c = P[person.F].mean(1)
-    k = np.flatnonzero(own.outside(c) & ~hole.outside(c, reach) & (person.part[person.F] == 0).all(1) & (c[:, 2] > 1.36))
+    k = np.flatnonzero(under.outside(c) & ~hole.outside(c, reach) & (person.part[person.F] == 0).all(1) & (c[:, 2] > 1.36))
     ob = body_part(person, k, "Shirt", 1)
-    level_rim(ob, [own], .012)
+    level_rim(ob, [under], .012)
     ob.data.update()
     V, N = np.array([v.co for v in ob.data.vertices]), np.array([v.normal for v in ob.data.vertices])
     ob.data.vertices.foreach_set("co", (V + N * off).ravel())
@@ -8473,7 +8474,7 @@ def hood_down(D, M, hole, ob, mat, lining=None, full=1.0, seed=5, th=.0040, cord
     return net
 
 
-def sneakers(M, S, mats, top=.104, upper="canvas", over="suede", foam="foam", lace="lace", sock="sock", swoop=True):
+def sneakers(M, S, mats, top=.104, upper="canvas", over="suede", foam="foam", lace="lace", sock="sock", swoop=True, rise=.205):
     """Low trainers with a rubber cup sole, overlays, laces tied in a bow, and socks."""
     Ft, A = S["foot"], S["ank"]
     SHN, FT, TO = "DEF-shin.L", "DEF-foot.L", "DEF-toe.L"
@@ -8530,7 +8531,7 @@ def sneakers(M, S, mats, top=.104, upper="canvas", over="suede", foam="foam", la
         E = [o, o + X * sg * .010 + up * .014 + n0 * .004, o + X * sg * .021 + up * .036 - n0 * .001, o + X * sg * .024 + up * .052 - n0 * .004]
         strap(M, E, [n0] * 4, .0052, .0013, lace, FT, 12, mirror=True)
     # socks
-    plate(M, A, (top - .016, .205), (-180, 180), .0010, .0026, sock, SHN, bev=.0010, step=.014, lip=.003, mirror=True, back=True, art=ribbing(.0036, .0007))
+    plate(M, A, (top - .016, rise), (-180, 180), .0010, .0026, sock, SHN, bev=.0010, step=.014, lip=.003, mirror=True, back=True, art=ribbing(.0036, .0007))
     # cup sole: foam, a coloured line, treaded rubber
     prof = [(-.099, .020), (-.083, .042), (-.035, .048), (.020, .045), (.08, .052), (.13, .054), (.172, .047), (.200, .031), (.213, .013)]
     ts = [q[0] for q in prof]
@@ -11889,7 +11890,7 @@ def build_survivor_1():
     arm = D.S["arm"]
     bandage(X, arm, CUFF + .030, L_ARM - .012, "DEF-forearm.L", turns=8, blood=((3, .46, .030), (4.4, .52, .022)), w=.036, seed=3)
     backpack(D, X, [lo], T, ("pack", "packtrim", "web", "zip"), words=(("MAYA R   ROOM 12", 0, -.052, .0085),), patches=((-.055, .035, .040, .030, "trim", 8), (.045, .020, .034, .034, "rubber", -14), (.010, .055, .030, .022, "accent", 5)))
-    sneakers(D.B, D.S, D.mats)
+    sneakers(D.B, D.S, D.mats, rise=HEM + .010)
     return D.done(1.68, hair)
 
 

@@ -242,7 +242,7 @@ def hood_down(D, M, hole, ob, mat, lining=None, full=1.0, seed=5, th=.0040, cord
     return net
 
 
-def sneakers(M, S, mats, top=.104, upper="canvas", over="suede", foam="foam", lace="lace", sock="sock", swoop=True):
+def sneakers(M, S, mats, top=.104, upper="canvas", over="suede", foam="foam", lace="lace", sock="sock", swoop=True, rise=.205):
     """Low trainers with a rubber cup sole, overlays, laces tied in a bow, and socks."""
     Ft, A = S["foot"], S["ank"]
     SHN, FT, TO = "DEF-shin.L", "DEF-foot.L", "DEF-toe.L"
@@ -299,7 +299,7 @@ def sneakers(M, S, mats, top=.104, upper="canvas", over="suede", foam="foam", la
         E = [o, o + X * sg * .010 + up * .014 + n0 * .004, o + X * sg * .021 + up * .036 - n0 * .001, o + X * sg * .024 + up * .052 - n0 * .004]
         strap(M, E, [n0] * 4, .0052, .0013, lace, FT, 12, mirror=True)
     # socks
-    plate(M, A, (top - .016, .205), (-180, 180), .0010, .0026, sock, SHN, bev=.0010, step=.014, lip=.003, mirror=True, back=True, art=ribbing(.0036, .0007))
+    plate(M, A, (top - .016, rise), (-180, 180), .0010, .0026, sock, SHN, bev=.0010, step=.014, lip=.003, mirror=True, back=True, art=ribbing(.0036, .0007))
     # cup sole: foam, a coloured line, treaded rubber
     prof = [(-.099, .020), (-.083, .042), (-.035, .048), (.020, .045), (.08, .052), (.13, .054), (.172, .047), (.200, .031), (.213, .013)]
     ts = [q[0] for q in prof]

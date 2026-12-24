@@ -6235,7 +6235,7 @@ def _plaster(G):
         col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
         col = N.mix(c.decal, col, G["mark"])
         col = N.mix(N.mul(c.rubber, .95), col, (.020, .020, .021))
-        bare = N.mx(c.thread, N.mul(N.math("POWER", N.attr("wear"), 9.0), N.step(.46, .60, n2)))      # chips only right at the edges
+        bare = N.mx(c.thread, N.mul(N.mul(N.math("POWER", N.attr("wear"), 9.0), N.step(.54, .66, N.noise(7, 5, .65))), N.step(.46, .60, n2)))      # chips only right at the edges
         col = N.mix(N.mul(bare, .9), col, N.mix(n2, (.30, .27, .22), (.46, .43, .37)))
         col, r = weather(N, c, col, N.add(.62, N.mul(n2, .2)), G)
         return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(n2, .00035), N.mul(bare, -.0011))), round=.0014)
@@ -7616,15 +7616,15 @@ def bed(M, S):
     m_ = P(.34, f)
     cube(M, m_[0], m_[1], m_[2] - .010, .70, W - .10, .018, "steel", .003, roll=-hd, bone=b)
     run(M, [P(.40, f, -.02), (xh - .10, f, z - .12)], .016, "steel", 10, 0, b)
-    q1 = place((x + .36, f, z + .062))
-    b1 = cushion(M, q1, 1.30, W - .06, .125, "matt", 1.0, ("matt", .0040), 3, ((-.2, .05, .20, .012),), .0030, 28, b)
+    q1 = place((x + .335, f, z + .062))
+    b1 = cushion(M, q1, 1.25, W - .06, .125, "matt", 1.0, ("matt", .0040), 3, ((-.2, .05, .20, .012),), .0030, 28, b)
     q2 = basis(P(.355, f, .062), (math.cos(rad(hd)), 0, -math.sin(rad(hd))), (0, 1, 0))
     b2 = cushion(M, q2, .73, W - .06, .125, "matt", 1.0, ("matt", .0040), 4, (), .0030, 24, b)
     q3 = basis(P(.48, f + .03, .185), (math.cos(rad(hd)), 0, -math.sin(rad(hd))), (0, 1, 0))
     b3 = cushion(M, q3, .42, .64, .140, "linen", 0.0, ("linen", .0026), 6, ((.02, .02, .11, .045),), .0055, 30, b)
     # sheet: dropped, half dragged off the front
     Pt, F, flat = crumpled(1.55, 1.80, 60, 70, (x + .30, f + .34), (.86, .74), z + .26, 14, .040, 10)
-    Pt = drop_cloth(Pt, F, [b1, b2, b3, solid_box(x, f, .22, L - .16, .70, .07), solid_box(x + .35, f + W / 2 + .035, z + .12, .80, .04, .30)], 80, stiff=1.6, weight=.45, gap=.007, floor=0.0, seed=2)
+    Pt = drop_cloth(Pt, F, [b1, b2, b3, solid_box(x, f, .22, L - .16, .70, .07), solid_box(x + .35, f + W / 2 + .035, z + .12, .80, .04, .30), solid_box(x + L / 2 + .02, f, z + .12, .10, W + .04, .46)], 80, stiff=1.6, weight=.45, gap=.007, floor=0.0, seed=2)
     cloth_part(M, Pt, F, flat, "linen", .0042, b)
     # end boards and the fall rail (front one still up)
     for a in (-1, 1):

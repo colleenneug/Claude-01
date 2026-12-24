@@ -105,7 +105,7 @@ def build_survivor_3():
     backpack(D, X, [lo, vest], T, ("pack", "packtrim", "web", "zip"), high=1.400, low=1.060, wide=.128, deep=.095, bottle=False)
     # reading glasses, still on
     spectacles(D, w=.0245, h=.0195, mat="brass", thick=.0011, round_=2.4)
-    sneakers(D.B, D.S, D.mats)
+    sneakers(D.B, D.S, D.mats, rise=HEM + .010)
     return D.done(1.62, hair)
 
 

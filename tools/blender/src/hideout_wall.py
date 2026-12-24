@@ -112,7 +112,7 @@ def steel_(M, S):
         run(M, [(1.62 + .056 * math.cos(rad(a + b)) * s_, .046 + d_, 2.66 + .056 * math.sin(rad(a + b)) * s_) for b, s_, d_ in ((0, 1, 0), (0, 1, .050), (0, .5, .086), (180, .5, .086), (180, 1, .050), (180, 1, 0))], .0030, "steel", 6, .02)
     run(M, [(1.36, .012, 2.66), (1.56, .012, 2.66)], .008, "black_", 7)
     # signs
-    pan(M, S, .42, .004, 1.96, .42, .36, "yellow_", lambda d: (warn(d, 0, .040, .115, None), d.text("HIGH VOLTAGE", 0, -.128 * K, .033 * K, 0, "decal", .19), d.bolts(.020 * K, .007 * K), flake(d, .20, .1, "trim", streaks=0)), .005, bev=.0015, step=.3)
+    pan(M, S, .42, .004, 1.96, .42, .36, "yellow_", lambda d: (warn(d, 0, .040, .115, None), d.text("HIGH VOLTAGE", 0, -.128 * K, .033 * K, 0, "rubber", .19), d.bolts(.020 * K, .007 * K), flake(d, .20, .1, "trim", streaks=0)), .005, bev=.0015, step=.3)
     pan(M, S, 1.25, .004, 1.36, .20, .16, "white_", lambda d: (d.text("FIRE POINT", 0, .046 * K, .021 * K, 0, "decal"), d.paint("decal", d.box(0, -.022 * K, .13 * K, .008 * K)), d.paint("decal", np.maximum(np.abs(d.x) - (d.y + .068 * K), d.y + .034 * K))), .004, bev=.001)
     extinguisher(M, S, (1.25, .108, .56))
     pan(M, S, -.02, .003, 1.72, .30, .21, "paper", rules, .0012, bev=.0003, step=.1, tilt=1, spin=-2)

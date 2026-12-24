@@ -39,7 +39,7 @@ def build_survivor_1():
     arm = D.S["arm"]
     bandage(X, arm, CUFF + .030, L_ARM - .012, "DEF-forearm.L", turns=8, blood=((3, .46, .030), (4.4, .52, .022)), w=.036, seed=3)
     backpack(D, X, [lo], T, ("pack", "packtrim", "web", "zip"), words=(("MAYA R   ROOM 12", 0, -.052, .0085),), patches=((-.055, .035, .040, .030, "trim", 8), (.045, .020, .034, .034, "rubber", -14), (.010, .055, .030, .022, "accent", 5)))
-    sneakers(D.B, D.S, D.mats)
+    sneakers(D.B, D.S, D.mats, rise=HEM + .010)
     return D.done(1.68, hair)
 
 

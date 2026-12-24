@@ -45,7 +45,7 @@ def build_survivor_4():
     bandage(X, hand, L_ARM - .034, L_ARM + .006, "DEF-forearm.L", mirror=False, turns=3, w=.030, seed=16, tail=False)
     backpack(D, X, [lo], T, ("pack", "packtrim", "web", "zip"), high=1.480, low=1.020, wide=.155, deep=.140, bottle=True, words=(("24H", 0, .010, .042), ("BIKE COURIER", 0, -.040, .0125)), patches=((0, -.072, .180, .012, "accent", 0),))
     spectacles(D, w=.0255, h=.0205, mat="dark", thick=.0017, round_=3.2)
-    sneakers(D.B, D.S, D.mats)
+    sneakers(D.B, D.S, D.mats, rise=HEM + .010)
     return D.done(1.77, hair)
 
 

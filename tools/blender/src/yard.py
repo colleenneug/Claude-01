@@ -1382,7 +1382,7 @@ def _plaster(G):
         col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
         col = N.mix(c.decal, col, G["mark"])
         col = N.mix(N.mul(c.rubber, .95), col, (.020, .020, .021))
-        bare = N.mx(c.thread, N.mul(N.math("POWER", N.attr("wear"), 9.0), N.step(.46, .60, n2)))      # chips only right at the edges
+        bare = N.mx(c.thread, N.mul(N.mul(N.math("POWER", N.attr("wear"), 9.0), N.step(.54, .66, N.noise(7, 5, .65))), N.step(.46, .60, n2)))      # chips only right at the edges
         col = N.mix(N.mul(bare, .9), col, N.mix(n2, (.30, .27, .22), (.46, .43, .37)))
         col, r = weather(N, c, col, N.add(.62, N.mul(n2, .2)), G)
         return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(n2, .00035), N.mul(bare, -.0011))), round=.0014)

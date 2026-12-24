@@ -94,7 +94,7 @@ def build_survivor_2():
         ring = [q + vec(s * .105, math.cos(a) * .0508, math.sin(a) * .0508) for a in np.linspace(math.pi / 2, math.pi * 2.5, 21)]
         strap(X, ring, [unit(r - q - vec(s * .105, 0, 0)) for r in ring], .020, .0026, "web", CH_, 34, art=art_web)
         strap(X, [ring[0] + vec(0, 0, -.004), ring[0] + vec(0, .010, .030)], [vec(0, 1, 0), vec(0, 1, 0)], .020, .0026, "web", CH_, 6, art=art_web)
-    sneakers(D.B, D.S, D.mats, swoop=False)
+    sneakers(D.B, D.S, D.mats, swoop=False, rise=HEM + .010)
     return D.done(1.80, hair)
 
 

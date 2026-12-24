@@ -5699,10 +5699,11 @@ def undershirt(M, person, mats, mat, hole, r_in=.0615, reach=.05, off=.0022, vee
     """What shows in an open collar: a close-fitting shirt with a ribbed neckband. -> object for the garments list"""
     P = person.P
     own = NeckLine(person, r_in, r_in - .003, r_in + .002, vee, 34)
+    under = NeckLine(person, r_in - .0045, r_in - .0075, r_in - .0025, vee, 34)       # the cloth runs up behind the band, so no skin shows between
     c = P[person.F].mean(1)
-    k = np.flatnonzero(own.outside(c) & ~hole.outside(c, reach) & (person.part[person.F] == 0).all(1) & (c[:, 2] > 1.36))
+    k = np.flatnonzero(under.outside(c) & ~hole.outside(c, reach) & (person.part[person.F] == 0).all(1) & (c[:, 2] > 1.36))
     ob = body_part(person, k, "Shirt", 1)
-    level_rim(ob, [own], .012)
+    level_rim(ob, [under], .012)
     ob.data.update()
     V, N = np.array([v.co for v in ob.data.vertices]), np.array([v.normal for v in ob.data.vertices])
     ob.data.vertices.foreach_set("co", (V + N * off).ravel())
