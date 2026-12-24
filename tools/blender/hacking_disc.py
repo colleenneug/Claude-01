@@ -537,10 +537,17 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
         own, bf, bv = [], [], []                               # plain inner skin: no artwork, no worn rim
         ea_, eb_ = min(lip / La, .45), min(lip / Lb, .45)
         ia, ib = np.linspace(ea_, 1 - ea_, max(2, na // 2)), np.linspace(eb_, 1 - eb_, max(2, nb // 2))
-        for a in ia:                                                    # meets the turned-in lip all the way round
-            for b in ib:
-                t, u = tu(a, b)
-                own.append(s.P(t, u) + s.N(t, u) * (off + min(th * .25, .002)))
+        skin = lambda: [s.P(t, u) + s.N(t, u) * (off + min(th * .25, .002)) for t, u in (tu(a, b) for a in ia for b in ib)]      # meets the turned-in lip all the way round
+        own = skin()
+        ka, kb = [i for i in range(na) if ea_ < A[i] < 1 - ea_], [j for j in range(nb) if eb_ < B[j] < 1 - eb_]
+        if ka and kb:                                                   # half as many points are enough, unless it would cut a corner through a fold or a rib
+            G = np.array(own).reshape(len(ia), len(ib), 3)
+            G = np.stack([np.stack([np.interp([A[i] for i in ka], ia, G[:, j, k]) for j in range(len(ib))], 1) for k in range(3)], 2)
+            G = np.stack([np.stack([np.interp([B[j] for j in kb], ib, G[i, :, k]) for i in range(len(ka))], 0) for k in range(3)], 2)
+            room = min(float((top[idx(i, j)] - G[x, y]) @ s.N(*tu(A[i], B[j]))) for x, i in enumerate(ka) for y, j in enumerate(kb))
+            if room < th * .30:
+                ia, ib = np.array([ea_] + [A[i] for i in ka] + [1 - ea_]), np.array([eb_] + [B[j] for j in kb] + [1 - eb_])
+                own = skin()
         W = len(ib)
         for i in range(len(ia) - 1):
             for j in range(W - 1):
@@ -3475,7 +3482,7 @@ def finish(R, out_dir, tex):
         pack_uvs([o for o, _ in parts], .0018)
         cutout = name.endswith(("cape", "tabard", "cloth"))
         reach = R.get("reach", {}).get(name) or ((.006, .018) if cutout else (.008, .024))
-        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=reach, folds=R.get("folds", ())), 5.0, cutout)
+        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=reach, folds=R.get("folds", ())), R.get("power", {}).get(name, 5.0), cutout)
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()

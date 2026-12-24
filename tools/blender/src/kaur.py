@@ -118,7 +118,7 @@ def build_kaur():
     plate(X, Flat(fr), (-.028, .046), (-.036, .036), -.004, .0055, "leather", "DEF-spine", bev=.0022, step=.02, lip=.004, back=True, art=art_leather)
     radio(X, on_belt(T, 1.020, -64, .010, -.030), "DEF-spine")
     pouch(X, on_belt(T, 1.020, 122, .024, -.036), .066, .076, .028, "DEF-spine")
-    peaked_cap(D, "hat", "navy", "dark", badge=cap_badge)
+    peaked_cap(D, "hat", "navy", "boot", badge=cap_badge)
     headset(D, True, -1, gap=.0145)
     work_boots(D.B, D.S, D.mats, top=.225, tread=.013)
     return D.done(1.70, hair)

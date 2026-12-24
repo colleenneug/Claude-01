@@ -537,10 +537,17 @@ def plate(M, s, T, U, off, th, mat, bone, T0=None, T1=None, U0=None, U1=None,
         own, bf, bv = [], [], []                               # plain inner skin: no artwork, no worn rim
         ea_, eb_ = min(lip / La, .45), min(lip / Lb, .45)
         ia, ib = np.linspace(ea_, 1 - ea_, max(2, na // 2)), np.linspace(eb_, 1 - eb_, max(2, nb // 2))
-        for a in ia:                                                    # meets the turned-in lip all the way round
-            for b in ib:
-                t, u = tu(a, b)
-                own.append(s.P(t, u) + s.N(t, u) * (off + min(th * .25, .002)))
+        skin = lambda: [s.P(t, u) + s.N(t, u) * (off + min(th * .25, .002)) for t, u in (tu(a, b) for a in ia for b in ib)]      # meets the turned-in lip all the way round
+        own = skin()
+        ka, kb = [i for i in range(na) if ea_ < A[i] < 1 - ea_], [j for j in range(nb) if eb_ < B[j] < 1 - eb_]
+        if ka and kb:                                                   # half as many points are enough, unless it would cut a corner through a fold or a rib
+            G = np.array(own).reshape(len(ia), len(ib), 3)
+            G = np.stack([np.stack([np.interp([A[i] for i in ka], ia, G[:, j, k]) for j in range(len(ib))], 1) for k in range(3)], 2)
+            G = np.stack([np.stack([np.interp([B[j] for j in kb], ib, G[i, :, k]) for i in range(len(ka))], 0) for k in range(3)], 2)
+            room = min(float((top[idx(i, j)] - G[x, y]) @ s.N(*tu(A[i], B[j]))) for x, i in enumerate(ka) for y, j in enumerate(kb))
+            if room < th * .30:
+                ia, ib = np.array([ea_] + [A[i] for i in ka] + [1 - ea_]), np.array([eb_] + [B[j] for j in kb] + [1 - eb_])
+                own = skin()
         W = len(ib)
         for i in range(len(ia) - 1):
             for j in range(W - 1):
@@ -3475,7 +3482,7 @@ def finish(R, out_dir, tex):
         pack_uvs([o for o, _ in parts], .0018)
         cutout = name.endswith(("cape", "tabard", "cloth"))
         reach = R.get("reach", {}).get(name) or ((.006, .018) if cutout else (.008, .024))
-        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=reach, folds=R.get("folds", ())), 5.0, cutout)
+        m = baked_material(name, bake_atlas(parts, name, tex, out_dir, alpha=cutout, reach=reach, folds=R.get("folds", ())), R.get("power", {}).get(name, 5.0), cutout)
         lows = [o for o, _ in parts]
         for o in lows:
             o.data.materials.clear()
@@ -6760,9 +6767,10 @@ W, H = 1.70, 1.15                                                             # 
 
 def rack(M, S):
     cube(M, 0, .02, 0, W - .10, .04, H - .10, "dark", .006)
+    pan(M, S, 0, .026, 0, W - .010, H - .010, "dark", plain(.3), .022, bev=.004, step=.5, cut=(.055, .055, .055, .055))      # closes the back of the frame
     pan(M, S, 0, .04, .02, W - .28, H - .34, "dark", lambda d: (plain(.3)(d), [d.groove(np.abs(((d.x if a else d.y) / (.10 * K)) % 1 - .5) * .10 * K, .0025 * K, .0005, .4) for a in (0, 1)]), .004, bev=.002, step=.5)
     F = lambda *w, **k: skin(.40, words=w, hatch=0, vent=0, notes=0, **k)
-    pan(M, S, 0, .03, H / 2 - .075, W, .15, "enamel", F(("CREW NOTICES", -.52, 0, .070, 0, "decal"), ("DECK 04", .74, 0, .042, 0, "decal")), .060, bev=.012, step=.4, cut=(0, 0, .05, .05))
+    pan(M, S, 0, .03, H / 2 - .075, W, .15, "enamel", F(("CREW NOTICES", -.50, 0, .062, 0, "decal"), ("DECK 04", .74, 0, .042, 0, "decal")), .060, bev=.012, step=.4, cut=(0, 0, .05, .05))
     pan(M, S, 0, .03, -H / 2 + .095, W, .19, "enamel", F(rivets=1), .060, bev=.012, step=.4, cut=(.05, .05, 0, 0))
     for s in (-1, 1):
         pan(M, S, s * (W / 2 - .065), .03, .02, .13, H - .34, "blue" if s > 0 else "enamel", F(extra=(lambda d: patch(d, 0, .12, .09, .20, 2, .95, bare=True, heat=.01)) if s < 0 else None), .055, bev=.010, step=.4)
@@ -6792,7 +6800,7 @@ def rack(M, S):
 
 
 def notes(M, S):
-    T = [("LOST CAT", -.765, -.02, .13, .17, 5, "A"), ("BAND NITE", .775, -.04, .12, .16, -6, "B"), ("CHESS WED", .770, -.225, .13, .10, 3, "C"), ("KAUR OWES ME", -.035, .505, .17, .09, -4, "C"), ("O2 TEST 0600", .30, .510, .17, .10, 2, "C"), ("TEA CLUB", .785, .155, .11, .13, 8, "B"), ("MISSING", -.775, .185, .11, .15, -3, "A")]
+    T = [("LOST CAT", -.765, -.02, .13, .17, 5, "A"), ("BAND NITE", .775, -.04, .12, .16, -6, "B"), ("CHESS WED", .770, -.225, .13, .10, 3, "C"), ("KAUR OWES ME", .035, .505, .17, .09, -4, "C"), ("O2 TEST 0600", .30, .510, .17, .10, 2, "C"), ("TEA CLUB", .785, .155, .11, .13, 8, "B"), ("MISSING", -.775, .185, .11, .15, -3, "A")]
     for t, x, z, w, h, r, kind in T:
         def art(d, t=t, kind=kind):
             L = t.split()
@@ -6815,7 +6823,7 @@ def notes(M, S):
             d.paint("accent", d.box(0, h * .47 * K, .040 * K, .016 * K, 5), .9)
         f = .086 if abs(x) > .7 else .092
         pan(M, S, x, f, z, w, h, "paper", art, .0014, bev=.0005, step=.08, spin=r, tilt=-3, off=.0)
-    for x, z in ((-.035, .455), (.30, .465)):
+    for x, z in ((.035, .455), (.30, .465)):
         turnpart(M, [(.007, 0), (.007, .005), (.004, .006), (.006, .012), (0, .013)], (x, .094, z + .085), MUZZLE, "red_", 10)
 
 
@@ -6843,7 +6851,7 @@ def card(d):
 def board(d):
     raster(d)
     d.paint("glow", np.abs(d.rim - .010 * K) - .0018 * K, .9, .0004)
-    d.text("STATION BOARD", -.40 * K, .345 * K, .036 * K, 0, "decal", .16)
+    d.text("STATION BOARD", -.40 * K, .345 * K, .036 * K, 0, "decal", .16, .55)
     d.text("19 42", .56 * K, .345 * K, .040 * K, 0, "accent", .17)
     d.paint("glow", d.box(0, .305 * K, 1.30 * K, .0030 * K), 1.0, .0004)
     for i, (t, v) in enumerate((("DOCK 02", "HERON"), ("DOCK 04", "OPEN"), ("DOCK 07", "KITE"), ("WATER", "71"), ("AIR", "98"), ("POWER", "64"))):

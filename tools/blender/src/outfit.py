@@ -469,7 +469,19 @@ def band_collar(M, hole, ob, mat, height=.042, gap=1.0, clear=.007, lean=0.0, di
             rb = max(hole.bare(s0[j] + h * k, u) + clear + lean * k, r0[j] + (hole.bare(s0[j] + h * k, u) + clear + lean - r0[j]) * k ** ease)
             q.append(hole.at(s0[j] + h * k, rb, u))
         rows.append(q)
-    net = Net(np.array(rows).transpose(1, 0, 2), ROUND, lambda t, u: hole.at(t * height, 0, 0))
+    G = np.array(rows).transpose(1, 0, 2)
+    T = tree_of(ob)
+    for i in (0, 1):                                                     # where the cloth bulges, the foot of the collar lies on it instead of in it
+        push = np.zeros_like(G[i])
+        for j, q in enumerate(G[i]):
+            c, n, _, far = T.find_nearest(Vector(q))
+            if c is not None and far < .03:
+                n = np.array(n)
+                push[j] = n * max(0.0, -.0012 - float((q - np.array(c)) @ n))
+        for _ in range(3):
+            push = np.maximum(np.abs(push), np.abs(.25 * np.roll(push, 1, 0) + .5 * push + .25 * np.roll(push, -1, 0))) * np.sign(.25 * np.roll(push, 1, 0) + .5 * push + .25 * np.roll(push, -1, 0))
+        G[i] += push
+    net = Net(G, ROUND, lambda t, u: hole.at(t * height, 0, 0))
     plate(M, net, (0, 1), (gap, 360 - gap), 0, th, mat, "x", bev=.0015, step=step, lip=.004, back=True, art=art or art_cloth())
     return net
 
@@ -1359,7 +1371,7 @@ def peaked_cap(D, mat, band, peak="glossy", gap=.012, badge=None):
     rows = [[ring(u, z, o) for u in ROUND] for z, o in ((-.004, .0010), (.012, .0016), (.030, .0022))]
     b = Net(rows, ROUND, K.C(0, 0))
     plate(M, b, (0, 1), (-180, 180), 0, .0034, band, H, bev=.0014, step=.014, lip=.004, back=True, art=art_cloth(seams=(.0035,)))
-    prof = ((.028, .002, 1), (.040, .010, 1), (.052, .026, 1), (.060, .036, 1), (.066, .034, 1), (.069, .022, 1), (.070, .0, .72), (.071, .0, .35), (.0715, .0, .04))
+    prof = ((.021, -.0032, 1), (.0305, .0004, 1), (.040, .010, 1), (.052, .026, 1), (.060, .036, 1), (.066, .034, 1), (.069, .022, 1), (.070, .0, .72), (.071, .0, .35), (.0715, .0, .003))
     top = K.C(0, 0) * vec(1, 1, 0)
     rows = []
     for z, o, k in prof:
@@ -1456,12 +1468,32 @@ def epaulettes(M, ob, mat="trim", x0=.078, x1=.176, y=.012, w=.046, stars=2, bor
             d.raise_(np.abs(d.rim - .0040) - .0014, .0006, .0008)
             if board:
                 d.stitch(np.abs(d.rim - .0075), d.x + d.y, pitch=.0045, r=.0004)
-        strap(M, P, N, w, .0042, mat, "x", 11, art=art)
+        rows, vs = [], np.linspace(-1, 1, 9)                              # the board follows the round of the shoulder from front to back
+        ax = [unit(P[min(k + 1, 7)] - P[max(k - 1, 0)]) for k in range(8)]
+        for v in vs:
+            row = []
+            for k in range(8):
+                q = P[k] + unit(np.cross(N[k], ax[k])) * v * w / 2
+                h = T.ray_cast(Vector(q + N[k] * .05), Vector(-N[k]), .14)
+                row.append(np.array(h[0]) + N[k] * off if h[0] is not None else q)
+            rows.append(row)
+        G = np.array(rows)
+        for _ in range(3):
+            G[1:-1] = .5 * G[1:-1] + .25 * (G[:-2] + G[2:])
+            G[:, 1:-1] = .5 * G[:, 1:-1] + .25 * (G[:, :-2] + G[:, 2:])
+        lift = max(0.0, max(float((np.array(T.find_nearest(Vector(q))[0]) - q) @ N[k]) + .0012 for row in G for k, q in enumerate(row)))
+        G = G + np.array(N)[None] * min(lift, .006)
+        net = Net(G, np.arange(8.0), lambda t, u: P[int(min(max(u, 0), 7))] - N[int(min(max(u, 0), 7))] * .3, False)
+        plate(M, net, (0, 1), (0, 7), 0, .0042, mat, "x", bev=.0014, step=.008, lip=.006, back=True, art=art)
+        P = [G[4, k] for k in range(8)]
         S = lambda k: (P[k], N[k], unit(P[min(k + 1, 7)] - P[max(k - 1, 0)]))
         p, n, _ = S(1)
         lathe(M, [(.0070, 0), (.0074, .0020), (.0060, .0034), (.0040, .0030), (.001, .0036)], p + n * .0040, n, button, "x", 14)
         for j in range(stars):
-            p, n, t_ = S(5 - 2 * j if stars < 3 else 6 - 2 * j)
+            e_ = 5 - 2 * j if stars < 3 else 6.2 - 1.7 * j
+            i_ = min(int(e_), 6)
+            (pa, na, ta), (pb, nb, tb) = S(i_), S(i_ + 1)
+            p, n, t_ = pa + (pb - pa) * (e_ - i_), unit(na + (nb - na) * (e_ - i_)), unit(ta + (tb - ta) * (e_ - i_))
             q = unit(np.cross(n, t_))
             pts = []
             for i in range(4):

@@ -722,7 +722,7 @@ def strand_sheet(root, mid, tip, seed=5, lash=(.012, .009, .008), brow=None, gre
         full = heal(np.concatenate([ch, sh[..., None]], 2), ok)
         col, sh = full[..., :3], full[..., 3]
     normal = np.stack([nx * .5 + .5, np.full_like(nx, .5), np.sqrt(np.maximum(1 - nx ** 2, 0)) * .5 + .5], -1)
-    orm = np.stack([np.clip(.55 + .45 * sh, 0, 1), np.clip(.60 + .12 * (1 - sh), 0, 1), np.zeros_like(sh)], -1)
+    orm = np.stack([np.clip(.55 + .45 * sh, 0, 1), np.clip(.70 + .12 * (1 - sh), 0, 1), np.zeros_like(sh)], -1)
     return col, a, normal, orm
 
 

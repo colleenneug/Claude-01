@@ -41,7 +41,7 @@ def quay(M, S):
     for i in range(4):
         x = -3 + 2 * i
         pan(M, S, x, -.36, TOP - .165, 1.985, .84, "concrete", lambda d: (shutter(d, [], None, 1, 4), hazard(d, np.abs(d.y + .30 * K) - .085 * K, .30), d.paint("scuff", blotch(d, d.rng.uniform(-.5, .5) * K, .1 * K, .30 * K), .9, .05 * K)), .165, "up", bev=.018, step=.5, seed=20 + i)
-        pan(M, S, x, .055, TOP - .165, 1.985, .315, "concrete", lambda d: (shutter(d, [], None, 0, 3), d.text(("", "BERTH", "04", "")[i], 0, .0, .19 * K, 0, "decal", .22), weep(d, "run", [(d.rng.uniform(-.9, .9), .14) for _ in range(4)], (.1, .3), (.01, .04), .9)), .02, bev=.012, step=.5, seed=30 + i)
+        pan(M, S, x, .055, TOP - .165, 1.985, .315, "concrete", lambda d: (shutter(d, [], None, 0, 3), d.text(("", "BERTH 04", "", "")[i], .225 * K, -.035 * K, .102 * K, 0, "decal", .20), weep(d, "run", [(d.rng.uniform(-.9, .9), .14) for _ in range(4)], (.1, .3), (.01, .04), .9)), .02, bev=.012, step=.5, seed=30 + i)
     beam(M, (-3.99, .070, TOP - .030), (3.99, .070, TOP - .030), .10, .10, "rusty", "L", .014, up=(0, 0, -1))
     # deck
     for i in range(4):
