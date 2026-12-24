@@ -7441,7 +7441,7 @@ def build_decoding_core():
             em = N.mix(N.step(-.75, .95, tilt), (.018, .002, .070), (.260, .050, .700))
             em = N.mix(N.mul(N.step(.45, .85, n1), .45), em, (.340, .080, .820))            # cloudy light inside
             em = N.mix(N.math("MULTIPLY", flaw, .85, clamp=True), em, (.800, .460, 1.0))     # flaws shine through
-            return dict(color=N.mix(n1, (.045, .010, .100), (.160, .050, .300)), metal=.05, rough=N.add(.05, N.mul(n2, .10)), height=N.mul(n2, .0002), emit=em, power=1.0, round=.0004)
+            return dict(color=N.mix(n1, (.045, .010, .100), (.160, .050, .300)), metal=.05, rough=N.add(.05, N.mul(n2, .10)), height=N.mul(n2, .0002), emit=em, power=.72, round=.0004)
         return fn
     NATURE["gemv"] = gemv
     NATURE["scope"] = lambda G: lambda N: dict(color=(.012, .010, .016), metal=0.0, rough=.14, height=0.0, emit=N.mix(_Ch(N).glow, (.004, .001, .010), (.62, .25, 1.0)), power=5.0, round=0)
