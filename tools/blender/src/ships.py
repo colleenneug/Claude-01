@@ -384,6 +384,16 @@ def ship_materials(S, **colours):
     m["red"] = material("RedLamp", lit((1.0, .030, .015)), "hard")
     m["green"] = material("GreenLamp", lit((.03, .95, .20)), "hard")
     m["white"] = material("WhiteLamp", lit((1.0, .93, .80)), "hard")
+
+    def foil(N):
+        """Crinkled gold film, for sails and heat blankets."""
+        H, cvx, cav, rim = N.sheet(0)
+        cut = N.sheet(2)[0]
+        n1 = N.noise(26, 5)
+        col = N.mix(N.step(.30, .70, n1), (.400, .205, .045), (.760, .480, .150))
+        col = N.mix(N.mul(cut, .75), col, (.045, .022, .040))
+        return dict(color=col, metal=N.inv(N.mul(cut, .6)), rough=N.add(.20, N.mul(n1, .22)), height=N.add(N.mul(H, .001), N.mul(N.noise(60, 4), .0007)), round=0)
+    m["foil"] = material("SolarFoil", foil, "hard")
     return m
 
 

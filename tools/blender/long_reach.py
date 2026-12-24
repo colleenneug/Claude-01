@@ -4678,6 +4678,16 @@ def ship_materials(S, **colours):
     m["red"] = material("RedLamp", lit((1.0, .030, .015)), "hard")
     m["green"] = material("GreenLamp", lit((.03, .95, .20)), "hard")
     m["white"] = material("WhiteLamp", lit((1.0, .93, .80)), "hard")
+
+    def foil(N):
+        """Crinkled gold film, for sails and heat blankets."""
+        H, cvx, cav, rim = N.sheet(0)
+        cut = N.sheet(2)[0]
+        n1 = N.noise(26, 5)
+        col = N.mix(N.step(.30, .70, n1), (.400, .205, .045), (.760, .480, .150))
+        col = N.mix(N.mul(cut, .75), col, (.045, .022, .040))
+        return dict(color=col, metal=N.inv(N.mul(cut, .6)), rough=N.add(.20, N.mul(n1, .22)), height=N.add(N.mul(H, .001), N.mul(N.noise(60, 4), .0007)), round=0)
+    m["foil"] = material("SolarFoil", foil, "hard")
     return m
 
 
@@ -4823,15 +4833,15 @@ def truss(M, S):
     g, dk, br, bl = S.mat("gun"), S.mat("dark"), S.mat("steel"), "blue"
     f0, f1, w = -.470, .180, .050
     for sz in (1, -1):
-        tube(M, [at(w, f0, sz * w), at(w, f1, sz * w)], .0085, g, HL, 10, 14, mirror=True)
-    n = 7
+        tube(M, [at(w, f0, sz * w), at(w, f1, sz * w)], .0085, g, HL, 8, 8, mirror=True)
+    n = 6
     for i in range(n + 1):
         f = f0 + (f1 - f0) * i / n
         for a, b in (((w, w), (w, -w)),):
             tube(M, [at(a[0], f, a[1]), at(b[0], f, b[1])], .0058, g, HL, 8, 3, mirror=True)
         for sz in (1, -1):
             tube(M, [at(w, f, sz * w), at(-w, f, sz * w)], .0058, g, HL, 8, 3)
-            lathe(M, [(.0125, -.012), (.0140, -.010), (.0140, .010), (.0125, .012)], at(w, f, sz * w), MUZZLE, br, HL, 12, True)
+            lathe(M, [(.0125, -.012), (.0140, -.010), (.0140, .010), (.0125, .012)], at(w, f, sz * w), MUZZLE, br, HL, 8, True)
         if i < n:
             f2 = f + (f1 - f0) / n
             s = 1 if i % 2 else -1
@@ -4877,9 +4887,9 @@ def sails(M, S):
         t = np.cross(MUZZLE, d)
         root, r0, r1 = -.470, .232, .262
         base = lambda f, o, s=0.0: MUZZLE * f + d * o + t * s
-        tube(M, [base(root, .170), base(root, .210), base(root + .020, .232)], .0120, g, HL, 12, 10, mirror=True)
+        tube(M, [base(root, .170), base(root, .210), base(root + .020, .232)], .0120, g, HL, 10, 8, mirror=True)
         lathe(M, [(.012, -.030), (.022, -.028), (.024, -.022), (.024, .022), (.022, .028), (.012, .030)], base(root + .010, .236), t, br, HL, 20, True)
-        tube(M, [base(root + .010, .236), base(.330, .254), base(.560, .262)], lambda k: .0100 * (1 - .55 * k), g, b, 10, 24, mirror=True)
+        tube(M, [base(root + .010, .236), base(.330, .254), base(.560, .262)], lambda k: .0100 * (1 - .55 * k), g, b, 8, 16, mirror=True)
         for i in range(9):                                                    # leaves
             s = (i - 4) * .0072
             L1, h = .500 - .028 * abs(i - 4) + .010 * (i % 2), .050 - .0045 * abs(i - 4)
@@ -4907,7 +4917,7 @@ def engines(M, S):
     for a, b, m in ((-.700, -.5225, en), (-.9585, -.7035, en)):
         P((a, b), (.6, 40), m if a > -.8 else bl, heavy(size=.11, vent=.2))
         P((a, b), (41, 67), g, heavy(size=.09, hatch=0, vent=.4, notes=0))
-        P((a, b), (68, 112), en, heavy(size=.11, words=[("LR-01", 0, .2, .0500, -90, "decal", .20)] if a < -.8 else (), stripe=[("accent", "x", -.80, .16), ("accent", "x", .80, .16)]))
+        P((a, b), (68, 112), en, heavy(size=.11, words=[("LR-01", 0, .2, .0500, -90, "decal", .20)] if a > -.8 else (), stripe=[("accent", "x", -.80, .16), ("accent", "x", .80, .16)]))
         P((a, b), (113, 139), g, heavy(size=.09, hatch=0, vent=.4, notes=0))
         P((a, b), (140, 179.4), en, heavy(size=.11, vent=.2))
     P((-.519, -.458), (.6, 89), g, plating(.07, wear=.8, vent=.3, hatch=0, notes=0))

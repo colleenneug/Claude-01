@@ -3865,6 +3865,59 @@ def cyber_materials(fine=(), **colours):
     return out
 
 
+def plasma_glow(name, low, mid, hot, scale=1.0, fill=.24):
+    """Living light: filaments that never quite touch, white-hot where they cross."""
+    def fn(N):
+        n1, n2 = N.noise(5 * scale, 5, .6, dist=1.4), N.noise(16 * scale, 5, .65, dist=.9)
+        fil = N.math("POWER", N.sub(1, N.math("ABSOLUTE", N.mul(N.sub(n2, .5), 2.4))), 7)
+        v = N.math("ADD", N.mul(fil, .78), N.mul(N.step(.40, .80, n1), fill), clamp=True)
+        em = N.mix(N.step(.80, 1.0, v), N.mix(v, low, mid), hot)
+        return dict(color=(.03, .012, .012), metal=0.0, rough=.35, height=N.mul(fil, .0012), emit=em, power=5.0, round=.0010)
+    return material(name, fn, "hard")
+
+
+def crystal_glass(name, dark, pale, rim, vein, scale=1.0, veins=.42):
+    """Deep glassy crystal with light caught in its flaws."""
+    def fn(N):
+        n1, n2 = N.noise(9 * scale, 5, .6, dist=.6), N.noise(34 * scale, 5, .6)
+        flaw = N.math("POWER", N.sub(1, N.math("ABSOLUTE", N.mul(N.sub(N.noise(7 * scale, 4, .55, dist=1.1), .5), 2))), 44)
+        col = N.mix(n1, dark, pale)
+        col = N.mix(N.mul(N.attr("wear"), N.step(.35, .60, n2)), col, rim)
+        return dict(color=col, metal=.10, rough=N.add(.07, N.mul(n2, .16)), height=N.mul(n2, .0004), emit=N.mix(N.math("MULTIPLY", flaw, veins, clamp=True), (0, 0, 0), vein), power=5.0, round=.0010)
+    return material(name, fn, "hard")
+
+
+def shard(M, p, d, L, r, seed, mat="crystal", bone="root"):
+    """Six-sided crystal with a crooked point."""
+    g = np.random.default_rng(seed)
+    d = unit(d)
+    x = unit(np.cross(d, vec(.31, .87, .13)))
+    y = np.cross(d, x)
+    bm = bmesh.new()
+    a0 = g.uniform(0, 60)
+    rr = r * g.uniform(.78, 1.18, 6)
+    loops = []
+    for f, k in ((-.12, .80), (.58 + g.uniform(-.08, .08), 1.0)):
+        loops.append([bm.verts.new(Vector(p + d * L * (f + (.05 * g.uniform(-1, 1) if f > 0 else 0)) + (x * math.cos(rad(a0 + 60 * i)) + y * math.sin(rad(a0 + 60 * i))) * rr[i] * k)) for i in range(6)])
+    tip = [bm.verts.new(Vector(p + d * L * (1 - .05 * i) + x * r * (.16 - .30 * i) + y * r * (.10 * (-1) ** i))) for i in range(2)]
+    for i in range(6):
+        j = (i + 1) % 6
+        bm.faces.new((loops[0][i], loops[0][j], loops[1][j], loops[1][i]))
+    for i in range(6):
+        j = (i + 1) % 6
+        q = tip[0] if i in (5, 0, 1) else tip[1]
+        w = tip[0] if j in (5, 0, 1) else tip[1]
+        bm.faces.new((loops[1][i], loops[1][j], w) if q is w else (loops[1][i], loops[1][j], w, q))
+    bm.faces.new(loops[0][::-1])
+    bm.normal_update()
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    lay = bm.faces.layers.int.new("bev")
+    res = bmesh.ops.bevel(bm, geom=[e for e in bm.edges if e.calc_face_angle(0) > rad(12)], offset=r * .085, segments=1, profile=.5, affect="EDGES", clamp_overlap=True)
+    for f in res["faces"]:
+        f[lay] = 1
+    bm_part(M, bm, mat, bone)
+
+
 # ============================================================================
 #  MACHINES - shapes and a plain skeleton for things that fly
 # ============================================================================

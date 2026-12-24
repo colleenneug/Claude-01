@@ -3,11 +3,11 @@ import pathlib
 here = pathlib.Path(__file__).parent
 read = lambda n: (here / "src" / n).read_text()
 kit = read("kit.py") + "\n\n" + read("canvas.py") + "\n\n" + read("soldier.py")
-CYBERS = ("marauder", "thrall", "warden", "drone", "scarab", "colossus", "executor_1", "conductor", "resonance_tap")      # these share cyber.py too
+CYBERS = ("marauder", "thrall", "warden", "drone", "scarab", "colossus", "executor_1", "conductor", "resonance_tap", "landing_ship", "alien_ark")      # these share cyber.py too
 MACHINES = ("fp_arms", "drone", "scarab", "target_drone", "resonance_tap", "relay_mast")  # simple skeletons, no Rigify
 GUNS = ("rifle", "pistol", "carbine", "smg", "marksman", "sniper", "shotgun", "induction", "lmg", "launcher", "grenade_launcher")                                                                  # guns.py
 ITEMS = ("ammo_crate", "health_pack", "data_core", "throwing_dagger", "hacking_disc", "gauntlet")                                       # small things from the same bench
-SHIPS = ("kite", "heron", "marlin", "long_reach")                                       # built in the shipyard
+SHIPS = ("kite", "heron", "marlin", "long_reach", "landing_ship", "alien_ark")                                       # built in the shipyard
 PEOPLE = ("crew", "marcheva", "ondo", "bright", "hale", "teal", "voss", "kaur", "mercer", "odil", "rook", "shaw")
 HEADS = ("patrol_vest", "scout_rig", "ranger_weave", "field_plate", "heavy_plate")                                                                                                   # armour sets worn by a person
 UNMASKED = {"strider_unmasked": "strider", "bulwark_unmasked": "strider_bulwark", "oracle_unmasked": "strider_oracle", "wraith_unmasked": "strider_wraith"}   # helmet off: the armour's own recipe with a head in it

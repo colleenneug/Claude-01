@@ -1,0 +1,883 @@
+# ============================================================================
+#  YARD - for places: walls, floors, buildings, machinery, rocks and furniture.
+#  Everything here is given in REAL metres; K shrinks it onto the bench, where
+#  every place is about 2 m across so that textures come out equally sharp.
+# ============================================================================
+K = 1.0
+RT = "root"
+
+
+def g3(x, f, z):
+    """Real metres: x right, f toward the viewer, z up."""
+    return at(x * K, f * K, z * K)
+
+
+def turn(yaw=0, pitch=0, roll=0):
+    """Axes (right, front, up) after turning about up, right and front."""
+    a, b, c = rad(yaw), rad(pitch), rad(roll)
+    X, F, Z = X_, MUZZLE, Z_
+    X, F = X * math.cos(a) + F * math.sin(a), F * math.cos(a) - X * math.sin(a)
+    F, Z = F * math.cos(b) + Z * math.sin(b), Z * math.cos(b) - F * math.sin(b)
+    X, Z = X * math.cos(c) + Z * math.sin(c), Z * math.cos(c) - X * math.sin(c)
+    return X, F, Z
+
+
+# ------------------------------------------------------------------- shapes ---
+def cube(M, x, f, z, w, l, h, mat, bev=.008, seg=1, yaw=0, pitch=0, roll=0, bone=RT, mirror=False, taper=(1, 1), puff=0.0, cuts=0):
+    """Box round its middle: w across, l front to back, h high."""
+    box(M, (g3(x, f, z), *turn(yaw, pitch, roll)), (w * K, l * K, h * K), mat, bone, bev * K, seg, taper, puff * K, cuts, mirror)
+
+
+def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=.006, step=.35, lip=.02, bone=RT, off=0.0, seed=None, mirror=False, tilt=0, yaw=0):
+    """Flat panel with a picture on it. look: front, back, left, right, up, down; tilt leans it back, yaw turns it."""
+    r, u = dict(front=(X_, Z_), back=(-X_, Z_), right=(BACK, Z_), left=(MUZZLE, Z_), up=(X_, BACK), down=(X_, MUZZLE))[look]
+    n = np.cross(r, u)
+    if yaw:
+        a = rad(yaw)
+        r, n = r * math.cos(a) + n * math.sin(a), n * math.cos(a) - r * math.sin(a)
+    if tilt:
+        a = rad(tilt)
+        u, n = u * math.cos(a) - n * math.sin(a), n * math.cos(a) + u * math.sin(a)
+    return face(M, S, g3(x, f, z), r, u, w * K, h * K, role, art or skin(), th * K, off * K, tuple(c * K for c in cut) if not np.isscalar(cut) else cut * K, bone, bev * K, step * K, lip * K, mirror, seed)
+
+
+def fillet(P, r):
+    """Round the corners of a path."""
+    P = [np.asarray(p, float) for p in P]
+    out = [P[0]]
+    for a, b, c in zip(P, P[1:], P[2:]):
+        u, v = a - b, c - b
+        q = min(r, np.linalg.norm(u) * .49, np.linalg.norm(v) * .49)
+        u, v = unit(u), unit(v)
+        if q < 1e-6 or float(u @ v) < -.999:
+            out.append(b)
+            continue
+        s, e = b + u * q, b + v * q
+        out += [(1 - k) ** 2 * s + 2 * k * (1 - k) * b + k * k * e for k in (0, .25, .5, .75, 1)]
+    return out + [P[-1]]
+
+
+def rings_along(P, sect):
+    """Sweep a closed section [(a, b), ...] along points without twisting."""
+    P = np.array(P)
+    T, A, B = _sweep_frames(P)
+    return [[p + a * q[0] + b * q[1] for q in sect(i)] for i, (p, a, b) in enumerate(zip(P, A, B))]
+
+
+def _sweep_frames(P):
+    T = np.vstack([P[1] - P[0], (P[2:] - P[:-2]) if len(P) > 2 else np.zeros((0, 3)), P[-1] - P[-2]])
+    T = T / np.linalg.norm(T, axis=1)[:, None]
+    ref = Z_ if abs(T[0] @ Z_) < .9 else X_
+    a = unit(np.cross(T[0], ref))
+    A = []
+    for t in T:
+        a = unit(a - t * float(a @ t))
+        A.append(a)
+    A = np.array(A)
+    return T, A, np.cross(T, A)
+
+
+def run(M, pts, r, mat, seg=10, bend=0.0, bone=RT, mirror=False, ends=(True, True)):
+    """Pipe or bar through exact points (real metres); bend: radius of its elbows. r may be a function of 0..1."""
+    P = [g3(*p) for p in pts]
+    P = fillet(P, bend * K) if bend else P
+    rf = r if callable(r) else (lambda k: r)
+    n = max(1, len(P) - 1)
+    grid_tube(M, rings_along(P, lambda i: [(math.cos(2 * math.pi * j / seg) * rf(i / n) * K, math.sin(2 * math.pi * j / seg) * rf(i / n) * K) for j in range(seg)]), mat, bone, ends, mirror=mirror)
+
+
+def sag(a, b, drop, n=8, sway=0.0):
+    """Points of a cable hanging between a and b."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    return [tuple(a + (b - a) * k + vec(sway * math.sin(k * 7), sway * math.cos(k * 5), -drop * 4 * k * (1 - k))) for k in np.linspace(0, 1, n)]
+
+
+OUTLINES = dict(
+    I=lambda w, h, t: [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, -h / 2 + t), (t / 2, -h / 2 + t), (t / 2, h / 2 - t), (w / 2, h / 2 - t), (w / 2, h / 2), (-w / 2, h / 2), (-w / 2, h / 2 - t), (-t / 2, h / 2 - t), (-t / 2, -h / 2 + t), (-w / 2, -h / 2 + t)],
+    C=lambda w, h, t: [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, -h / 2 + t), (-w / 2 + t, -h / 2 + t), (-w / 2 + t, h / 2 - t), (w / 2, h / 2 - t), (w / 2, h / 2), (-w / 2, h / 2)],
+    L=lambda w, h, t: [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, -h / 2 + t), (-w / 2 + t, -h / 2 + t), (-w / 2 + t, h / 2), (-w / 2, h / 2)],
+    box=lambda w, h, t: [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)])
+
+
+def beam(M, a, b, w, h, mat, kind="I", t=.012, up=None, bev=0.0, bone=RT, mirror=False):
+    """Rolled steel from a to b (real metres)."""
+    p, q = g3(*a), g3(*b)
+    d = unit(q - p)
+    up = np.asarray(up, float) if up is not None else (Z_ if abs(d @ Z_) < .95 else MUZZLE)
+    x = unit(np.cross(d, up))
+    y = np.cross(x, d)
+    bm = bmesh.new()
+    f = bm.faces.new([bm.verts.new(p + x * u * K + y * v * K) for u, v in OUTLINES[kind](w, h, t)])
+    r = bmesh.ops.extrude_face_region(bm, geom=[f])
+    bmesh.ops.translate(bm, verts=[v for v in r["geom"] if isinstance(v, bmesh.types.BMVert)], vec=q - p)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    if bev:
+        _cut_edges(M, bm, mat, bone, bev * K, 1, mirror, 24)
+    else:
+        bm_part(M, bm, mat, bone, mirror)
+
+
+def prism(M, pts, a, b, depth, org, mat, bev=.006, seg=1, bone=RT, mirror=False):
+    """Outline [(along a, along b), ...] in real metres, pushed out by depth along a x b."""
+    a, b, o = np.asarray(a, float), np.asarray(b, float), g3(*org)
+    bm = bmesh.new()
+    f = bm.faces.new([bm.verts.new(o + a * p * K + b * q * K) for p, q in pts])
+    r = bmesh.ops.extrude_face_region(bm, geom=[f])
+    bmesh.ops.translate(bm, verts=[v for v in r["geom"] if isinstance(v, bmesh.types.BMVert)], vec=np.cross(a, b) * depth * K)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    _cut_edges(M, bm, mat, bone, min(bev, abs(depth) * .4) * K, seg, mirror, 24)
+
+
+def turnpart(M, prof, p, ax, mat, seg=20, bone=RT, mirror=False, **k):
+    """Turned part; profile [(radius, height), ...] in real metres."""
+    lathe(M, [(max(r, .0002) * K, h * K) for r, h in prof], g3(*p), ax, mat, bone, seg, mirror, **k)
+
+
+def drum(M, p, ax, r, h, mat, seg=20, bev=.006, bone=RT, mirror=False):
+    turnpart(M, [(0, 0), (r - bev, 0), (r, bev), (r, h - bev), (r - bev, h), (0, h)], p, ax, mat, seg, bone, mirror, caps=(False, False))
+
+
+def flange(M, p, ax, r, mat, w=.05, bolts=6, bone=RT, mirror=False, seg=16, bolt="steel"):
+    """Bolted collar on a pipe."""
+    turnpart(M, [(r, -w / 2), (r * 1.42, -w / 2), (r * 1.46, -w * .30), (r * 1.46, w * .30), (r * 1.42, w / 2), (r, w / 2)], p, ax, mat, seg, bone, mirror, caps=(False, False))
+    ax = unit(ax)
+    x = unit(np.cross(ax, Z_ if abs(ax @ Z_) < .9 else X_))
+    y = np.cross(ax, x)
+    for i in range(bolts):
+        a = 2 * math.pi * i / bolts
+        c = g3(*p) + (x * math.cos(a) + y * math.sin(a)) * r * 1.22 * K
+        lathe(M, [(r * .13 * K, -w * .80 * K), (r * .13 * K, w * .80 * K)], c, ax, bolt, bone, 6, mirror)
+
+
+def bolts_on(M, pts, ax, r=.018, h=.014, mat="steel", bone=RT, mirror=False):
+    """Hexagon heads at exact points."""
+    for p in pts:
+        lathe(M, [(r * K, 0), (r * K, h * .8 * K), (r * .82 * K, h * K)], g3(*p), ax, mat, bone, 6, mirror, caps=(False, True))
+
+
+def line_of(a, b, n):
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    return [tuple(a + (b - a) * (i + .5) / n) for i in range(n)]
+
+
+def handrail(M, pts, h=1.05, mat="steel", post=1.2, r=.022, mids=(.52,), toe=None, bone=RT, seg=8):
+    """Posts and rails along a walkway edge."""
+    P = [np.asarray(p, float) for p in pts]
+    for k in (*mids, 1.0):
+        run(M, [tuple(p + vec(0, 0, h * k)) for p in P], r if k == 1 else r * .72, mat, seg, .12 if len(P) > 2 else 0, bone)
+    for a, b in zip(P, P[1:]):
+        L = float(np.linalg.norm(b - a))
+        n = max(1, round(L / post))
+        for i in range(n + 1):
+            p = a + (b - a) * i / n
+            run(M, [tuple(p), tuple(p + vec(0, 0, h))], r * .92, mat, seg, 0, bone)
+            turnpart(M, [(r * 2.1, 0), (r * 2.1, .012), (r * 1.1, .018)], tuple(p), Z_, mat, 8, bone)
+        if toe:
+            beam(M, tuple(a + vec(0, 0, .055)), tuple(b + vec(0, 0, .055)), .008, .10, toe, "box", bone=bone)
+
+
+def ladder(M, x, f, z0, z1, w=.42, mat="steel", rung=.30, r=.020, cage=False, out=1, bone=RT, yaw=0):
+    """Straight ladder; cage: hoops round the climber."""
+    X, F, Z = turn(yaw)
+    o = vec(x, f, 0)
+    q = lambda a, b, z: tuple(o + vec(X[0] * a + F[0] * b, -(X[1] * a + F[1] * b), z))
+    for s in (1, -1):
+        run(M, [q(s * w / 2, 0, z0), q(s * w / 2, 0, z1)], r, mat, 8, 0, bone)
+    n = int((z1 - z0) / rung)
+    for i in range(n):
+        z = z0 + (i + .7) * rung
+        run(M, [q(-w / 2, 0, z), q(w / 2, 0, z)], r * .72, mat, 6, 0, bone, ends=(False, False))
+    if cage:
+        hoops = np.arange(z0 + 2.2, z1, .9)
+        arc = [(math.cos(a) * .36, out * (math.sin(a) * .62 + .02)) for a in np.linspace(math.pi * 1.08, -math.pi * .08, 13)]
+        for z in hoops:
+            run(M, [q(a, b, z) for a, b in arc], .012, mat, 6, 0, bone)
+        for j in (2, 4, 6, 8, 10):
+            run(M, [q(*arc[j], hoops[0]), q(*arc[j], hoops[-1])], .010, mat, 6, 0, bone)
+
+
+def flood(M, S, p, aim, r=.16, mat="gun", glow="white", bone=RT, yoke=True, seg=20, mirror=False):
+    """Work light: finned bell, glass, yoke."""
+    ax = unit(aim)
+    turnpart(M, [(0, -.95 * r), (.42 * r, -.95 * r), (.50 * r, -.88 * r), (.50 * r, -.55 * r), (.86 * r, -.22 * r), (1.0 * r, .10 * r), (1.0 * r, .30 * r), (.90 * r, .32 * r), (.86 * r, .16 * r)], p, ax, mat, seg, bone, mirror, caps=(False, False))
+    turnpart(M, [(.88 * r, .15 * r), (.60 * r, .21 * r), (0, .24 * r)], p, ax, glow, seg, bone, mirror, wear=False, caps=(False, False))
+    for k in range(3):
+        turnpart(M, [(.50 * r, (-.84 + .11 * k) * r), (.64 * r, (-.83 + .11 * k) * r), (.64 * r, (-.79 + .11 * k) * r), (.50 * r, (-.78 + .11 * k) * r)], p, ax, mat, seg, bone, mirror, caps=(False, False))
+    if yoke:
+        x = unit(np.cross(ax, Z_ if abs(ax @ Z_) < .95 else MUZZLE))
+        q = np.cross(x, ax)
+        c = g3(*p)
+        back = lambda s, u, v: c + x * s * u * r * K + q * v * r * K
+        P = [back(-1, 1.08, 0), back(-1, 1.12, -.9), back(-1, .7, -1.35), back(1, .7, -1.35), back(1, 1.12, -.9), back(1, 1.08, 0)]
+        grid_tube(M, rings_along(P, lambda i: [(.05 * r * K, .16 * r * K), (-.05 * r * K, .16 * r * K), (-.05 * r * K, -.16 * r * K), (.05 * r * K, -.16 * r * K)]), "steel", bone, mirror=mirror)
+
+
+# ------------------------------------------------------------ broken things ---
+def _hash(ix, iy, iz, s):
+    h = np.sin(ix * 127.1 + iy * 311.7 + iz * 74.7 + s * 53.3) * 43758.5453
+    return h - np.floor(h)
+
+
+def vnoise(P, s=0):
+    """Smooth value noise, -1 .. 1, for arrays of points."""
+    i = np.floor(P)
+    f = P - i
+    f = f * f * (3 - 2 * f)
+    out = 0
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = (f[..., 0] if dx else 1 - f[..., 0]) * (f[..., 1] if dy else 1 - f[..., 1]) * (f[..., 2] if dz else 1 - f[..., 2])
+                out = out + w * _hash(i[..., 0] + dx, i[..., 1] + dy, i[..., 2] + dz, s)
+    return out * 2 - 1
+
+
+def fbm(P, octaves=4, s=0, gain=.5):
+    a, out, t = 1.0, 0, 0
+    for k in range(octaves):
+        out, t = out + a * vnoise(P * 2 ** k + k * 17.3, s + k), t + a
+        a *= gain
+    return out / t
+
+
+def chunk(M, p, size, mat, seed=1, cuts=3, planes=9, rough=.10, yaw=0, pitch=0, roll=0, bone=RT, sharp=.62):
+    """Rock or lump: a rounded cube with flat faces knocked off it. size: across, deep, high in real metres; all quads."""
+    g = np.random.default_rng(seed)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=2.0)
+    bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=cuts, use_grid_fill=True)
+    V = np.array([v.co[:] for v in bm.verts])
+    V = V / np.linalg.norm(V, axis=1)[:, None] * (1 + .30 * (np.max(np.abs(V), axis=1)[:, None] - 1 + np.linalg.norm(V, axis=1)[:, None] - 1).clip(0, .6))
+    D = g.normal(size=(planes, 3))
+    D /= np.linalg.norm(D, axis=1)[:, None]
+    for d, h in zip(D, g.uniform(sharp, sharp + .26, planes)):
+        q = V @ d - h
+        V = V - np.where(q > 0, q, 0)[:, None] * d
+    V = V * (1 + rough * fbm(V * 1.9 + seed * 3.1, 3, seed)[:, None])
+    V = V / np.abs(V).max(0) * .5
+    X, F, Z = turn(yaw, pitch, roll)
+    o = g3(*p)
+    for v, q in zip(bm.verts, V):
+        v.co = Vector(o + X * q[0] * size[0] * K + F * q[1] * size[1] * K + Z * q[2] * size[2] * K)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm_part(M, bm, mat, bone)
+
+
+def shape2d(g, n, w, h, jag=.18):
+    """Broken outline about w x h, anticlockwise."""
+    a = np.sort(g.uniform(0, 2 * math.pi, n) * .35 + np.linspace(0, 2 * math.pi, n, endpoint=False) * 1.0)
+    r = 1 + g.uniform(-jag, jag, n)
+    sq = np.maximum(np.abs(np.cos(a)), np.abs(np.sin(a))) ** -.8
+    return [(float(math.cos(q) * k * s * w / 2), float(math.sin(q) * k * s * h / 2)) for q, k, s in zip(a, r, sq)]
+
+
+def slabpiece(M, p, w, l, t, mat, seed=1, yaw=0, pitch=0, roll=0, n=9, bone=RT, rebar=0, bar="rusty"):
+    """Broken plate of concrete, stone or plaster, with bent bars sticking out of its edges."""
+    g = np.random.default_rng(seed)
+    X, F, Z = turn(yaw, pitch, roll)
+    o = g3(*p)
+    P = shape2d(g, n, w, l)
+    bm = bmesh.new()
+    f = bm.faces.new([bm.verts.new(o + X * a * K + F * b * K - Z * t / 2 * K) for a, b in P])
+    r = bmesh.ops.extrude_face_region(bm, geom=[f])
+    top = [v for v in r["geom"] if isinstance(v, bmesh.types.BMVert)]
+    bmesh.ops.translate(bm, verts=top, vec=Z * t * K)
+    for v in top:
+        v.co += Vector((X * g.uniform(-.25, .25) + F * g.uniform(-.25, .25)) * t * K)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    _cut_edges(M, bm, mat, bone, t * .10 * K, 1, False, 20)
+    for i in range(rebar):
+        a, b = P[int(g.integers(0, n))]
+        d = unit(X * a + F * b)
+        q = o + (X * a + F * b) * .82 * K
+        L = g.uniform(.25, .75)
+        e = q + d * L * K
+        Q = [q, q + d * L * .45 * K, e + (Z * g.uniform(-.35, .5) + np.cross(d, Z) * g.uniform(-.4, .4)) * L * .7 * K]
+        grid_tube(M, rings_along(fillet(Q, .12 * K), lambda i: [(math.cos(k) * .009 * K, math.sin(k) * .009 * K) for k in np.linspace(0, 2 * math.pi, 6, endpoint=False)]), bar, bone)
+
+
+def scatter(M, n, where, sizes, mats, seed=1, flat=.55, planes=8, cuts=2, bone=RT):
+    """Loose pieces. where(g) -> (x, f, z); sizes (small, big)."""
+    g = np.random.default_rng(seed)
+    for i in range(n):
+        s = sizes[0] + (sizes[1] - sizes[0]) * g.uniform(0, 1) ** 2.2
+        chunk(M, where(g), (s * g.uniform(.8, 1.3), s * g.uniform(.7, 1.2), s * g.uniform(flat * .7, flat * 1.3)), mats[int(g.integers(0, len(mats)))], int(g.integers(1e6)), 1 if s < sizes[0] + (sizes[1] - sizes[0]) * .25 else cuts, planes, .12, g.uniform(0, 360), g.uniform(-25, 25), g.uniform(-25, 25), bone)
+
+
+def bricks_loose(M, n, where, seed=1, mat="brick", size=(.215, .102, .065), bone=RT):
+    g = np.random.default_rng(seed)
+    for i in range(n):
+        k = 1 if g.uniform() < .6 else g.uniform(.35, .7)
+        x, f, z = where(g)
+        cube(M, x, f, z, size[0] * k, size[1], size[2], mat, .006, 1, g.uniform(0, 360), g.uniform(-30, 30), g.uniform(-30, 30), bone)
+
+
+def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge=None):
+    """Ground: height(x, f) in real metres on a grid; base: how far down the sides go; edge(u, v) -> (x, f) bends the outline."""
+    V, F, uv = [], [], []
+    xs, fs = np.linspace(0, 1, nx + 1), np.linspace(0, 1, nf + 1)
+    for v in fs:
+        for u in xs:
+            x, f = edge(u, v) if edge else (x0 + (x1 - x0) * u, f0 + (f1 - f0) * v)
+            V.append(g3(x, f, height(x, f)))
+    W = nx + 1
+    quad = lambda i, j: [j * W + i, j * W + i + 1, (j + 1) * W + i + 1, (j + 1) * W + i]
+    for j in range(nf):
+        for i in range(nx):
+            q = quad(i, j)[::-1]                                              # front is -Y: turn it over so that it faces up
+            F.append(q)
+            uv.append([(V[k][0], V[k][1]) for k in q])
+    if base is not None:
+        loop = [i for i in range(W)] + [j * W + nx for j in range(1, nf + 1)] + [nf * W + i for i in range(nx - 1, -1, -1)] + [j * W for j in range(nf - 1, 0, -1)]
+        b0, d = len(V), 0.0
+        for k in loop:
+            V.append(np.array([V[k][0], V[k][1], base * K]))
+        for a in range(len(loop)):
+            b = (a + 1) % len(loop)
+            q = [loop[b], loop[a], b0 + a, b0 + b]
+            q = q[::-1]
+            L = float(np.linalg.norm(V[loop[a]] - V[loop[b]]))
+            F.append(q)
+            uv.append([(d + (L if k in (loop[b], b0 + b) else 0), V[k][2]) for k in q])
+            d += L
+    M.add(V, F, uv, mat, bone)
+
+
+# ----------------------------------------------------------------- pictures ---
+def skin(size=.70, **k):
+    """Riveted metal panelling (the shipyard's plating, sized in real metres)."""
+    k = {**dict(tone=.6, hatch=.15, vent=.05, rivets=.5, wear=1, notes=.05), **k}
+    w = [(t[0], t[1], t[2], t[3] * K, *t[4:]) for t in k.pop("words", ())]
+    s = [(x, y, r * K) for x, y, r in k.pop("soot", ())]
+    return lambda d: plating(size * K, words=w, soot=s, **k)(d)
+
+
+def plain(tone=None, edge=0.0, dents=0, runs=0, scuffs=0, extra=None):
+    """One sheet of anything, with wear."""
+    def art(d):
+        d.m["tone"] = np.full_like(d.x, d.rng.uniform(.25, .75) if tone is None else tone)
+        if edge:
+            d.groove(np.abs(d.rim - edge * K), .004 * K, .0010, .5)
+        if extra:
+            extra(d)
+        if dents:
+            d.dents(dents, (.02 * K, .06 * K), .004 * K)
+        if runs:
+            d.drips(runs, .02 * K)
+        if scuffs:
+            d.scuffs(scuffs, (.08 * K, .30 * K))
+    return art
+
+
+def tread(d, sd=None, p=.062, v=.0016):
+    """Anti-slip lozenges, each row leaning the other way."""
+    q = p * K
+    i, j = np.floor(d.x / q), np.floor(d.y / q)
+    x, y = d.x - (i + .5) * q, d.y - (j + .5) * q
+    s = np.where((i + j) % 2 == 0, 1, -1)
+    a, b = (x + s * y) * .7071, (y - s * x) * .7071
+    e = np.hypot(a / .40, b / .115) - q
+    e = np.where(d.rim > .02 * K, e * .115, 1)
+    if sd is not None:
+        e = np.maximum(e, sd)
+    d.raise_(e, v, .0012)
+    wornk = np.clip(.5 + .9 * np.sin(d.x / K * 1.7 + 1) * np.sin(d.y / K * 2.1 + .4), 0, 1)
+    d.m["trim"] = np.maximum(d.m.get("trim", 0), (d.cov(e + .0006, .0008) * wornk * .85).astype(np.float32))
+
+
+def hazard(d, sd, pitch=.22, rot=45):
+    """Yellow and black."""
+    d.paint("accent", sd, 1.0, .0012)
+    return d.stripes(sd, pitch * K, "rubber", rot)
+
+
+def brickwork(d, w=.225, h=.075, joint=.010, missing=0, soot=0):
+    """Running bond, every brick its own colour, mortar raked back."""
+    w, h, joint = w * K, h * K, joint * K
+    j = np.floor((d.y + d.t / 2) / h)
+    x = d.x + np.where(j % 2 == 0, 0, w / 2)
+    i = np.floor(x / w)
+    a, b = np.abs(x - (i + .5) * w) - w / 2, np.abs((d.y + d.t / 2) - (j + .5) * h) - h / 2
+    e = np.maximum(a, b) + joint / 2
+    s0 = float(d.rng.uniform(0, 50))
+    r = _hash(i, j, 0, s0)
+    d.m["tone"] = r.astype(np.float32)
+    d.h += (.0030 * (d.cov(e, .0020) - 1) + .0009 * (_hash(i, j, 1, s0) - .5) * d.cov(e, .001)).astype(np.float32)
+    d.m["thread"] = (1 - d.cov(e, .0016)).astype(np.float32)
+    if missing:
+        gone = (_hash(i, j, 2, s0) < missing) & (e < 0)
+        d.h -= (.008 * gone).astype(np.float32)
+        d._mask("cut", .75 * gone)
+
+
+def tilework(d, w=.15, h=.15, joint=.006, cracked=.03, lost=.0, bond=False):
+    """Glazed wall tiles."""
+    w, h, joint = w * K, h * K, joint * K
+    j = np.floor((d.y + d.t / 2) / h)
+    x = d.x + d.w / 2 + (np.where(j % 2 == 0, 0, w / 2) if bond else 0)
+    i = np.floor(x / w)
+    a, b = np.abs(x - (i + .5) * w) - w / 2, np.abs((d.y + d.t / 2) - (j + .5) * h) - h / 2
+    e = np.maximum(a, b) + joint / 2
+    s0 = float(d.rng.uniform(0, 50))
+    d.m["tone"] = _hash(i, j, 0, s0).astype(np.float32)
+    d.h += (.0012 * (d.cov(e, .0012) - 1)).astype(np.float32)
+    d.m["thread"] = (1 - d.cov(e, .0009)).astype(np.float32)
+    n = int(d.w * d.t / (w * h))
+    g = d.rng
+    for _ in range(int(n * cracked)):
+        cx, cy = (g.integers(0, max(1, int(d.w / w))) + .5) * w - d.w / 2, (g.integers(0, max(1, int(d.t / h))) + .5) * h - d.t / 2
+        q = g.uniform(0, 6.28)
+        inside = d.box(cx, cy, w - joint, h - joint)
+        for k in range(int(g.integers(2, 4))):
+            z = q + k * 2.2
+            pt = [(cx, cy), (cx + math.cos(z) * w * .3 + g.uniform(-.1, .1) * w, cy + math.sin(z) * h * .3), (cx + math.cos(z) * w, cy + math.sin(z) * h)]
+            d.groove(np.maximum(d.path(pt), inside), .0011, .0010, .8)
+    if lost:
+        gone = (_hash(i, j, 3, s0) < lost) & (e < 0)
+        d.h -= (.004 * gone).astype(np.float32)
+        d.m["rubber"] = np.maximum(d.m.get("rubber", 0), gone.astype(np.float32))
+
+
+def corrug(d, pitch=.076, depth=.018, upright=True):
+    """Rolled ribs."""
+    q = (d.x if upright else d.y) / (pitch * K)
+    d.h += (depth * K * .5 * np.sin(2 * math.pi * q)).astype(np.float32)
+    d.m["trim"] = np.maximum(d.m.get("trim", 0), (np.clip((np.sin(2 * math.pi * q) - .93) / .05, 0, 1) * .35 * (d.rim > .003)).astype(np.float32))
+
+
+def boxrib(d, pitch=.28, depth=.036, upright=True, duty=.5):
+    """Folded ribs with flat tops, like the side of a shipping container."""
+    q = ((d.x if upright else d.y) / (pitch * K)) % 1.0
+    s = np.clip((np.abs(q - .5) - duty / 2) / .10, 0, 1)
+    d.h += (depth * K * (.5 - s)).astype(np.float32)
+
+
+def shutter(d, joints=(), ties=(1.2, .6), cracks=0, chips=0, **k):
+    """Cast concrete: board joints, tie holes, cracks, broken edges."""
+    g = d.rng.uniform
+    d.m["tone"] = np.full_like(d.x, g(.3, .7))
+    for ax, v in joints:
+        d.groove(np.abs((d.x if ax == "x" else d.y) - v * K), .008 * K, .0016, .5)
+    if ties:
+        for x in np.arange(-d.w / K / 2 + ties[0] / 2, d.w / K / 2, ties[0]):
+            for y in np.arange(-d.t / K / 2 + ties[1] / 2, d.t / K / 2, ties[1]):
+                d.sink(d.disc(x * K, y * K, .016 * K), .0060, .0012)
+                d.paint("cut", d.disc(x * K, y * K, .013 * K), .7)
+    fissures(d, cracks)
+    for _ in range(chips):
+        x, y = g(-.5, .5) * d.w, g(-.5, .5) * d.t
+        r = g(.03, .14) * K
+        q = d.disc(x, y, r) + .35 * r * np.sin(np.arctan2(d.y - y, d.x - x) * 5 + g(0, 6)) * .5
+        d.sink(q, g(.004, .010) * K * 2, r * .3)
+        d.paint("thread", q, 1.0, .004)
+
+
+def fissures(d, n, w=.004, length=(.4, 1.4), name="cut"):
+    """Wandering cracks."""
+    g = d.rng.uniform
+    for _ in range(n):
+        p, a, L = np.array([g(-.5, .5) * d.w, g(-.5, .5) * d.t]), g(0, 6.28), g(*length) * K
+        pts = [p.copy()]
+        for i in range(12):
+            a += g(-.7, .7)
+            p = p + L / 12 * np.array([math.cos(a), math.sin(a)])
+            pts.append(p.copy())
+        q, arc = _seg_dist(d.x, d.y, [tuple(t) for t in pts])
+        k = np.clip(1 - arc / L, .1, 1) ** .6
+        d.h -= (.0035 * np.exp(-(q / (w * K * k)) ** 2)).astype(np.float32)
+        d._mask(name, .9 * np.exp(-(q / (w * .6 * K * k)) ** 2))
+
+
+def sign(d, words, kind="decal", border=None, back=None):
+    """Lettering in real metres: [(text, x, y, height), ...]; back: paint for the whole plate, border: paint for a line round it."""
+    if back:
+        d.paint(back, -np.ones_like(d.x), 1.0)
+    if border:
+        d.paint(border, np.abs(d.rim - .025 * K) - .006 * K, 1.0)
+    for t, x, y, h, *r in words:
+        d.text(t, x * K, y * K, h * K, r[0] if r else 0, r[1] if len(r) > 1 else kind, .17)
+
+
+def warn(d, x, y, r, kind="accent"):
+    """Warning triangle."""
+    q = np.maximum(-(d.y - y * K) - r * K * .5, (np.abs(d.x - x * K) * .866 + (d.y - y * K) * .5) - r * K * .5)
+    d.paint(kind, q, 1.0)
+    d.clear("rubber", q)
+    d.paint("rubber", np.abs(q + r * K * .10) - r * K * .055, 1.0)
+    d.paint("rubber", d.box(x * K, (y + r * .10) * K, r * K * .16, r * K * .50), 1.0)
+    d.paint("rubber", d.disc(x * K, (y - r * .28) * K, r * K * .10), 1.0)
+
+
+# ---------------------------------------------------------------- materials ---
+class _Ch:
+    """The sculpt sheet by name."""
+
+    def __init__(self, N):
+        self.H, self.cvx, self.cav, self.rim = N.sheet(0)
+        self.trim, self.accent, self.decal, self.glow = N.sheet(1)
+        self.cut, self.thread, self.rubber, self.extra = N.sheet(2)
+        self.scuff, self.run, self.tone, self.stain = N.sheet(3)
+
+
+YARD = dict(SHIP_PAINT, dust=0.0, dirt=(.070, .058, .045), dustcol=(.30, .26, .21), dusty=0.0,
+            concrete=((.235, .228, .212), (.330, .320, .298), (.120, .112, .098)), brickc=((.235, .070, .036), (.390, .155, .085), (.115, .042, .028)), mortar=(.36, .34, .30),
+            plaster=((.60, .58, .53), (.50, .48, .43)), woodc=((.155, .078, .034), (.310, .175, .085), (.070, .034, .016)), rustc=((.075, .030, .014), (.230, .085, .026), (.360, .160, .055)), rustpaint=None,
+            rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
+            leaf=((.030, .065, .014), (.085, .130, .030)), paper=((.62, .59, .50), (.50, .46, .37)), tilec=((.50, .53, .50), (.62, .64, .60)), grout=(.16, .15, .13), cloths={}, waterc=(.010, .018, .020), screen=((.02, .60, .85), (1.0, .42, .08)))
+
+
+def weather(N, c, col, r, G, amt=1.0, ao=.050):
+    """Rust runs, stains, soot, grime in corners, dust on top."""
+    n1 = N.noise(20, 5)
+    wet = N.mul(c.run, N.add(.45, N.noise(60, 5, .65)))
+    col = N.mix(N.mul(N.step(.10, .55, wet), .75), col, N.mix(N.step(.30, .75, wet), *G["rust"]) if "rust" in G else (.10, .04, .015))
+    col = N.mix(N.mul(c.stain, .70), col, (.022, .017, .012))
+    smoke = N.add(.62, N.mul(N.sub(N.noise(19, 7, .74, dist=.5), .5), 2.0))
+    soot = N.mul(c.extra, smoke)
+    soot = N.math("ADD", N.mul(N.step(.26, .60, soot), .62), N.mul(soot, .42), clamp=True)
+    col = N.mix(N.mul(soot, .92), col, (.013, .012, .011))
+    crev = N.mul(N.step(.90, .35, N.ao(ao)), N.step(.22, .55, n1))
+    d = N.math("MULTIPLY", N.mx(crev, N.mul(c.cav, .55)), amt, clamp=True)
+    col = N.mix(N.mul(d, .75), col, G["dirt"])
+    if G["dusty"]:
+        up = N.xyz(N.geo.outputs["Normal"])[2]
+        q = N.math("MULTIPLY", N.mul(N.step(.30, .85, up), N.step(.28, .58, N.noise(9, 6, .62))), G["dusty"], clamp=True)
+        col = N.mix(q, col, N.mix(n1, tuple(v * .7 for v in G["dustcol"]), G["dustcol"]))
+        r = N.lerp(q, r, .95)
+    col = N.mix(N.mul(c.cut, .86), col, (.010, .010, .011))
+    return col, N.lerp(N.mx(d, N.mx(soot, c.cut)), r, .92)
+
+
+def _painted(N, c, col, G):
+    """Markings that flake off rough walls."""
+    fl = N.step(.34, .50, N.noise(26, 7, .72))
+    col = N.mix(N.mul(c.accent, fl), col, N.mix(N.noise(9, 4), *G["accent"]))
+    col = N.mix(N.mul(c.decal, fl), col, G["mark"])
+    return N.mix(N.mul(c.rubber, N.mul(fl, .95)), col, (.020, .020, .021))
+
+
+def _concrete(G):
+    def fn(N):
+        c = _Ch(N)
+        n1, n2, n3 = N.noise(5, 6, .66), N.noise(42, 6, .62), N.noise(150, 3)
+        a, b, k = G["concrete"]
+        col = N.mix(N.step(.30, .70, n1), a, b)
+        col = N.mix(N.mul(N.step(.50, .72, N.noise(11, 7, .72, dist=.4)), .42), col, k)
+        col = N.mix(N.mul(N.step(.50, .95, c.tone), .5), col, tuple(min(1, q * 1.25) for q in b))
+        st = N.mul(N.step(.54, .74, N.noise(1, 4, .6, N.coords((46, 46, 3)))), N.step(.42, .64, N.noise(3, 2)))
+        col = N.mix(N.mul(st, .42), col, k)
+        col = _painted(N, c, col, G)
+        peb = N.voronoi(90)
+        e = N.mx(N.mul(N.mx(c.cvx, N.attr("wear")), N.step(.36, .58, n2)), c.thread)
+        col = N.mix(N.mul(e, .85), col, N.mix(N.step(.12, .45, peb), (.40, .37, .32), (.17, .155, .14)))
+        pore = N.mul(N.step(.16, .06, N.voronoi(115)), N.step(.50, .62, N.noise(14, 3)))
+        col = N.mix(N.mul(pore, .6), col, k)
+        col, r = weather(N, c, col, N.add(.80, N.mul(N.sub(n2, .5), .25)), G)
+        h = N.add(N.mul(c.H, .001), N.add(N.mul(n2, .0011), N.add(N.mul(n3, .0002), N.add(N.mul(pore, -.0009), N.mul(N.mul(e, peb), -.0040)))))
+        return dict(color=col, rough=r, metal=0.0, height=h, round=.0016)
+    return fn
+
+
+def _brick(G):
+    def fn(N):
+        c = _Ch(N)
+        n1, n2 = N.noise(24, 6, .65), N.noise(95, 5, .65)
+        a, b, k = G["brickc"]
+        col = N.mix(c.tone, a, b)
+        col = N.mix(N.mul(N.step(.80, .95, c.tone), .75), col, k)
+        col = N.mix(N.mul(N.step(.52, .74, n1), .45), col, tuple(min(1, q * 1.5) for q in b))
+        col = N.mix(N.mul(N.step(.55, .66, n2), .35), col, k)
+        col = N.mix(c.thread, col, N.mix(n1, tuple(q * .7 for q in G["mortar"]), G["mortar"]))
+        col = _painted(N, c, col, G)
+        salt = N.mul(N.step(.58, .74, N.noise(6, 6, .7)), .30)
+        col = N.mix(salt, col, (.46, .43, .39))
+        col, r = weather(N, c, col, .90, G)
+        return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(n1, .0010), N.mul(n2, .0009))), round=.0014)
+    return fn
+
+
+def _plaster(G):
+    def fn(N):
+        c = _Ch(N)
+        n1, n2 = N.noise(4, 6, .62), N.noise(70, 5, .6)
+        col = N.mix(N.step(.30, .70, n1), *G["plaster"])
+        col = N.mix(N.mul(N.step(.52, .70, N.noise(9, 7, .7)), .22), col, tuple(q * .55 for q in G["plaster"][1]))
+        col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
+        col = N.mix(c.decal, col, G["mark"])
+        col = N.mix(N.mul(c.rubber, .95), col, (.020, .020, .021))
+        bare = N.mx(c.thread, N.mul(N.attr("wear"), N.step(.46, .60, n2)))
+        col = N.mix(N.mul(bare, .9), col, N.mix(n2, (.30, .27, .22), (.46, .43, .37)))
+        col, r = weather(N, c, col, N.add(.62, N.mul(n2, .2)), G)
+        return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(n2, .00035), N.mul(bare, -.0011))), round=.0014)
+    return fn
+
+
+def _tile(G):
+    def fn(N):
+        c = _Ch(N)
+        n1, n2 = N.noise(7, 6, .62), N.noise(60, 5, .6)
+        col = N.mix(c.tone, *G["tilec"])
+        col = N.mix(N.mul(N.step(.82, .95, c.tone), .35), col, tuple(q * .62 for q in G["tilec"][0]))
+        col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
+        col = N.mix(c.decal, col, G["mark"])
+        film = N.mul(N.step(.44, .72, n1), .42)
+        col = N.mix(film, col, tuple(q * .55 for q in G["tilec"][0]))
+        col = N.mix(c.thread, col, N.mix(n2, tuple(q * .6 for q in G["grout"]), G["grout"]))
+        col = N.mix(c.rubber, col, N.mix(n2, (.20, .185, .16), (.33, .31, .28)))                  # bare wall where a tile fell
+        r = N.lerp(N.mx(c.thread, c.rubber), N.add(.10, N.add(N.mul(film, .55), N.mul(n2, .10))), .88)
+        col, r = weather(N, c, col, r, G)
+        return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.mul(N.mul(c.rubber, n2), .0010)), round=.0012)
+    return fn
+
+
+def _wood(G, axis=2):
+    long = [(62, 62, 3.4), (62, 3.4, 62), (3.4, 62, 62)][{2: 0, 1: 1, 0: 2}[axis]]
+
+    def fn(N):
+        c = _Ch(N)
+        n1, n2 = N.noise(5, 4), N.noise(120, 4)
+        grain = N.noise(1, 7, .66, N.coords(long), .55)
+        fine = N.noise(1, 4, .6, N.coords(tuple(q * 3.1 for q in long)))
+        a, b, k = G["woodc"]
+        col = N.mix(N.step(.30, .68, grain), a, b)
+        col = N.mix(N.mul(N.step(.52, .72, fine), .55), col, k)
+        col = N.mix(N.mul(N.step(.45, .9, c.tone), .40), col, tuple(min(1, q * 1.3) for q in b))
+        col = _painted(N, c, col, G)
+        e = N.mul(N.attr("wear"), N.step(.40, .60, N.noise(40, 5)))
+        col = N.mix(N.mul(e, .6), col, tuple(min(1, q * 1.7) for q in b))
+        col, r = weather(N, c, col, N.add(.46, N.mul(fine, .30)), G)
+        return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(grain, .0009), N.mul(fine, -.0007))), round=.0012)
+    return fn
+
+
+def _rusty(G):
+    def fn(N):
+        c = _Ch(N)
+        n1, n2, n3 = N.noise(8, 7, .70), N.noise(38, 7, .70), N.noise(130, 4)
+        a, b, k = G["rustc"]
+        rust = N.mix(N.step(.30, .62, n2), a, b)
+        rust = N.mix(N.mul(N.step(.56, .74, N.noise(20, 7, .75)), .75), rust, k)
+        steel = N.mix(n2, (.085, .080, .078), (.170, .160, .150))
+        q = N.step(.40, .56, N.add(n1, N.mul(N.sub(n2, .5), .5)))
+        col, metal, r = N.mix(q, steel, rust), N.mul(N.inv(q), .8), N.lerp(q, .45, .92)
+        if G["rustpaint"]:                                                    # some paint is still holding on
+            keep = N.mul(N.step(.60, .50, N.add(N.add(n1, N.mul(N.sub(n2, .5), .55)), N.mul(N.mx(c.cvx, N.attr("wear")), .18))), N.inv(c.trim))
+            pc = N.mix(N.noise(9, 5), *G["rustpaint"])
+            pc = N.mix(c.accent, pc, N.mix(n1, *G["accent"]))
+            pc = N.mix(c.decal, pc, G["mark"])
+            pc = N.mix(N.mul(c.rubber, .95), pc, (.02, .02, .021))
+            col, metal, r = N.mix(keep, col, pc), N.mul(metal, N.inv(keep)), N.lerp(keep, r, .58)
+            relief = N.mul(keep, .0006)
+        else:
+            col = N.mix(N.mul(c.decal, N.step(.62, .45, n2)), col, G["mark"])
+            col = N.mix(N.mul(c.accent, N.step(.66, .48, n2)), col, G["accent"][0])
+            relief = 0.0
+        col, r = weather(N, c, col, r, G)
+        h = N.add(N.mul(c.H, .001), N.add(relief, N.mul(q, N.add(N.mul(n2, .0010), N.mul(n3, .0005)))))
+        return dict(color=col, rough=r, metal=N.mul(metal, N.inv(N.mx(c.cut, c.extra))), height=h, emit=N.mix(c.glow, (0, 0, 0), G["glow"]), power=5.0, round=.0014)
+    return fn
+
+
+def _rock(G):
+    def fn(N):
+        c = _Ch(N)
+        a, b, k = G["rock"]
+        n1, n2, n3 = N.noise(6, 7, .66, dist=.5), N.noise(30, 7, .68), N.noise(120, 5, .65)
+        col = N.mix(N.step(.32, .66, n1), a, b)
+        if G["strata"]:                                                       # beds, tilted and wavy
+            z = N.noise(1, 5, .62, N.coords((1.6, 1.6, 17), (7, -5, 0)), .35)
+            col = N.mix(N.mul(N.step(.42, .60, z), G["strata"]), col, tuple(min(1, q * 1.55) for q in b))
+            col = N.mix(N.mul(N.step(.62, .74, z), G["strata"]), col, k)
+        col = N.mix(N.mul(N.step(.50, .70, n2), .50), col, k)
+        col = N.mix(N.mul(N.step(.52, .66, N.geo.outputs["Pointiness"]), .55), col, tuple(min(1, q * 1.8) for q in b))
+        col = N.mix(N.mul(N.mul(N.attr("wear"), N.step(.4, .6, n2)), .5), col, tuple(min(1, q * 1.7) for q in b))
+        crack = N.mul(N.step(.045, .010, N.voronoi(7, "DISTANCE_TO_EDGE")), N.step(.46, .60, N.noise(4, 4)))
+        col = N.mix(N.mul(crack, .7), col, k)
+        r = N.add(.72, N.mul(n2, .25))
+        col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
+        col, r = weather(N, c, col, r, G, .8)
+        h = N.add(N.mul(c.H, .001), N.add(N.mul(n1, .0060), N.add(N.mul(n2, .0042), N.add(N.mul(n3, .0009), N.mul(crack, -.0050)))))
+        if G["cap"]:                                                          # snow, sand or ash lying on every ledge
+            up = N.xyz(N.geo.outputs["Normal"])[2]
+            q = N.step(.36, .52, N.add(N.mul(up, .62), N.mul(N.sub(n1, .5), .55)))
+            col = N.mix(q, col, N.mix(n2, tuple(v * .82 for v in G["cap"]), G["cap"]))
+            r = N.lerp(q, r, .88)
+            h = N.lerp(q, h, N.add(.0060, N.mul(n3, .0005)))
+        return dict(color=col, rough=r, metal=0.0, height=h, emit=N.mix(c.glow, (0, 0, 0), G["glow"]), power=5.0, round=.0018)
+    return fn
+
+
+def _ice(G):
+    def fn(N):
+        c = _Ch(N)
+        a, b, k = G["icec"]
+        n1, n2, n3 = N.noise(4, 6, .62, dist=.8), N.noise(26, 6, .65), N.noise(110, 4)
+        col = N.mix(N.step(.28, .72, n1), a, b)
+        col = N.mix(N.mul(N.step(.66, .40, N.ao(.20)), .80), col, k)
+        flaw = N.math("POWER", N.sub(1, N.math("ABSOLUTE", N.mul(N.sub(N.noise(6, 5, .6, dist=1.2), .5), 2))), 34)
+        col = N.mix(N.math("MULTIPLY", flaw, .75, clamp=True), col, (.86, .93, .96))
+        rim_ = N.step(.51, .60, N.geo.outputs["Pointiness"])
+        col = N.mix(N.mul(rim_, .7), col, (.84, .92, .96))
+        up = N.xyz(N.geo.outputs["Normal"])[2]
+        q = N.step(.40, .54, N.add(N.mul(up, .62), N.mul(N.sub(N.noise(9, 6, .65), .5), .60)))
+        col = N.mix(q, col, N.mix(n2, (.74, .79, .85), (.90, .93, .96)))
+        r = N.lerp(q, N.add(.08, N.mul(n2, .22)), .82)
+        h = N.lerp(q, N.add(N.mul(n1, .0050), N.add(N.mul(n2, .0018), N.mul(flaw, -.0016))), N.add(.0050, N.add(N.mul(n2, .0020), N.mul(n3, .0004))))
+        return dict(color=N.mix(N.mul(c.cut, .8), col, k), rough=r, metal=0.0, height=N.add(h, N.mul(c.H, .001)), emit=N.mix(N.mul(N.inv(q), .035), (0, 0, 0), (.10, .45, .75)), power=5.0, round=.0018)
+    return fn
+
+
+def _soil(G, name="soil"):
+    def fn(N):
+        c = _Ch(N)
+        a, b, k = G[name]
+        n1, n2, n3 = N.noise(7, 6, .65), N.noise(45, 6, .7), N.noise(170, 4)
+        col = N.mix(N.step(.30, .70, n1), a, b)
+        col = N.mix(N.mul(N.step(.54, .70, n2), .5), col, k)
+        peb = N.voronoi(75)
+        st = N.mul(N.step(.30, .16, peb), N.step(.52, .60, N.noise(18, 4)))
+        col = N.mix(N.mul(st, .7), col, tuple(min(1, q * 1.4) for q in b))
+        col, r = weather(N, c, col, .94, G, .6)
+        return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(n1, .0040), N.add(N.mul(n2, .0026), N.add(N.mul(n3, .0007), N.mul(st, .0030))))), round=0)
+    return fn
+
+
+def _cloth(G, cols, weave=900, shine=.88):
+    def fn(N):
+        c = _Ch(N)
+        n1, n2 = N.noise(6, 5, .6), N.noise(60, 4)
+        x = N.xyz()
+        w = N.mul(N.math("SINE", N.mul(N.add(x[0], N.mul(x[1], .6)), weave)), N.math("SINE", N.mul(N.add(x[2], N.mul(x[1], .4)), weave)))
+        col = N.mix(N.step(.30, .70, n1), *cols[:2])
+        ridge = N.step(.52, .60, N.geo.outputs["Pointiness"])
+        col = N.mix(N.mul(ridge, .4), col, tuple(min(1, q * 1.5) for q in cols[1]))
+        col = N.mix(c.accent, col, cols[2] if len(cols) > 2 else tuple(q * .5 for q in cols[0]))
+        col = N.mix(c.decal, col, G["mark"])
+        col = N.mix(N.mul(c.thread, .9), col, tuple(min(1, q * 1.8 + .04) for q in cols[1]))
+        col, r = weather(N, c, col, shine, G, .8)
+        return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(w, .00016), N.mul(n2, .0004))), round=0)
+    return fn
+
+
+def _paper(G):
+    def fn(N):
+        c = _Ch(N)
+        n1 = N.noise(12, 5)
+        col = N.mix(n1, *G["paper"])
+        col = N.mix(c.accent, col, G["accent"][0])
+        col = N.mix(c.thread, col, (.35, .06, .04))
+        col = N.mix(N.mul(c.decal, .9), col, (.035, .035, .040))
+        col, r = weather(N, c, col, .85, G, .7)
+        return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.mul(N.noise(50, 4), .0004)), round=0)
+    return fn
+
+
+def _leaf(G):
+    def fn(N):
+        c = _Ch(N)
+        col = N.mix(N.step(.25, .75, N.noise(16, 4)), *G["leaf"])
+        col = N.mix(N.mul(N.step(.62, .74, N.noise(28, 4)), .6), col, (.150, .105, .030))
+        return dict(color=col, rough=.55, metal=0.0, height=N.mul(N.noise(90, 3), .0006), round=0)
+    return fn
+
+
+def _darkglass(G):
+    """Glass with a dark room behind it: dusty, some of it cracked."""
+    def fn(N):
+        c = _Ch(N)
+        n1, n2 = N.noise(5, 6, .65), N.noise(40, 5)
+        film = N.mul(N.step(.42, .74, n1), .40 + .4 * min(1, G["dusty"]))
+        col = N.mix(film, (.012, .016, .019), tuple(q * .55 for q in G["dustcol"]))
+        col = N.mix(N.mul(c.trim, .8), col, (.55, .60, .62))
+        em = N.mix(c.glow, (0, 0, 0), G["glow"])
+        return dict(color=col, rough=N.add(.04, N.add(N.mul(film, 1.2), N.mul(c.trim, .4))), metal=0.0, height=N.add(N.mul(c.H, .001), N.mul(n1, .0003)), emit=em, power=5.0, round=.0008)
+    return fn
+
+
+def _water(G):
+    def fn(N):
+        n1, n2 = N.noise(5, 3, .5, dist=.6), N.noise(17, 3, .5, dist=.4)
+        col = N.mix(N.step(.45, .75, N.noise(4, 6, .65)), G["waterc"], tuple(q * 2.4 for q in G["waterc"]))
+        return dict(color=col, rough=.05, metal=0.0, height=N.add(N.mul(n1, .010), N.mul(n2, .0030)), round=0)
+    return fn
+
+
+def _lava(G):
+    def fn(N):
+        n1, n2 = N.noise(8, 6, .65, dist=1.0), N.noise(36, 5, .65)
+        v = N.math("ADD", N.mul(n1, 1.0), N.mul(N.sub(n2, .5), .5), clamp=True)
+        em = N.mix(N.step(.40, .64, v), (.50, .040, .002), (1.0, .32, .030))
+        em = N.mix(N.step(.60, .78, v), em, (1.0, .66, .20))
+        return dict(color=(.03, .010, .006), rough=.8, metal=0.0, height=N.mul(v, .006), emit=em, power=5.0, round=0)
+    return fn
+
+
+def _screen(G):
+    """Lit display: glow in the first colour, accent marks in the second, dark glass between."""
+    def fn(N):
+        c = _Ch(N)
+        a, b = G["screen"]
+        em = N.mix(c.glow, tuple(q * .035 for q in a), a)
+        em = N.mix(c.accent, em, b)
+        em = N.mix(c.decal, em, (.95, .97, 1.0))
+        return dict(color=(.012, .014, .016), rough=.12, metal=0.0, height=N.mul(c.H, .001), emit=em, power=5.0, round=.0008)
+    return fn
+
+
+NATURE = dict(concrete=_concrete, brick=_brick, plaster=_plaster, tile=_tile, wood=lambda G: _wood(G, 0), wood_z=lambda G: _wood(G, 2), wood_f=lambda G: _wood(G, 1), rusty=_rusty, rock=_rock, ice=_ice, soil=_soil, paper=_paper, leaf=_leaf, darkglass=_darkglass, water=_water, lava=_lava, screen=_screen)
+
+
+def yard_materials(S, use=(), paints=None, lamps_=None, **colours):
+    """Painted metals from the shipyard, plus what `use` names. paints: {name: (light, dark)}; lamps_: {name: colour}."""
+    G = {**PALETTE, **YARD, **colours}
+    base = {k: v for k, v in G.items() if k in PALETTE}
+    m = ship_materials(S, **base)
+    for (a, p), (b, q) in zip(*[iter(list((paints or {}).items()) + [("_", ((.3, .3, .3), (.2, .2, .2)))] * (len(paints or {}) % 2))] * 2):
+        x = soldier_materials(**{**base, "paint": p, "second": q, "aged": tuple(min(1, v * 1.12) for v in p[0])})
+        m[a], m[b] = x["enamel"], x["blue"]
+    for n in use:
+        m[n] = material(n.title().replace("_", ""), NATURE[n](G), "hard")
+    for n, cols in G["cloths"].items():
+        m[n] = material("Cloth" + n.title(), _cloth(G, cols), "hard")
+    for n, c in {"warm": (1.0, .70, .36), **(lamps_ or {})}.items():
+        m[n] = material("Lamp" + n.title(), lambda N, c=c: dict(color=(.05, .045, .04), rough=.2, emit=c, power=5.0, round=0), "hard")
+    return m
+
+
+def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), paints=None, lamps_=None, **colours):
+    """sets: {texture set: fn(M, S)}, given in real metres; size: metres per bench metre. Sets named ..._cloth may have holes."""
+    global STYLE, K
+    K = 1.0 / size
+    S = STYLE = Maker()
+    new_scene(name)
+    CANVASES.reset()
+    CANVASES.res = float(os.environ.get("KIT_RES", res))
+    mats = yard_materials(S, use, paints, lamps_, **colours)
+    S.panes, parts, out = [], [], {}
+    for key, fn in sets.items():
+        M = Mesh()
+        M.fine = 1.0
+        fn(M, S)
+        obs = M.build(key.title().replace("_", ""), mats)
+        out[key] = [(o, None) for o in obs.values()]
+        parts += list(obs.values())
+        log("  %s: %d faces" % (key, sum(len(o.data.polygons) for o in obs.values())))
+    bones = bones or [(RT, None, (0, 0, 0), (0, 0, .5))]
+    check_bones(parts, bones)
+    CANVASES.finish(parts, mats.values())
+    for o in parts:
+        even_normals(o)
+    rig = machine_rig(name.replace(" ", ""), [(n, p, g3(*a), g3(*b)) for n, p, a, b in bones])
+    ready, extra = {}, []
+    if S.panes:
+        ob = glass_skin(S.panes, glass or ((.05, .10, .12), .22))
+        ready[ID + "_glass"] = (ob, lambda o, m=ob.data.materials[0]: m)
+        extra.append(ob)
+    log("place modelled:", sum(len(o.data.polygons) for o in parts + extra), "faces")
+    return dict(rig=rig, sets=out, ready=ready, mats=mats, parts=parts + extra, detail=[], shrink=size)
+
+
+def pane(S, corners, bone=RT):
+    """Clear glass between four corners (real metres): bottom left, bottom right, top right, top left."""
+    a, b, c, d = [g3(*p) for p in corners]
+    S.panes.append(([[a + (b - a) * u + ((d - a) + ((c - b) - (d - a)) * u) * v for u in (0, .5, 1)] for v in (0, .5, 1)], bone))
