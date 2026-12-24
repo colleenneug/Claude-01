@@ -8,8 +8,22 @@ TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
 
+def cull(M, n, f):
+    """Drop faces from number n on that lie in the plane f metres in front of the back: nobody can see them."""
+    y = g3(0, f, 0)[1]
+    keep = [i for i in range(len(M.f)) if i < n or max(abs(M.v[k][1] - y) for k in M.f[i]) > .0005 * K]
+    for l in (M.f, M.uv, M.m, M.d):
+        l[:] = [l[i] for i in keep]
+
+
 def body(M, S):
-    cube(M, 0, .06, 2.0, 4.0, .12, 4.0, "dark", .008)                            # flat back, dark hollow behind the plates
+    n = len(M.f)
+    cube(M, 0, .09, 2.0, 4.0, .06, 4.0, "dark", .008)                            # dark hollow behind the plates
+    for x, w, m in ((-1.505, .99, "gun"), (-.50, 1.0, "steel"), (.505, .99, "gun"), (1.505, .99, "blue")):      # flat back: four boards, bolted, with a seam between them
+        cube(M, x, .032, 2.0, w, .056, 3.99, m, .006)
+        for z in (.10, 1.30, 2.70, 3.90):
+            bolts_on(M, [(x + q, .0050, z) for q in (-.40, 0, .40)], (0, 1, 0), .013, .005)
+    cull(M, n, .060)
     for s in (1, -1):                                                         # half ribs at both ends: two blocks make a whole one
         prism(M, [(0, 0), (.30, 0), (.30, .055), (.22, .125), (0, .125)] if s < 0 else [(0, 0), (0, -.125), (.22, -.125), (.30, -.055), (.30, 0)], MUZZLE, X_, 4.0, (s * 2.0, .10, 0), "enamel", .010, 2)
         for z in (.42, 1.30, 2.18, 3.06, 3.72):

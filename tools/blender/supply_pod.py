@@ -7491,7 +7491,14 @@ def hole_(x, f):
     z = -.165 * float(1 - smooth(.34, rim, r))
     z += (.150 + .040 * math.sin(5 * a + 2) + .025 * math.sin(11 * a)) * math.exp(-((r - rim - .05) / .17) ** 2)
     n = float(fbm(np.array([[x * 5, f * 5, 0]]), 4, 3)[0])
-    return z + .020 * n * (1 - .7 * float(smooth(1.1, HOLE, r))) + .004
+    z += .020 * n * (1 - .7 * float(smooth(1.1, HOLE, r))) + .004
+    # the front flap came down hard: it pressed the rim flat under itself and pushed the soil out to both sides
+    p0, p1 = np.array(POD(0, R, Z0)), np.array(POD(*FRONT(np.array((0, R, Z1)))))
+    t = (f - p0[1]) / (p1[1] - p0[1])
+    low = p0[2] + t * (p1[2] - p0[2]) + min(x * x / (2 * R), .16) - .055
+    w = float(1 - smooth(.40, .56, abs(x))) * float(smooth(-.10, .05, t)) * float(1 - smooth(1.04, 1.16, t))
+    side = math.exp(-((abs(x) - .56) / .07) ** 2) * float(smooth(.25, .5, t)) * float(1 - smooth(.95, 1.1, t))
+    return z + w * min(0, low - z) + .035 * side
 
 
 def crater(M, S):

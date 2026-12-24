@@ -3980,7 +3980,7 @@ def surfaces():
 
 
 # --------------------------------------------------------------- materials ---
-UNIFORM = dict(base=((.046, .049, .056), (.104, .107, .115)), ridge=(.195, .197, .204), valley=(.016, .017, .020), oil=(.014, .011, .014), band=((.150, .086, .020), (.300, .186, .050)), mark=(.40, .39, .36))
+UNIFORM = dict(base=((.082, .087, .096), (.165, .171, .182)), ridge=(.270, .274, .284), valley=(.026, .028, .032), oil=(.020, .018, .021), band=((.150, .086, .020), (.300, .186, .050)), mark=(.40, .39, .36))
 SKIN = dict(base=((.175, .150, .145), (.300, .262, .248)), vein=(.115, .070, .098), bruise=(.120, .062, .085), stubble=(.026, .022, .021))
 
 
@@ -4006,9 +4006,9 @@ def uniform(N):
     wet = N.mx(N.mul(blot, .74), N.mx(N.mul(low, .70), N.mx(N.mul(stain, .85), N.mul(run, .8))))
     near = N.mul(N.step(.90, .45, N.ao(.030)), .75)
     wet = N.math("MULTIPLY", N.mx(wet, near), 1.0, clamp=True)
-    col = N.mix(N.mul(wet, .82), col, U["oil"])
+    col = N.mix(N.mul(wet, .70), col, U["oil"])
     dust = N.mul(N.step(.55, .02, x[2]), N.step(.36, .62, N.noise(12, 5)))
-    col = N.mix(N.mul(dust, .50), col, (.085, .076, .066))
+    col = N.mix(N.mul(dust, .40), col, (.125, .121, .116))
     col = N.mix(N.mul(thread, .8), col, (.235, .235, .230))
     col = N.mix(N.mul(fray_, .50), col, (.20, .20, .205))
     col = N.mix(N.mul(rip, .96), col, (.006, .005, .007))
