@@ -3745,8 +3745,9 @@ def paint_face(F, lips, spec):
     for x0, z0, rx, rz, turn, v in s.get("soot", ()):                     # wiped by the back of a glove: long soft smears, streaked along the stroke
         c_, s_ = math.cos(rad(turn)), math.sin(rad(turn))
         a_, b_ = ((f.x - x0) * c_ + (f.z - z0) * s_) / rx, (-(f.x - x0) * s_ + (f.z - z0) * c_) / rz
-        e = np.exp(-np.abs(a_ + .35 * (n0 - .5)) ** 2.6 - np.abs(b_ + .9 * (n1 - .5)) ** 2.2) * (.62 + .38 * np.sin(b_ * 9 + 5 * n1 + 1.5 * a_)) * face
-        col = mixc(col, np.clip(e * (.75 + .9 * (n2 - .2)), 0, 1) * v * (1 - .5 * lip), (.030, .026, .024))
+        e = np.exp(-np.abs(a_ + 1.1 * (n0 - .5)) ** 2.4 - np.abs(b_ + 1.3 * (n1 - .5) + .5 * (n0 - .5)) ** 2.0) * face
+        e = e * np.clip(.62 + 1.5 * (n1 - .45) + .55 * (n2 - .5), 0, 1) * (.90 + .10 * np.sin(b_ * 13 + 9 * n1))
+        col = mixc(col, np.clip(e * 1.15, 0, .92) * v * (1 - .5 * lip), (.034, .029, .026))
     if s["dirt"]:
         d = np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"]
         col = mixc(col, d * (1 - .7 * lip) * .62, (.040, .032, .027))
@@ -10425,7 +10426,7 @@ ID = "mercer"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
-LOOK = dict(tone=(.44, .240, .155), age=.42, pores=1.35, hair=(.050, .028, .016), brow=1.0, brow_width=1.0, brow_arch=.5, lips=.45, stubble=.10, dirt=.55, soot=((-4.6, -3.4, 2.4, .85, 24, .95), (5.0, -2.5, 1.7, .60, -30, .80), (1.6, 5.2, 2.1, .60, 8, .85), (-1.2, -9.0, 1.3, .55, 12, .70), (.5, -1.2, .8, .35, 40, .65)), blush=1.3, shine=.5, hairline=8.2)
+LOOK = dict(tone=(.44, .240, .155), age=.42, pores=1.35, hair=(.050, .028, .016), brow=1.0, brow_width=1.0, brow_arch=.5, lips=.45, stubble=.10, dirt=.55, soot=((-4.8, -3.2, 2.7, 1.25, 24, .95), (5.2, -2.3, 1.9, 1.0, -28, .85), (1.9, 5.0, 2.5, .95, 9, .90), (-1.4, -9.0, 1.7, .85, 12, .80), (.4, -1.3, 1.0, .55, 35, .70)), blush=1.3, shine=.5, hairline=8.2)
 IRIS = ((.032, .020, .010), (.175, .115, .048))
 OVERALL = dict(base=((.048, .062, .072), (.086, .106, .118)), trim=((.150, .092, .048), (.225, .145, .080)), third=((.022, .022, .022), (.042, .041, .040)), band=((.48, .20, .02), (.60, .28, .04)), mark=(.52, .50, .44), thread=(.38, .29, .16), soil=1.0, lift=1.7)
 THERMAL = dict(base=((.300, .262, .205), (.415, .370, .300)), trim=((.23, .195, .150), (.32, .28, .22)), mark=(.10, .08, .06), thread=(.46, .42, .35), soil=.95, lift=1.35)

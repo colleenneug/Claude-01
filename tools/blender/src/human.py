@@ -369,8 +369,9 @@ def paint_face(F, lips, spec):
     for x0, z0, rx, rz, turn, v in s.get("soot", ()):                     # wiped by the back of a glove: long soft smears, streaked along the stroke
         c_, s_ = math.cos(rad(turn)), math.sin(rad(turn))
         a_, b_ = ((f.x - x0) * c_ + (f.z - z0) * s_) / rx, (-(f.x - x0) * s_ + (f.z - z0) * c_) / rz
-        e = np.exp(-np.abs(a_ + .35 * (n0 - .5)) ** 2.6 - np.abs(b_ + .9 * (n1 - .5)) ** 2.2) * (.62 + .38 * np.sin(b_ * 9 + 5 * n1 + 1.5 * a_)) * face
-        col = mixc(col, np.clip(e * (.75 + .9 * (n2 - .2)), 0, 1) * v * (1 - .5 * lip), (.030, .026, .024))
+        e = np.exp(-np.abs(a_ + 1.1 * (n0 - .5)) ** 2.4 - np.abs(b_ + 1.3 * (n1 - .5) + .5 * (n0 - .5)) ** 2.0) * face
+        e = e * np.clip(.62 + 1.5 * (n1 - .45) + .55 * (n2 - .5), 0, 1) * (.90 + .10 * np.sin(b_ * 13 + 9 * n1))
+        col = mixc(col, np.clip(e * 1.15, 0, .92) * v * (1 - .5 * lip), (.034, .029, .026))
     if s["dirt"]:
         d = np.clip((n0 - .50) * 4 + (n1 - .5) * 1.6 + (n2 - .5) * .8, 0, 1) * s["dirt"]
         col = mixc(col, d * (1 - .7 * lip) * .62, (.040, .032, .027))

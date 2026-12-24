@@ -12,7 +12,7 @@ PEOPLE = {
                  unit={"eyebrows-#-down": .18, "mouth-compression": .10, "eye-#-closure": .10, "mouth-depression": .06}),
     "bright": dict(male=.55, age=.53, muscle=.66, weight=.46, race=(.05, .10, .85),
                    face={"head-rectangular": .15, "cheek-bones-incr": .15, "chin-prominent-incr": .15, "mouth-dimples-in": .35, "nose-point-up": .15, "ear-wing-incr": .15},
-                   unit={"mouth-corner-puller": .90, "mouth-upward-retraction": .22, "eye-#-closure": .24, "eyebrows-left-up": .25, "eyebrows-right-extern-up": .1}),
+                   unit={"mouth-corner-puller": .78, "mouth-upward-retraction": .0, "mouth-compression": .06, "eye-#-closure": .22, "eyebrows-left-up": .25, "eyebrows-right-extern-up": .1}),
     "hale": dict(male=.10, age=.56, muscle=.58, weight=.44, race=(0, .18, .82),
                  face={"head-triangular": .15, "chin-prominent-incr": .22, "cheek-bones-incr": .22, "nose-point-up": .20, "nose-width1-decr": .1, "mouth-lowerlip-volume-incr": .15},
                  unit={"eyebrows-#-down": .30, "mouth-pursing": .10, "eye-#-closure": .10, "mouth-depression": .06}),
