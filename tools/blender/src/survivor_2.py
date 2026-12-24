@@ -63,7 +63,7 @@ def build_survivor_2():
                                                  "packtrim": (cloth_of((.034, .040, .026), (.058, .066, .044), thread=(.18, .20, .13)), dict(weave=1.0)), "roll": (cloth_of((.080, .150, .190), (.120, .205, .250)), dict(weave=.8))},
                       lambda z, t, c: (z == 1) & (t > CUFF - .06) | (np.abs(c[:, 0]) > .45), cords=((.36, .10, .03), (.48, .15, .05)))
     X = D.X
-    legs = D.wear("jeans", "Jeans", {"T": fly, "L": jeans(((1, .010, .515, .072, .026, 13),), fade=.8), "R": jeans(((-1, .000, .495, .092, .052, 18),), fade=.8)}, None, None, HEM, top=1.035, ease=(.010, .012, .016), k=1.1, crush=1.35, blouse=0, belt=1.02)
+    legs = D.wear("jeans", "Jeans", {"T": fly, "L": jeans(((1, .010, .515, .072, .026, 13),), fade=.8), "R": jeans(((-1, .000, .495, .092, .052, 18),), fade=.8)}, None, None, HEM, top=1.035, ease=(.010, .012, .016), k=1.45, crush=1.05, limits=(-.0012, .0015), straight=.015, blouse=0, belt=1.02)
     hem_band(X, legs, "jeans", w=.030, th=.0040, which=lambda c: c[2] < .2)
     hole = NeckLine(D.P, vee=.060, wide=30)
     lo = D.wear("shirt", "Shirt", {"T": shirt, "AL": sleeve, "AR": sleeve}, hole, CUFF, None, None, ease=(.018, .016, .016), k=1.0, crush=1.25, belt=1.03, blouse=.004, waist=.930)

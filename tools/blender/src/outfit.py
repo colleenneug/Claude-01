@@ -478,14 +478,24 @@ def undershirt(M, person, mats, mat, hole, r_in=.0615, reach=.05, off=.0022, vee
     """What shows in an open collar: a close-fitting shirt with a ribbed neckband. -> object for the garments list"""
     P = person.P
     own = NeckLine(person, r_in, r_in - .003, r_in + .002, vee, 34)
-    under = NeckLine(person, r_in - .0045, r_in - .0075, r_in - .0025, vee, 34)       # the cloth runs up behind the band, so no skin shows between
+    under = NeckLine(person, r_in - .0110, r_in - .0140, r_in - .0090, vee, 34)       # the cloth runs up behind the band, so no skin shows between
     c = P[person.F].mean(1)
     k = np.flatnonzero(under.outside(c) & ~hole.outside(c, reach) & (person.part[person.F] == 0).all(1) & (c[:, 2] > 1.36))
     ob = body_part(person, k, "Shirt", 1)
     level_rim(ob, [under], .012)
     ob.data.update()
     V, N = np.array([v.co for v in ob.data.vertices]), np.array([v.normal for v in ob.data.vertices])
-    ob.data.vertices.foreach_set("co", (V + N * off).ravel())
+    V = V + N * off
+    near = np.flatnonzero((np.abs(c[:, 0]) < .20) & (c[:, 2] > 1.30) & (person.part[person.F] == 0).all(1))
+    from mathutils.bvhtree import BVHTree
+    bare = BVHTree.FromPolygons(P.tolist(), [[int(i) for i in dict.fromkeys(person.F[f])] for f in near])
+    for i in range(len(V)):                                              # trimming can pull the edge into the neck: lay it back on the skin
+        q, n, _, _ = bare.find_nearest(Vector(V[i]))
+        if q is not None:
+            n = np.array(n)
+            n = n if n @ N[i] > 0 else -n
+            V[i] += n * max(0.0, off + .0006 - float((V[i] - np.array(q)) @ n))
+    ob.data.vertices.foreach_set("co", V.ravel())
     ob.data.attributes.new("cid", "INT", "FACE").data.foreach_set("value", [-1] * len(ob.data.polygons))
     ob.data.materials.append(mats[mat])
     metric_uvs(ob)
@@ -868,7 +878,7 @@ class Dresser:
         self.garments, self.extra, self.lenses, self.skirt = [], [], None, None
 
     def wear(self, mat, name, arts, hole=None, arm=None, hem=None, top=None, ease=(.013, .011, .014), k=1.2, belt=1.045, blouse=.008, tuck=False, slits=(), coat=None, tight=(), calm=18, voxel=.015, C=None, crisp=110, grow=.12, snugto=None,
-             cuff=None, taper=0.0, fold=None, bell=0.0, crush=1.0, waist=.94):
+             cuff=None, taper=0.0, fold=None, bell=0.0, crush=1.0, waist=.94, limits=(-.008, .010), straight=0.0):
         """Cut one garment and fold it. arm: where sleeves end (None: sleeveless, cut at the shoulder); hem: where trousers or the coat end (None: ends at `top` upwards);
         top: upper edge for trousers; coat: dict(flare, wide) for clothes that hang round both legs down to hem; slits: openings from slit(); snugto: arm hole radius for vests."""
         P, S = self.P, self.S
@@ -906,7 +916,7 @@ class Dresser:
             q = p[:, 2]
             body = ease[0] + blouse * np.exp(-((q - belt - .055) / .05) ** 2) - (.006 if arm is not None else 0) * smooth(1.44, 1.52, q)
             sl = ease[1] + (.006 - taper) * smooth(.10, .20, t) + bell * smooth(a_end - .16, a_end, t)
-            lg = ease[2] + .003 * smooth(.42, .30, q) - .004 * smooth(.75, .85, q)
+            lg = ease[2] + .003 * smooth(.42, .30, q) - .004 * smooth(.75, .85, q) + straight * smooth(.40, .17, q)
             if tuck:
                 lg = lg * smooth(.207, .240, q)
             return np.where(z == 1, sl, np.where(z == 2, lg, body))
@@ -969,7 +979,7 @@ class Dresser:
             if coat is not None:                                         # hanging cloth: long soft falls, no crushing
                 f = np.where((z == 0) & (p[:, 2] < belt - .02), crush * .0030 * creases(a * 3.2, p[:, 2] * 3, 0 * a, 53, .5) * smooth(belt - .02, belt - .12, p[:, 2]), f)
             return f
-        g = garment(P, S, self.mats, mat, name, arts, ease_, keep, folds_, tight_, planes, fine=fine_, voxel=voxel, crisp=crisp, grow=grow, calm=calm, C=C, tube=tube)
+        g = garment(P, S, self.mats, mat, name, arts, ease_, keep, folds_, tight_, planes, fine=fine_, voxel=voxel, crisp=crisp, grow=grow, calm=calm, C=C, tube=tube, limits=limits)
         if coat is not None:
             g[0]["skirt"] = .96
         self.garments.append(g)

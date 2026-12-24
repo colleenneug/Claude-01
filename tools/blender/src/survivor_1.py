@@ -26,7 +26,7 @@ def build_survivor_1():
                                                  "packtrim": (cloth_of((.110, .066, .038), (.170, .110, .066), thread=(.42, .34, .22)), dict(weave=.5))},
                       lambda z, t, c: (z == 1) & (t > CUFF - .06) | (np.abs(c[:, 0]) > .45), cords=((.44, .43, .39), (.58, .57, .52)))
     X = D.X
-    legs = D.wear("jeans", "Jeans", {"T": fly, "L": jeans(((1, .004, .500, .098, .060, 3), (1, -.018, .690, .052, .020, 4)), cut=True), "R": jeans(((-1, -.004, .505, .070, .034, 8),), cut=True)}, None, None, HEM, top=1.035, ease=(.009, .012, .011), k=1.0, crush=1.35, blouse=0, belt=1.02)
+    legs = D.wear("jeans", "Jeans", {"T": fly, "L": jeans(((1, .004, .500, .098, .060, 3), (1, -.018, .690, .052, .020, 4)), cut=True), "R": jeans(((-1, -.004, .505, .070, .034, 8),), cut=True)}, None, None, HEM, top=1.035, ease=(.009, .012, .011), k=1.35, crush=1.05, limits=(-.0012, .0015), straight=.015, blouse=0, belt=1.02)
     hem_band(X, legs, "jeans", w=.014, th=.0024, which=lambda c: c[2] < .2)
     hole = NeckLine(D.P, side=.082, back=.074, front=.084, vee=.010, wide=30)
     lo = D.wear("hoodie", "Hoodie", {"T": hoodie(words=(("RIVERSIDE", 0, 1.345, .030), ("ATHLETICS 07", 0, 1.308, .0165)), tears=((-.170, 1.090, .070, .024, 5, 35), (.118, 1.395, .045, .016, 6, -30))), "AL": sweat_sleeve(((1, .02, .165, .060, .020, 9, 12),)), "AR": sweat_sleeve(((-1, .05, .120, .075, .026, 12, -20),))},

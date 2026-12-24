@@ -5139,6 +5139,20 @@ def pipe(x):
     return np.abs(np.sin(x)) ** .7 - .55
 
 
+def wrap_round(fn):
+    """Folds that run on round a sleeve or a leg: near the back they fade into the ones that arrive from the other side, so nothing breaks off there."""
+    def out(z, t, a, P, *args, **kw):
+        z, t, a = np.asarray(z), np.asarray(t, float), np.asarray(a, float)
+        f = np.array(fn(z, t, a, P, *args, **kw), float)
+        w = .5 * smooth(2.1, math.pi, np.abs(a))
+        m = w > 1e-4
+        if m.any():
+            f[m] = f[m] * (1 - w[m]) + w[m] * fn(z[m], t[m], a[m] - np.sign(a[m]) * 2 * math.pi, P[m], *args, **kw)
+        return f
+    return out
+
+
+@wrap_round
 def easy_folds(z, t, a, P, belt=1.045, knee=None, hem=.16, k=1.0, cuff=None, chest=1.0):
     """Natural creases for a shirt and trousers: over the belt, armpit, elbow, crotch, knee and boot top."""
     knee = .505 if knee is None else knee
@@ -5194,11 +5208,24 @@ def creases(u, v, w, seed=0, bend=.55, sharp=2.2):
 
 
 def small_folds(z, t, a, P, belt=1.045, hem=.16, k=1.0, cuff=None, knee=.505):
+    """The fine layer, front and back; the two meet softly along the side seams."""
+    kw = dict(belt=belt, hem=hem, k=k, cuff=cuff, knee=knee)
+    z, t, a = np.asarray(z), np.asarray(t, float), np.asarray(a, float)
+    u = smooth(-.030, .030, P[:, 1])
+    f = np.zeros(len(t))
+    for m, w, fr in ((u < .999, 1 - u, 0.0), (u > .001, u, 9.0)):
+        if m.any():
+            f[m] += w[m] * _small_folds(z[m], t[m], a[m], P[m], fr, **kw)
+    return f
+
+
+@wrap_round
+def _small_folds(z, t, a, P, fr=0.0, belt=1.045, hem=.16, k=1.0, cuff=None, knee=.505):
     """The fine, crisp layer over easy_folds: gathers at the belt, rays from armpit and crotch, crushed elbows and knees."""
     q, s = P[:, 2], np.sign(P[:, 0])
+    fr = np.full(len(q), float(fr))
     ax = np.abs(P[:, 0])
     env = lambda c, w: np.exp(-((t - c) / w) ** 2)
-    fr = np.where(P[:, 1] < 0, 0.0, 9.0)
     arc = a * .15
     b1 = creases(arc * 36, q * 8, fr, 3, .5) * smooth(belt + .20, belt + .04, q) * smooth(belt - .004, belt + .016, q) * .0062
     px, pz = ax - .165, q - 1.385                                         # armpit
@@ -5699,14 +5726,24 @@ def undershirt(M, person, mats, mat, hole, r_in=.0615, reach=.05, off=.0022, vee
     """What shows in an open collar: a close-fitting shirt with a ribbed neckband. -> object for the garments list"""
     P = person.P
     own = NeckLine(person, r_in, r_in - .003, r_in + .002, vee, 34)
-    under = NeckLine(person, r_in - .0045, r_in - .0075, r_in - .0025, vee, 34)       # the cloth runs up behind the band, so no skin shows between
+    under = NeckLine(person, r_in - .0110, r_in - .0140, r_in - .0090, vee, 34)       # the cloth runs up behind the band, so no skin shows between
     c = P[person.F].mean(1)
     k = np.flatnonzero(under.outside(c) & ~hole.outside(c, reach) & (person.part[person.F] == 0).all(1) & (c[:, 2] > 1.36))
     ob = body_part(person, k, "Shirt", 1)
     level_rim(ob, [under], .012)
     ob.data.update()
     V, N = np.array([v.co for v in ob.data.vertices]), np.array([v.normal for v in ob.data.vertices])
-    ob.data.vertices.foreach_set("co", (V + N * off).ravel())
+    V = V + N * off
+    near = np.flatnonzero((np.abs(c[:, 0]) < .20) & (c[:, 2] > 1.30) & (person.part[person.F] == 0).all(1))
+    from mathutils.bvhtree import BVHTree
+    bare = BVHTree.FromPolygons(P.tolist(), [[int(i) for i in dict.fromkeys(person.F[f])] for f in near])
+    for i in range(len(V)):                                              # trimming can pull the edge into the neck: lay it back on the skin
+        q, n, _, _ = bare.find_nearest(Vector(V[i]))
+        if q is not None:
+            n = np.array(n)
+            n = n if n @ N[i] > 0 else -n
+            V[i] += n * max(0.0, off + .0006 - float((V[i] - np.array(q)) @ n))
+    ob.data.vertices.foreach_set("co", V.ravel())
     ob.data.attributes.new("cid", "INT", "FACE").data.foreach_set("value", [-1] * len(ob.data.polygons))
     ob.data.materials.append(mats[mat])
     metric_uvs(ob)
@@ -6089,7 +6126,7 @@ class Dresser:
         self.garments, self.extra, self.lenses, self.skirt = [], [], None, None
 
     def wear(self, mat, name, arts, hole=None, arm=None, hem=None, top=None, ease=(.013, .011, .014), k=1.2, belt=1.045, blouse=.008, tuck=False, slits=(), coat=None, tight=(), calm=18, voxel=.015, C=None, crisp=110, grow=.12, snugto=None,
-             cuff=None, taper=0.0, fold=None, bell=0.0, crush=1.0, waist=.94):
+             cuff=None, taper=0.0, fold=None, bell=0.0, crush=1.0, waist=.94, limits=(-.008, .010), straight=0.0):
         """Cut one garment and fold it. arm: where sleeves end (None: sleeveless, cut at the shoulder); hem: where trousers or the coat end (None: ends at `top` upwards);
         top: upper edge for trousers; coat: dict(flare, wide) for clothes that hang round both legs down to hem; slits: openings from slit(); snugto: arm hole radius for vests."""
         P, S = self.P, self.S
@@ -6127,7 +6164,7 @@ class Dresser:
             q = p[:, 2]
             body = ease[0] + blouse * np.exp(-((q - belt - .055) / .05) ** 2) - (.006 if arm is not None else 0) * smooth(1.44, 1.52, q)
             sl = ease[1] + (.006 - taper) * smooth(.10, .20, t) + bell * smooth(a_end - .16, a_end, t)
-            lg = ease[2] + .003 * smooth(.42, .30, q) - .004 * smooth(.75, .85, q)
+            lg = ease[2] + .003 * smooth(.42, .30, q) - .004 * smooth(.75, .85, q) + straight * smooth(.40, .17, q)
             if tuck:
                 lg = lg * smooth(.207, .240, q)
             return np.where(z == 1, sl, np.where(z == 2, lg, body))
@@ -6190,7 +6227,7 @@ class Dresser:
             if coat is not None:                                         # hanging cloth: long soft falls, no crushing
                 f = np.where((z == 0) & (p[:, 2] < belt - .02), crush * .0030 * creases(a * 3.2, p[:, 2] * 3, 0 * a, 53, .5) * smooth(belt - .02, belt - .12, p[:, 2]), f)
             return f
-        g = garment(P, S, self.mats, mat, name, arts, ease_, keep, folds_, tight_, planes, fine=fine_, voxel=voxel, crisp=crisp, grow=grow, calm=calm, C=C, tube=tube)
+        g = garment(P, S, self.mats, mat, name, arts, ease_, keep, folds_, tight_, planes, fine=fine_, voxel=voxel, crisp=crisp, grow=grow, calm=calm, C=C, tube=tube, limits=limits)
         if coat is not None:
             g[0]["skirt"] = .96
         self.garments.append(g)
@@ -11914,7 +11951,7 @@ def build_survivor_2():
                                                  "packtrim": (cloth_of((.034, .040, .026), (.058, .066, .044), thread=(.18, .20, .13)), dict(weave=1.0)), "roll": (cloth_of((.080, .150, .190), (.120, .205, .250)), dict(weave=.8))},
                       lambda z, t, c: (z == 1) & (t > CUFF - .06) | (np.abs(c[:, 0]) > .45), cords=((.36, .10, .03), (.48, .15, .05)))
     X = D.X
-    legs = D.wear("jeans", "Jeans", {"T": fly, "L": jeans(((1, .010, .515, .072, .026, 13),), fade=.8), "R": jeans(((-1, .000, .495, .092, .052, 18),), fade=.8)}, None, None, HEM, top=1.035, ease=(.010, .012, .016), k=1.1, crush=1.35, blouse=0, belt=1.02)
+    legs = D.wear("jeans", "Jeans", {"T": fly, "L": jeans(((1, .010, .515, .072, .026, 13),), fade=.8), "R": jeans(((-1, .000, .495, .092, .052, 18),), fade=.8)}, None, None, HEM, top=1.035, ease=(.010, .012, .016), k=1.45, crush=1.05, limits=(-.0012, .0015), straight=.015, blouse=0, belt=1.02)
     hem_band(X, legs, "jeans", w=.030, th=.0040, which=lambda c: c[2] < .2)
     hole = NeckLine(D.P, vee=.060, wide=30)
     lo = D.wear("shirt", "Shirt", {"T": shirt, "AL": sleeve, "AR": sleeve}, hole, CUFF, None, None, ease=(.018, .016, .016), k=1.0, crush=1.25, belt=1.03, blouse=.004, waist=.930)

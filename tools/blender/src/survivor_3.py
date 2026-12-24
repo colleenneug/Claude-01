@@ -87,7 +87,7 @@ def build_survivor_3():
                                                  "packtrim": (cloth_of((.105, .062, .036), (.165, .105, .064), thread=(.42, .34, .22)), dict(weave=.5))},
                       lambda z, t, c: np.abs(c[:, 0]) > .45, cords=((.030, .030, .032), (.060, .060, .064)))
     X = D.X
-    legs = D.wear("jeans", "Jeans", {"T": fly, "L": jeans(((1, -.010, .490, .060, .022, 23),), fade=.75), "R": jeans((), fade=.75)}, None, None, HEM, top=1.035, ease=(.009, .012, .014), k=1.0, crush=1.3, blouse=0, belt=1.02)
+    legs = D.wear("jeans", "Jeans", {"T": fly, "L": jeans(((1, -.010, .490, .060, .022, 23),), fade=.75), "R": jeans((), fade=.75)}, None, None, HEM, top=1.035, ease=(.009, .012, .014), k=1.35, crush=1.05, limits=(-.0012, .0015), straight=.015, blouse=0, belt=1.02)
     hem_band(X, legs, "jeans", w=.016, th=.0024, which=lambda c: c[2] < .2)
     hole = NeckLine(D.P, vee=.0, wide=30)
     CUFF = L_ARM - .012
@@ -96,10 +96,10 @@ def build_survivor_3():
     A, _ = D.shape([lo, legs], CUFF - .012, (.95, 1.46))
     hem_band(X, lo, "knit", w=.046, th=.0048, which=lambda c: c[2] < 1.0 and abs(c[0]) < .30, art=ribbing(.0062, .0016))
     plate(X, A, (CUFF - .052, CUFF - .002), (-180, 180), .0010, .0048, "knit", "x", bev=.0020, step=.012, lip=.004, mirror=True, back=True, art=ribbing(.0062, .0016))
-    wide = NeckLine(D.P, side=.090, back=.080, front=.092, vee=.022, wide=34)
+    wide = NeckLine(D.P, side=.080, back=.068, front=.088, vee=.020, wide=34)
     vest = D.wear("puffer", "Vest", {"T": puffer}, wide, None, None, ease=(.034, .02, .02), k=.35, crush=.55, belt=1.03, blouse=.004, snugto=.158, waist=WAIST, tight=((1.0, .02),))
     hem_band(X, vest, "puffer", w=.018, th=.0040)
-    band_collar(X, wide, vest, "puffer", height=.052, gap=26, lean=.10, th=.0080, art=lambda d: (quilt(d, p=.024, deep=.0040, lines=d.y), d.rim_stitch(.0040, pitch=.0046, r=.0005)))
+    band_collar(X, wide, vest, "puffer", height=.060, gap=22, lean=.030, ease=.85, th=.0080, art=lambda d: (quilt(d, p=.024, deep=.0040, lines=d.y), d.rim_stitch(.0040, pitch=.0046, r=.0005)))
     _, T = D.shape([lo, vest, legs], .3, (.95, 1.46))
     bandage(X, A, .120, .222, "DEF-upper_arm.L", mirror=False, turns=6, blood=((2.2, .48, .030), (3.3, .55, .018)), w=.040, seed=5)
     backpack(D, X, [lo, vest], T, ("pack", "packtrim", "web", "zip"), high=1.400, low=1.060, wide=.128, deep=.095, bottle=False)

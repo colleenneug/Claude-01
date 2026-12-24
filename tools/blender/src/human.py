@@ -1629,6 +1629,20 @@ def pipe(x):
     return np.abs(np.sin(x)) ** .7 - .55
 
 
+def wrap_round(fn):
+    """Folds that run on round a sleeve or a leg: near the back they fade into the ones that arrive from the other side, so nothing breaks off there."""
+    def out(z, t, a, P, *args, **kw):
+        z, t, a = np.asarray(z), np.asarray(t, float), np.asarray(a, float)
+        f = np.array(fn(z, t, a, P, *args, **kw), float)
+        w = .5 * smooth(2.1, math.pi, np.abs(a))
+        m = w > 1e-4
+        if m.any():
+            f[m] = f[m] * (1 - w[m]) + w[m] * fn(z[m], t[m], a[m] - np.sign(a[m]) * 2 * math.pi, P[m], *args, **kw)
+        return f
+    return out
+
+
+@wrap_round
 def easy_folds(z, t, a, P, belt=1.045, knee=None, hem=.16, k=1.0, cuff=None, chest=1.0):
     """Natural creases for a shirt and trousers: over the belt, armpit, elbow, crotch, knee and boot top."""
     knee = .505 if knee is None else knee
@@ -1684,11 +1698,24 @@ def creases(u, v, w, seed=0, bend=.55, sharp=2.2):
 
 
 def small_folds(z, t, a, P, belt=1.045, hem=.16, k=1.0, cuff=None, knee=.505):
+    """The fine layer, front and back; the two meet softly along the side seams."""
+    kw = dict(belt=belt, hem=hem, k=k, cuff=cuff, knee=knee)
+    z, t, a = np.asarray(z), np.asarray(t, float), np.asarray(a, float)
+    u = smooth(-.030, .030, P[:, 1])
+    f = np.zeros(len(t))
+    for m, w, fr in ((u < .999, 1 - u, 0.0), (u > .001, u, 9.0)):
+        if m.any():
+            f[m] += w[m] * _small_folds(z[m], t[m], a[m], P[m], fr, **kw)
+    return f
+
+
+@wrap_round
+def _small_folds(z, t, a, P, fr=0.0, belt=1.045, hem=.16, k=1.0, cuff=None, knee=.505):
     """The fine, crisp layer over easy_folds: gathers at the belt, rays from armpit and crotch, crushed elbows and knees."""
     q, s = P[:, 2], np.sign(P[:, 0])
+    fr = np.full(len(q), float(fr))
     ax = np.abs(P[:, 0])
     env = lambda c, w: np.exp(-((t - c) / w) ** 2)
-    fr = np.where(P[:, 1] < 0, 0.0, 9.0)
     arc = a * .15
     b1 = creases(arc * 36, q * 8, fr, 3, .5) * smooth(belt + .20, belt + .04, q) * smooth(belt - .004, belt + .016, q) * .0062
     px, pz = ax - .165, q - 1.385                                         # armpit

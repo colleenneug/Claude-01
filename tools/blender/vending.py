@@ -6699,7 +6699,7 @@ def cabinet(M, S):
     cube(M, .195, f - .03, 1.13, .045, .06, 1.42, "steel", .008, 2)
     cube(M, -.145, f - .03, 1.805, .66, .06, .07, "blue", .010, 2)
     cube(M, -.145, f - .06, .305, .66, .12, .23, "blue", .012, 2)
-    pan(M, S, 0, f + .001, H - .06, W - .06, .095, "screen", lambda d: (d.paint("glow", -np.ones_like(d.x), .55), d.text("HOT MEALS  COLD DRINKS", 0, 0, .042 * K, 0, "decal", .18), d.paint("accent", np.abs(d.rim - .008 * K) - .002 * K)), .010, bev=.003, step=.4)
+    pan(M, S, 0, f + .001, H - .06, W - .06, .095, "screen", lambda d: (d.paint("glow", -np.ones_like(d.x), .16), d.text("HOT MEALS  COLD DRINKS", 0, 0, .042 * K, 0, "decal", .18), d.paint("accent", np.abs(d.rim - .008 * K) - .002 * K)), .010, bev=.003, step=.4)
 
 
 def side(d):
@@ -6770,7 +6770,7 @@ def glitch(d):
     d.x = x0
     d.paint("glow", d.box(0, -.110 * K, .16 * K, .012 * K), .9)
     for y in np.arange(-.126, .126, .0042):                                   # scan lines, brighter where the picture rolls
-        d.paint("glow", np.abs(d.y - y * K) - .0009 * K, .14 + .22 * (abs(y + .012) < .022), .0003)
+        d.paint("glow", np.abs(d.y - y * K) - .0009 * K, .04 + .10 * (abs(y + .012) < .022), .0003)
     for _ in range(26):
         g = d.rng.uniform
         d.paint("glow", d.box(g(-.09, .09) * K, g(-.12, .12) * K, g(.004, .035) * K, .0024 * K), g(.4, 1), .0003)
@@ -6827,7 +6827,7 @@ def packet(M, S, x, f, z, w, d_, h, mat, name, front, roll=0, pitch=0):
         rows.append(ring)
     grid_tube(M, rows, mat, RT)
     if front:
-        pan(M, S, *q(0, d_ / 2 - .003, h * .5), w * .74, h * .42, "paper", lambda d: (d.text(name, 0, .012 * K, min(.019, .062 / len(name)) * K, 0, "decal", .2), d.paint("accent", d.disc(0, -.016 * K, .011 * K))), .0022, bev=.0006, step=.2, tilt=-pitch)
+        pan(M, S, *q(0, d_ / 2 - .0012, h * .5), w * .74, h * .42, "paper", lambda d: (d.text(name, 0, .012 * K, min(.019, .062 / len(name)) * K, 0, "decal", .2), d.paint("accent", d.disc(0, -.016 * K, .011 * K))), .0022, bev=.0006, step=.2, tilt=-pitch)
 
 
 def build_vending():
