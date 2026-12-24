@@ -30,10 +30,11 @@ def blocks(d, z0=H / 2, dado=True):
 
 def shell_(M, S):
     hole = lambda x, z: abs(x - DX) < DW / 2 and z < DH
-    wallcut(M, -W2, W2, 0, H, 0, T_, "wall_a", blocks, [DX - DW / 2, DX + DW / 2, 1.4], [DH, 1.1], lambda x, z: not hole(x, z), "wall_a", seed=4)
+    wallcut(M, -W2, W2, 0, H, 0, T_, "wall_a", blocks, [DX - DW / 2, DX + DW / 2, 1.4], [DH, 1.1], lambda x, z: not hole(x, z), "wall_a", seed=4, rear=lambda d: blocks(d, dado=False))
     for s, look in ((-1, "right"), (1, "left")):
         pan(M, S, s * W2, DEEP / 2, H / 2, DEEP, H, "wall_a", blocks, T_ * .5, look, bev=.004, step=.4, off=-T_ * .5)
         cube(M, s * (W2 + T_ * .55), DEEP / 2 - T_ / 2, H / 2, T_ * .9, DEEP + T_, H, "wall_a", .008)
+        pan(M, S, s * (W2 + T_ - .004), DEEP / 2 - T_ / 2, H / 2, DEEP + T_ - .01, H - .01, "wall_a", lambda d: blocks(d, dado=False), .014, "right" if s > 0 else "left", bev=.003, step=.6)      # its outside
     # floor: poured slab with a saw cut, tyre marks and the oil
     def slab(d):
         d.m["tone"] = noise2(d, 1.6) * .9

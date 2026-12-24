@@ -1408,6 +1408,9 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=24, alpha=False, reach=(0.
             raw[ch] = a.reshape(-1, 4)
     metal, rough, solid = (raw["packed"][:, i:i + 1] for i in range(3))
     ao = np.clip(raw["ao"][:, 0:1], 0, 1)
+    pale = np.clip(raw["color"][:, :3], 0, 1) ** 2.2 @ np.array((.2126, .7152, .0722), np.float32)
+    pale = np.clip(pale.reshape(-1, 1) * (1 - .5 * np.clip(metal, 0, 1)), 0, .85)                  # light that bounces about in the creases of pale things (Jimenez 2016)
+    ao = np.maximum(ao, ((ao * (2.0404 * pale - .3324) + .6417 - 4.7951 * pale) * ao + 2.7552 * pale + .6903) * ao)
     orm = np.concatenate([ao, np.clip(rough, 0.04, 1), np.clip(metal, 0, 1), np.ones_like(ao)], 1)
     col = raw["color"].copy()
     col[:, :3] *= 0.72 + 0.28 * ao

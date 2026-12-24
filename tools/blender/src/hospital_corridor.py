@@ -29,7 +29,18 @@ def shell_(M, S):
             d.sink(q, .0018, .001), d.paint("thread", q, .9)
         for a in range(5):                                                    # a trolley went along the wall
             d.paint("rubber", d.path([(-1.9 * K, z(.62 + .012 * a)), (-.3 * K, z(.60 + .016 * a)), (1.6 * K, z(.70 + .010 * a))]) - .0016 * K, .35, .001)
-    wallcut(M, -2, 2, 0, H, 0, TH, "wall_a", paint_, [0], [1.02], None, "wall_a", seed=4)
+    def next_door(d):                                                         # the store room behind it: same paint, no lettering
+        z = lambda v: (v - H / 2) * K
+        d.m["tone"] = noise2(d, 1.1) * .7
+        d.paint("accent", d.y - z(1.02), 1.0, .0015)
+        d.paint("rubber", np.abs(d.y - z(1.02)) - .010 * K, .55, .0015)
+        weep(d, "stain", [(d.rng.uniform(-1.9, 1.9), H / 2) for _ in range(9)], (.4, 1.9), (.02, .10), .8)
+        fissures(d, 5, .0022, (.4, 1.5), "decal")
+        d.scuffs(16, (.05 * K, .45 * K))
+        for x, w, h in ((-1.15, .9, 1.9), (.55, 1.3, 1.5)):                   # paler where shelves stood for years
+            q = d.box(x * K, z(h / 2), w * K, h * K)
+            d.paint("stain", np.abs(q) - .010 * K, .5, .004)
+    wallcut(M, -2, 2, 0, H, 0, TH, "wall_a", paint_, [0], [1.02], None, "wall_a", seed=4, rear=next_door)
 
     def floor_(d):
         d.m["tone"] = noise2(d, 1.4) * .8

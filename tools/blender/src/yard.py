@@ -1237,9 +1237,9 @@ def draped(M, path, middle, x0, w, mats, amp=.028, seed=1, skew=.04, th=.007, nu
                 run(M, [tuple(c + np.array((0, 0, .004))), tuple(c + np.array((g.normal(0, .004), g.normal(0, .003), -fringe * .5))), tuple(c + np.array((g.normal(0, .009), g.normal(0, .005), -fringe * g.uniform(.85, 1.1))))], .0028, mats[-1], 5)
 
 
-def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0):
+def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0, rear=None):
     """One wall with real holes in it: a sheet cut into little squares, of which keep(x, z) decides who stays.
-    xs, zs: where the cuts run; back: material of the far side; ragged: how far broken edges are shaken, in metres."""
+    xs, zs: where the cuts run; back: material of the far side, rear: its own painting; ragged: how far broken edges are shaken, in metres."""
     X, Z = sorted({x0, x1, *[round(float(v), 4) for v in xs if x0 < v < x1]}), sorted({z0, z1, *[round(float(v), 4) for v in zs if z0 < v < z1]})
     W, H, cx, cz = (x1 - x0) * K, (z1 - z0) * K, (x0 + x1) / 2, (z0 + z1) / 2
     s = Flat((g3(cx, f, cz), X_ * look, Z_, MUZZLE * look))
@@ -1269,7 +1269,11 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
         return ids[k]
     uv = lambda i, j, o=0.0: ((X[i] - x0) * K + o, (Z[j] - z0) * K)
     px = lambda i, j: CANVASES.pixel(((X[i] - x0) if look > 0 else (x1 - X[i])) * K, (Z[j] - z0) * K, W, H)
-    BF, BU = [], []
+    BF, BU, BD = [], [], []
+    if rear:                                                                  # the far side seen from behind: x runs the other way there
+        s2 = Flat((g3(cx, f - th * look, cz), X_ * -look, Z_, MUZZLE * -look))
+        can2 = CANVASES.new(s2, tu, H, W, (c_(-H / 2), c_(H / 2), c_(-W / 2), c_(W / 2)), rear, False, None if seed is None else seed + 1, [0, .5, 1], [0, .5, 1])
+        px2 = lambda i, j: CANVASES.pixel(((x1 - X[i]) if look > 0 else (X[i] - x0)) * K, (Z[j] - z0) * K, W, H)
     for i in range(nx):
         for j in range(nz):
             if not ok[i, j]:
@@ -1280,6 +1284,8 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
             D.append([px(*k) for k in q])
             BF.append([vert(*k, 1) for k in q[::-1]])
             BU.append([uv(*k, -W * 1.2) for k in q[::-1]])
+            if rear:
+                BD.append([px2(*k) for k in q[::-1]])
             for a, b, p, r in ((-1, 0, (i, j + 1), (i, j)), (1, 0, (i + 1, j), (i + 1, j + 1)), (0, -1, (i, j), (i + 1, j)), (0, 1, (i + 1, j + 1), (i, j + 1))):
                 if not full(i + a, j + b):                                      # the thickness, seen at every edge and hole
                     e = [(p, 1), (r, 1), (r, 0), (p, 0)][::look]
@@ -1289,7 +1295,7 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
     M.add(V, F, U, mat, bone, wear, False, (can, D))
     used = sorted({v for q in BF for v in q})
     m = {v: k for k, v in enumerate(used)}
-    M.add([V[v] for v in used], [[m[v] for v in q] for q in BF], BU, back or mat, bone, None, False)
+    M.add([V[v] for v in used], [[m[v] for v in q] for q in BF], BU, back or mat, bone, None, False, (can2, BD) if rear else None)
 
 
 def shards(S, x0, x1, z0, z1, f, seed=1, left=.75, hole=.62, ax=None):
@@ -1828,7 +1834,7 @@ def yard_materials(S, use=(), paints=None, lamps_=None, **colours):
     for n in use:
         m[n] = material(n.title().replace("_", ""), NATURE[n](G), "hard")
     for n, cols in G["cloths"].items():
-        m[n] = material("Cloth" + n.title(), _cloth(G, cols), "hard")
+        m[n] = material("Cloth" + n.title(), _cloth(G, cols, G.get("weaves", {}).get(n, 900)), "hard")
     for n, cols in G["walls"].items():                                        # plaster in other colours: (light, dark, pattern)
         m[n] = material("Wall" + n.title(), _plaster({**G, "plaster": cols[:2], "mark": cols[2]}), "hard")
     for n, c in {"warm": (1.0, .70, .36), **(lamps_ or {})}.items():

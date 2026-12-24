@@ -31,8 +31,9 @@ def tiles_(M, S):
                 d.paint("decal", np.maximum(np.abs(d.y - y) - (1.36 * K - d.x) * .55, 1.08 * K - d.x))
         return f
     hole = lambda x, z: HX0 < x < HX1 and HZ0 < z < HZ1
-    wallcut(M, -2, 2, 0, 2.6, 0, TH, "tile", art(1.3), [HX0, HX1, .8], [HZ0, HZ1, .7], lambda x, z: not hole(x, z), "concrete", seed=4)
-    wallcut(M, -2, 2, 2.6, H, 0, TH, "tile", art(3.8, (("HALL B", -.35, 3.02, .30),)), [0], [3.8], None, "concrete", seed=9)
+    raw_ = lambda d: (shutter(d, [("y", 0), ("x", -.70), ("x", .70)], (1.20, .75), 4, 4), weep(d, "stain", [(d.rng.uniform(-1.9, 1.9), d.t / K / 2) for _ in range(7)], (.4, 1.7), (.02, .09), .6), d.scuffs(8, (.10 * K, .5 * K)))      # the raw side, never meant to be seen
+    wallcut(M, -2, 2, 0, 2.6, 0, TH, "tile", art(1.3), [HX0, HX1, .8], [HZ0, HZ1, .7], lambda x, z: not hole(x, z), "concrete", seed=4, rear=raw_)
+    wallcut(M, -2, 2, 2.6, H, 0, TH, "tile", art(3.8, (("HALL B", -.35, 3.02, .30),)), [0], [3.8], None, "concrete", seed=9, rear=raw_)
     # the bad spot: concrete behind, tiles hanging on, cracked, tilted or gone
     pan(M, S, (HX0 + HX1) / 2, -.055, (HZ0 + HZ1) / 2, HX1 - HX0, HZ1 - HZ0, "concrete", lambda d: (shutter(d, (), None, 6, 7), [d.groove(np.abs(((d.y + .013 * K * np.sin(d.x * 9)) / (.012 * K)) % 1 - .5) * .012 * K, .003 * K, .0012, .25)], d.stain(.1 * K, .1 * K, .4 * K, .9), weep(d, "run", [(.15, .30)], (.3, .6), (.01, .03), .8)), .02, bev=.002, step=.12, off=-.02, rear=("concrete", lambda d: shutter(d, (), None, 1, 2)))
     g = np.random.default_rng(12)

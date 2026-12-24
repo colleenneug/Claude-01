@@ -1411,6 +1411,9 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=24, alpha=False, reach=(0.
             raw[ch] = a.reshape(-1, 4)
     metal, rough, solid = (raw["packed"][:, i:i + 1] for i in range(3))
     ao = np.clip(raw["ao"][:, 0:1], 0, 1)
+    pale = np.clip(raw["color"][:, :3], 0, 1) ** 2.2 @ np.array((.2126, .7152, .0722), np.float32)
+    pale = np.clip(pale.reshape(-1, 1) * (1 - .5 * np.clip(metal, 0, 1)), 0, .85)                  # light that bounces about in the creases of pale things (Jimenez 2016)
+    ao = np.maximum(ao, ((ao * (2.0404 * pale - .3324) + .6417 - 4.7951 * pale) * ao + 2.7552 * pale + .6903) * ao)
     orm = np.concatenate([ao, np.clip(rough, 0.04, 1), np.clip(metal, 0, 1), np.ones_like(ao)], 1)
     col = raw["color"].copy()
     col[:, :3] *= 0.72 + 0.28 * ao
@@ -6146,9 +6149,9 @@ def draped(M, path, middle, x0, w, mats, amp=.028, seed=1, skew=.04, th=.007, nu
                 run(M, [tuple(c + np.array((0, 0, .004))), tuple(c + np.array((g.normal(0, .004), g.normal(0, .003), -fringe * .5))), tuple(c + np.array((g.normal(0, .009), g.normal(0, .005), -fringe * g.uniform(.85, 1.1))))], .0028, mats[-1], 5)
 
 
-def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0):
+def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0, rear=None):
     """One wall with real holes in it: a sheet cut into little squares, of which keep(x, z) decides who stays.
-    xs, zs: where the cuts run; back: material of the far side; ragged: how far broken edges are shaken, in metres."""
+    xs, zs: where the cuts run; back: material of the far side, rear: its own painting; ragged: how far broken edges are shaken, in metres."""
     X, Z = sorted({x0, x1, *[round(float(v), 4) for v in xs if x0 < v < x1]}), sorted({z0, z1, *[round(float(v), 4) for v in zs if z0 < v < z1]})
     W, H, cx, cz = (x1 - x0) * K, (z1 - z0) * K, (x0 + x1) / 2, (z0 + z1) / 2
     s = Flat((g3(cx, f, cz), X_ * look, Z_, MUZZLE * look))
@@ -6178,7 +6181,11 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
         return ids[k]
     uv = lambda i, j, o=0.0: ((X[i] - x0) * K + o, (Z[j] - z0) * K)
     px = lambda i, j: CANVASES.pixel(((X[i] - x0) if look > 0 else (x1 - X[i])) * K, (Z[j] - z0) * K, W, H)
-    BF, BU = [], []
+    BF, BU, BD = [], [], []
+    if rear:                                                                  # the far side seen from behind: x runs the other way there
+        s2 = Flat((g3(cx, f - th * look, cz), X_ * -look, Z_, MUZZLE * -look))
+        can2 = CANVASES.new(s2, tu, H, W, (c_(-H / 2), c_(H / 2), c_(-W / 2), c_(W / 2)), rear, False, None if seed is None else seed + 1, [0, .5, 1], [0, .5, 1])
+        px2 = lambda i, j: CANVASES.pixel(((x1 - X[i]) if look > 0 else (X[i] - x0)) * K, (Z[j] - z0) * K, W, H)
     for i in range(nx):
         for j in range(nz):
             if not ok[i, j]:
@@ -6189,6 +6196,8 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
             D.append([px(*k) for k in q])
             BF.append([vert(*k, 1) for k in q[::-1]])
             BU.append([uv(*k, -W * 1.2) for k in q[::-1]])
+            if rear:
+                BD.append([px2(*k) for k in q[::-1]])
             for a, b, p, r in ((-1, 0, (i, j + 1), (i, j)), (1, 0, (i + 1, j), (i + 1, j + 1)), (0, -1, (i, j), (i + 1, j)), (0, 1, (i + 1, j + 1), (i, j + 1))):
                 if not full(i + a, j + b):                                      # the thickness, seen at every edge and hole
                     e = [(p, 1), (r, 1), (r, 0), (p, 0)][::look]
@@ -6198,7 +6207,7 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
     M.add(V, F, U, mat, bone, wear, False, (can, D))
     used = sorted({v for q in BF for v in q})
     m = {v: k for k, v in enumerate(used)}
-    M.add([V[v] for v in used], [[m[v] for v in q] for q in BF], BU, back or mat, bone, None, False)
+    M.add([V[v] for v in used], [[m[v] for v in q] for q in BF], BU, back or mat, bone, None, False, (can2, BD) if rear else None)
 
 
 def shards(S, x0, x1, z0, z1, f, seed=1, left=.75, hole=.62, ax=None):
@@ -6737,7 +6746,7 @@ def yard_materials(S, use=(), paints=None, lamps_=None, **colours):
     for n in use:
         m[n] = material(n.title().replace("_", ""), NATURE[n](G), "hard")
     for n, cols in G["cloths"].items():
-        m[n] = material("Cloth" + n.title(), _cloth(G, cols), "hard")
+        m[n] = material("Cloth" + n.title(), _cloth(G, cols, G.get("weaves", {}).get(n, 900)), "hard")
     for n, cols in G["walls"].items():                                        # plaster in other colours: (light, dark, pattern)
         m[n] = material("Wall" + n.title(), _plaster({**G, "plaster": cols[:2], "mark": cols[2]}), "hard")
     for n, c in {"warm": (1.0, .70, .36), **(lamps_ or {})}.items():
@@ -7594,8 +7603,9 @@ def tiles_(M, S):
                 d.paint("decal", np.maximum(np.abs(d.y - y) - (1.36 * K - d.x) * .55, 1.08 * K - d.x))
         return f
     hole = lambda x, z: HX0 < x < HX1 and HZ0 < z < HZ1
-    wallcut(M, -2, 2, 0, 2.6, 0, TH, "tile", art(1.3), [HX0, HX1, .8], [HZ0, HZ1, .7], lambda x, z: not hole(x, z), "concrete", seed=4)
-    wallcut(M, -2, 2, 2.6, H, 0, TH, "tile", art(3.8, (("HALL B", -.35, 3.02, .30),)), [0], [3.8], None, "concrete", seed=9)
+    raw_ = lambda d: (shutter(d, [("y", 0), ("x", -.70), ("x", .70)], (1.20, .75), 4, 4), weep(d, "stain", [(d.rng.uniform(-1.9, 1.9), d.t / K / 2) for _ in range(7)], (.4, 1.7), (.02, .09), .6), d.scuffs(8, (.10 * K, .5 * K)))      # the raw side, never meant to be seen
+    wallcut(M, -2, 2, 0, 2.6, 0, TH, "tile", art(1.3), [HX0, HX1, .8], [HZ0, HZ1, .7], lambda x, z: not hole(x, z), "concrete", seed=4, rear=raw_)
+    wallcut(M, -2, 2, 2.6, H, 0, TH, "tile", art(3.8, (("HALL B", -.35, 3.02, .30),)), [0], [3.8], None, "concrete", seed=9, rear=raw_)
     # the bad spot: concrete behind, tiles hanging on, cracked, tilted or gone
     pan(M, S, (HX0 + HX1) / 2, -.055, (HZ0 + HZ1) / 2, HX1 - HX0, HZ1 - HZ0, "concrete", lambda d: (shutter(d, (), None, 6, 7), [d.groove(np.abs(((d.y + .013 * K * np.sin(d.x * 9)) / (.012 * K)) % 1 - .5) * .012 * K, .003 * K, .0012, .25)], d.stain(.1 * K, .1 * K, .4 * K, .9), weep(d, "run", [(.15, .30)], (.3, .6), (.01, .03), .8)), .02, bev=.002, step=.12, off=-.02, rear=("concrete", lambda d: shutter(d, (), None, 1, 2)))
     g = np.random.default_rng(12)

@@ -43,7 +43,7 @@ def facade(M, S):
             d.sink(d.disc(*o(x, z), r * .55 * K), .008, .006)
         d.runs([(g(-.5, .5) * d.w, g(-.1, .48) * d.t) for _ in range(26)], (.3 * K, 1.8 * K), .05 * K, .7)
         d.runs([(o(x + s * g(.2, .7), z - .04)) for x, z, w, h in WIN for s in (-1, 1)], (.4 * K, 1.4 * K), .06 * K, .9)
-    wallcut(M, -4, 4, F1, TOPZ, 0, TH, "brick", bricks, xs, zs, lambda x, z: not hole(x, z) and standing(x, z), "wall_a", seed=5, ragged=.018)
+    wallcut(M, -4, 4, F1, TOPZ, 0, TH, "brick", bricks, xs, zs, lambda x, z: not hole(x, z) and standing(x, z), "wall_a", seed=5, ragged=.018, rear=lambda d: papered(d, 1))
     # ground floor: rendered concrete with a shop window and a door
     a, b = SHOP, DOOR
 
@@ -98,7 +98,7 @@ def rooms(M, S):
     for z0, z1, mat, kind, back in ((F1 + .17, F2 - .12, "wall_a", 1, 1.5), (F2 + .16, F3 - .11, "wall_b", 2, 1.2)):
         keep = lambda x, z: standing(x, z, back, .3)
         art = lambda d, kind=kind: (papered(d, kind), [d.paint("thread", blotch(d, d.rng.uniform(-.5, .5) * d.w, d.rng.uniform(0, .5) * d.t, d.rng.uniform(.1, .35) * K), .9) for _ in range(5)])
-        wallcut(M, -4, 4, z0, z1, -DEEP + .12, .12, mat, art, list(np.arange(1.0, 4, .25)), list(np.arange(z0, z1, .22)), keep, "brick", seed=int(z0 * 7), ragged=.03)
+        wallcut(M, -4, 4, z0, z1, -DEEP + .12, .12, mat, art, list(np.arange(1.0, 4, .25)), list(np.arange(z0, z1, .22)), keep, "brick", seed=int(z0 * 7), ragged=.03, rear=lambda d: (brickwork(d), weep(d, "stain", [(d.rng.uniform(-3.8, 3.8), d.t / K / 2) for _ in range(8)], (.4, 1.6), (.04, .14), .6)))
         cube(M, 0, -DEEP + .14, z0 + .07, 7.9, .02, .13, "white_", .004)       # skirting
         # wall between the rooms, seen end on, and the side wall
         s = Flat((g3(-1.32, -(TH + DEEP) / 2, (z0 + z1) / 2), MUZZLE, Z_, X_))

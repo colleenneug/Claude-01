@@ -1411,6 +1411,9 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=24, alpha=False, reach=(0.
             raw[ch] = a.reshape(-1, 4)
     metal, rough, solid = (raw["packed"][:, i:i + 1] for i in range(3))
     ao = np.clip(raw["ao"][:, 0:1], 0, 1)
+    pale = np.clip(raw["color"][:, :3], 0, 1) ** 2.2 @ np.array((.2126, .7152, .0722), np.float32)
+    pale = np.clip(pale.reshape(-1, 1) * (1 - .5 * np.clip(metal, 0, 1)), 0, .85)                  # light that bounces about in the creases of pale things (Jimenez 2016)
+    ao = np.maximum(ao, ((ao * (2.0404 * pale - .3324) + .6417 - 4.7951 * pale) * ao + 2.7552 * pale + .6903) * ao)
     orm = np.concatenate([ao, np.clip(rough, 0.04, 1), np.clip(metal, 0, 1), np.ones_like(ao)], 1)
     col = raw["color"].copy()
     col[:, :3] *= 0.72 + 0.28 * ao
@@ -6146,9 +6149,9 @@ def draped(M, path, middle, x0, w, mats, amp=.028, seed=1, skew=.04, th=.007, nu
                 run(M, [tuple(c + np.array((0, 0, .004))), tuple(c + np.array((g.normal(0, .004), g.normal(0, .003), -fringe * .5))), tuple(c + np.array((g.normal(0, .009), g.normal(0, .005), -fringe * g.uniform(.85, 1.1))))], .0028, mats[-1], 5)
 
 
-def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0):
+def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0, rear=None):
     """One wall with real holes in it: a sheet cut into little squares, of which keep(x, z) decides who stays.
-    xs, zs: where the cuts run; back: material of the far side; ragged: how far broken edges are shaken, in metres."""
+    xs, zs: where the cuts run; back: material of the far side, rear: its own painting; ragged: how far broken edges are shaken, in metres."""
     X, Z = sorted({x0, x1, *[round(float(v), 4) for v in xs if x0 < v < x1]}), sorted({z0, z1, *[round(float(v), 4) for v in zs if z0 < v < z1]})
     W, H, cx, cz = (x1 - x0) * K, (z1 - z0) * K, (x0 + x1) / 2, (z0 + z1) / 2
     s = Flat((g3(cx, f, cz), X_ * look, Z_, MUZZLE * look))
@@ -6178,7 +6181,11 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
         return ids[k]
     uv = lambda i, j, o=0.0: ((X[i] - x0) * K + o, (Z[j] - z0) * K)
     px = lambda i, j: CANVASES.pixel(((X[i] - x0) if look > 0 else (x1 - X[i])) * K, (Z[j] - z0) * K, W, H)
-    BF, BU = [], []
+    BF, BU, BD = [], [], []
+    if rear:                                                                  # the far side seen from behind: x runs the other way there
+        s2 = Flat((g3(cx, f - th * look, cz), X_ * -look, Z_, MUZZLE * -look))
+        can2 = CANVASES.new(s2, tu, H, W, (c_(-H / 2), c_(H / 2), c_(-W / 2), c_(W / 2)), rear, False, None if seed is None else seed + 1, [0, .5, 1], [0, .5, 1])
+        px2 = lambda i, j: CANVASES.pixel(((x1 - X[i]) if look > 0 else (X[i] - x0)) * K, (Z[j] - z0) * K, W, H)
     for i in range(nx):
         for j in range(nz):
             if not ok[i, j]:
@@ -6189,6 +6196,8 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
             D.append([px(*k) for k in q])
             BF.append([vert(*k, 1) for k in q[::-1]])
             BU.append([uv(*k, -W * 1.2) for k in q[::-1]])
+            if rear:
+                BD.append([px2(*k) for k in q[::-1]])
             for a, b, p, r in ((-1, 0, (i, j + 1), (i, j)), (1, 0, (i + 1, j), (i + 1, j + 1)), (0, -1, (i, j), (i + 1, j)), (0, 1, (i + 1, j + 1), (i, j + 1))):
                 if not full(i + a, j + b):                                      # the thickness, seen at every edge and hole
                     e = [(p, 1), (r, 1), (r, 0), (p, 0)][::look]
@@ -6198,7 +6207,7 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
     M.add(V, F, U, mat, bone, wear, False, (can, D))
     used = sorted({v for q in BF for v in q})
     m = {v: k for k, v in enumerate(used)}
-    M.add([V[v] for v in used], [[m[v] for v in q] for q in BF], BU, back or mat, bone, None, False)
+    M.add([V[v] for v in used], [[m[v] for v in q] for q in BF], BU, back or mat, bone, None, False, (can2, BD) if rear else None)
 
 
 def shards(S, x0, x1, z0, z1, f, seed=1, left=.75, hole=.62, ax=None):
@@ -6737,7 +6746,7 @@ def yard_materials(S, use=(), paints=None, lamps_=None, **colours):
     for n in use:
         m[n] = material(n.title().replace("_", ""), NATURE[n](G), "hard")
     for n, cols in G["cloths"].items():
-        m[n] = material("Cloth" + n.title(), _cloth(G, cols), "hard")
+        m[n] = material("Cloth" + n.title(), _cloth(G, cols, G.get("weaves", {}).get(n, 900)), "hard")
     for n, cols in G["walls"].items():                                        # plaster in other colours: (light, dark, pattern)
         m[n] = material("Wall" + n.title(), _plaster({**G, "plaster": cols[:2], "mark": cols[2]}), "hard")
     for n, c in {"warm": (1.0, .70, .36), **(lamps_ or {})}.items():
@@ -7592,7 +7601,18 @@ def shell_(M, S):
             d.sink(q, .0018, .001), d.paint("thread", q, .9)
         for a in range(5):                                                    # a trolley went along the wall
             d.paint("rubber", d.path([(-1.9 * K, z(.62 + .012 * a)), (-.3 * K, z(.60 + .016 * a)), (1.6 * K, z(.70 + .010 * a))]) - .0016 * K, .35, .001)
-    wallcut(M, -2, 2, 0, H, 0, TH, "wall_a", paint_, [0], [1.02], None, "wall_a", seed=4)
+    def next_door(d):                                                         # the store room behind it: same paint, no lettering
+        z = lambda v: (v - H / 2) * K
+        d.m["tone"] = noise2(d, 1.1) * .7
+        d.paint("accent", d.y - z(1.02), 1.0, .0015)
+        d.paint("rubber", np.abs(d.y - z(1.02)) - .010 * K, .55, .0015)
+        weep(d, "stain", [(d.rng.uniform(-1.9, 1.9), H / 2) for _ in range(9)], (.4, 1.9), (.02, .10), .8)
+        fissures(d, 5, .0022, (.4, 1.5), "decal")
+        d.scuffs(16, (.05 * K, .45 * K))
+        for x, w, h in ((-1.15, .9, 1.9), (.55, 1.3, 1.5)):                   # paler where shelves stood for years
+            q = d.box(x * K, z(h / 2), w * K, h * K)
+            d.paint("stain", np.abs(q) - .010 * K, .5, .004)
+    wallcut(M, -2, 2, 0, H, 0, TH, "wall_a", paint_, [0], [1.02], None, "wall_a", seed=4, rear=next_door)
 
     def floor_(d):
         d.m["tone"] = noise2(d, 1.4) * .8

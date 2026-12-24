@@ -1411,6 +1411,9 @@ def bake_atlas(parts, name, size, out_dir, ao_samples=24, alpha=False, reach=(0.
             raw[ch] = a.reshape(-1, 4)
     metal, rough, solid = (raw["packed"][:, i:i + 1] for i in range(3))
     ao = np.clip(raw["ao"][:, 0:1], 0, 1)
+    pale = np.clip(raw["color"][:, :3], 0, 1) ** 2.2 @ np.array((.2126, .7152, .0722), np.float32)
+    pale = np.clip(pale.reshape(-1, 1) * (1 - .5 * np.clip(metal, 0, 1)), 0, .85)                  # light that bounces about in the creases of pale things (Jimenez 2016)
+    ao = np.maximum(ao, ((ao * (2.0404 * pale - .3324) + .6417 - 4.7951 * pale) * ao + 2.7552 * pale + .6903) * ao)
     orm = np.concatenate([ao, np.clip(rough, 0.04, 1), np.clip(metal, 0, 1), np.ones_like(ao)], 1)
     col = raw["color"].copy()
     col[:, :3] *= 0.72 + 0.28 * ao
@@ -6146,9 +6149,9 @@ def draped(M, path, middle, x0, w, mats, amp=.028, seed=1, skew=.04, th=.007, nu
                 run(M, [tuple(c + np.array((0, 0, .004))), tuple(c + np.array((g.normal(0, .004), g.normal(0, .003), -fringe * .5))), tuple(c + np.array((g.normal(0, .009), g.normal(0, .005), -fringe * g.uniform(.85, 1.1))))], .0028, mats[-1], 5)
 
 
-def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0):
+def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0, rear=None):
     """One wall with real holes in it: a sheet cut into little squares, of which keep(x, z) decides who stays.
-    xs, zs: where the cuts run; back: material of the far side; ragged: how far broken edges are shaken, in metres."""
+    xs, zs: where the cuts run; back: material of the far side, rear: its own painting; ragged: how far broken edges are shaken, in metres."""
     X, Z = sorted({x0, x1, *[round(float(v), 4) for v in xs if x0 < v < x1]}), sorted({z0, z1, *[round(float(v), 4) for v in zs if z0 < v < z1]})
     W, H, cx, cz = (x1 - x0) * K, (z1 - z0) * K, (x0 + x1) / 2, (z0 + z1) / 2
     s = Flat((g3(cx, f, cz), X_ * look, Z_, MUZZLE * look))
@@ -6178,7 +6181,11 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
         return ids[k]
     uv = lambda i, j, o=0.0: ((X[i] - x0) * K + o, (Z[j] - z0) * K)
     px = lambda i, j: CANVASES.pixel(((X[i] - x0) if look > 0 else (x1 - X[i])) * K, (Z[j] - z0) * K, W, H)
-    BF, BU = [], []
+    BF, BU, BD = [], [], []
+    if rear:                                                                  # the far side seen from behind: x runs the other way there
+        s2 = Flat((g3(cx, f - th * look, cz), X_ * -look, Z_, MUZZLE * -look))
+        can2 = CANVASES.new(s2, tu, H, W, (c_(-H / 2), c_(H / 2), c_(-W / 2), c_(W / 2)), rear, False, None if seed is None else seed + 1, [0, .5, 1], [0, .5, 1])
+        px2 = lambda i, j: CANVASES.pixel(((x1 - X[i]) if look > 0 else (X[i] - x0)) * K, (Z[j] - z0) * K, W, H)
     for i in range(nx):
         for j in range(nz):
             if not ok[i, j]:
@@ -6189,6 +6196,8 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
             D.append([px(*k) for k in q])
             BF.append([vert(*k, 1) for k in q[::-1]])
             BU.append([uv(*k, -W * 1.2) for k in q[::-1]])
+            if rear:
+                BD.append([px2(*k) for k in q[::-1]])
             for a, b, p, r in ((-1, 0, (i, j + 1), (i, j)), (1, 0, (i + 1, j), (i + 1, j + 1)), (0, -1, (i, j), (i + 1, j)), (0, 1, (i + 1, j + 1), (i, j + 1))):
                 if not full(i + a, j + b):                                      # the thickness, seen at every edge and hole
                     e = [(p, 1), (r, 1), (r, 0), (p, 0)][::look]
@@ -6198,7 +6207,7 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
     M.add(V, F, U, mat, bone, wear, False, (can, D))
     used = sorted({v for q in BF for v in q})
     m = {v: k for k, v in enumerate(used)}
-    M.add([V[v] for v in used], [[m[v] for v in q] for q in BF], BU, back or mat, bone, None, False)
+    M.add([V[v] for v in used], [[m[v] for v in q] for q in BF], BU, back or mat, bone, None, False, (can2, BD) if rear else None)
 
 
 def shards(S, x0, x1, z0, z1, f, seed=1, left=.75, hole=.62, ax=None):
@@ -6737,7 +6746,7 @@ def yard_materials(S, use=(), paints=None, lamps_=None, **colours):
     for n in use:
         m[n] = material(n.title().replace("_", ""), NATURE[n](G), "hard")
     for n, cols in G["cloths"].items():
-        m[n] = material("Cloth" + n.title(), _cloth(G, cols), "hard")
+        m[n] = material("Cloth" + n.title(), _cloth(G, cols, G.get("weaves", {}).get(n, 900)), "hard")
     for n, cols in G["walls"].items():                                        # plaster in other colours: (light, dark, pattern)
         m[n] = material("Wall" + n.title(), _plaster({**G, "plaster": cols[:2], "mark": cols[2]}), "hard")
     for n, c in {"warm": (1.0, .70, .36), **(lamps_ or {})}.items():
@@ -6875,8 +6884,20 @@ def shell_(M, S):
             q = blotch(d, g(.2, 1.9) * K, z(g(.15, .5)), g(.012, .03) * K)
             d.sink(q, .0018, .001)
             d.paint("thread", q, .9)
+    def outside(d):                                                           # brick, seen from the garden (x runs the other way)
+        brickwork(d)
+        g = d.rng.uniform
+        k = lambda v: (v - H / 2) * K
+        for z, h in ((WZ + WH + .055, .115), (WZ - .040, .075)):              # stone lintel and sill
+            q = d.box(-WX * K, k(z), (WW + .30) * K, h * K)
+            d.h = np.where(q < 0, 0, d.h).astype(np.float32)
+            d.paint("thread", q, 1.0)
+            d.raise_(q, .0060, .0015)
+        weep(d, "stain", [((-WX + s * (WW / 2 + .12) + g(-.03, .03)), WZ - .08 - H / 2) for s in (-1, 1)] + [(g(-1.9, 1.9), H / 2) for _ in range(9)], (.3, 1.3), (.03, .10), .6)
+        d.paint("thread", d.path([(-1.10 * K, k(.02)), (-1.02 * K, k(.52)), (-1.16 * K, k(.98)), (-1.08 * K, k(1.52))]) - .0020 * K, .9)
+        d.scuffs(8, (.05 * K, .2 * K))
     hole = lambda x, z: abs(x - WX) < WW / 2 and WZ < z < WZ + WH
-    wallcut(M, -2, 2, 0, H, 0, TH, "wall_a", paint_, [WX - WW / 2, WX + WW / 2, 1.0], [WZ, WZ + WH, .5], lambda x, z: not hole(x, z), "brick", seed=4)
+    wallcut(M, -2, 2, 0, H, 0, TH, "wall_a", paint_, [WX - WW / 2, WX + WW / 2, 1.0], [WZ, WZ + WH, .5], lambda x, z: not hole(x, z), "brick", seed=4, rear=outside)
     # skirting, scuffed by years of shoes and toys
     def skirt(d):
         d.groove(np.abs(d.y - .030 * K), .004 * K, .0022, .3)
@@ -6908,7 +6929,7 @@ def curtains(M, S):
     """Each curtain is a pleated sheet: gathered at the pole, looser below, one caught on the radiator."""
     zp = WZ + WH + .20
     for s, w, z0 in ((-1, .46, .16), (1, .40, .165)):
-        n, m = 54, 30
+        n, m = 70, 30
         cx = WX + s * (.94 - w / 2 - .02)
         pts, flat = [], []
         for j in range(m + 1):
@@ -6917,7 +6938,7 @@ def curtains(M, S):
             for i in range(n + 1):
                 u = i / n
                 ph = u * 7 * 2 * math.pi
-                amp = .030 * (.75 + .45 * v)
+                amp = .023 * (.75 + .45 * v)
                 x = cx + (u - .5) * w * (1 + .10 * v + (.05 * math.sin(v * 3 + s))) + .012 * math.sin(ph * 2 + v * 2) * v
                 f = .185 + amp * math.sin(ph + .5 * math.sin(v * 4 + u * 3)) + .016 * math.sin(v * 7 + u * 5) * v + .012
                 pts.append((x, max(.02, f), z + .004 * math.sin(ph * 1.7) * v))
@@ -6930,9 +6951,6 @@ def curtains(M, S):
 
 
 def furniture(M, S):
-    # radiator under the window
-    x0, x1, z0, z1 = WX - .56, WX + .56, .17, .74
-    rad_panel(M, S, x0, x1, z0, z1)
     # bookshelf, 0.9 m wide
     X0, X1, D, T = 1.02, 1.94, .27, .022
     for x in (X0 + T / 2, X1 - T / 2):
@@ -7108,10 +7126,10 @@ def drawing(d):
 
 def build_house_wall():
     paints = {"red_": ((.34, .05, .035), (.25, .035, .025)), "copper": ((.52, .24, .12), (.40, .17, .08)), "globe_": ((.055, .150, .210), (.035, .105, .150)), "pot_": ((.38, .16, .085), (.29, .115, .06)), "toy_": ((.130, .290, .085), (.090, .210, .060))}
-    return build_place("House Wall", 1.40, {"house_shell": shell_, "house_things": lambda M, S: (furniture(M, S), curtains(M, S), little_things(M, S))}, res=1350, use=("brick", "wood", "wood_z", "paper", "leaf", "photo"), paints=paints, glass=((.72, .76, .76), .08),
+    return build_place("House Wall", 1.40, {"house_shell": shell_, "house_room": lambda M, S: (rad_panel(M, S, WX - .56, WX + .56, .17, .74), curtains(M, S), little_things(M, S)), "house_shelf": furniture}, res=1350, use=("brick", "wood", "wood_z", "paper", "leaf", "photo"), paints=paints, glass=((.72, .76, .76), .08),
                        walls=dict(white_=((.62, .60, .54), (.53, .51, .46), (.12, .11, .10)), black_=((.040, .038, .037), (.026, .025, .024), (.3, .3, .3)), case=((.40, .31, .15), (.32, .24, .11), (.1, .08, .05)), wall_a=((.440, .500, .450), (.390, .450, .405), (.13, .12, .11))),
                        cloths=dict(curtain=((.520, .300, .160), (.620, .390, .230)), coat=((.560, .300, .035), (.680, .400, .060)), cover1=((.045, .085, .070), (.070, .120, .100)), cover2=((.330, .210, .080), (.410, .280, .120)), cover3=((.050, .060, .110), (.080, .095, .160)), cover4=((.260, .055, .045), (.340, .085, .070)), cover5=((.380, .355, .300), (.480, .455, .390))),
-                       accent=((.62, .36, .09), (.50, .28, .06)), mark=(.12, .11, .105), wear=.006, dusty=.10, dustcol=(.45, .42, .37), aged=(.62, .58, .48))
+                       accent=((.62, .36, .09), (.50, .28, .06)), weaves=dict(curtain=0, coat=0), mark=(.12, .11, .105), wear=.006, dusty=.10, dustcol=(.45, .42, .37), aged=(.62, .58, .48))
 
 
 if __name__ == "__main__":
