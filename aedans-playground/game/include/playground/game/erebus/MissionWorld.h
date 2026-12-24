@@ -473,6 +473,11 @@ struct WorldSnapshot {
     f32 cooldown = 0.0f, aimRaise = 0.0f, sinceAttack = 99.0f, crouch = 0.0f, lean = 0.0f, lungeT = -1.0f;
     glm::vec3 aimPoint{0.0f}, lungeDir{0.0f, 0.0f, 1.0f};
     bool climbing = false;
+    // The other Cybers' attacks, waking up and arriving (Hostile's fields of the same names).
+    f32 swingT = -1.0f, diveT = -1.0f, lift = 0.0f, slamT = -1.0f, sinceSlam = 99.0f;
+    f32 wakeT = -1.0f, arriveT = -1.0f, riseT = -1.0f;
+    glm::vec3 trackPoint{0.0f};
+    bool buried = false;
     HostileState state = HostileState::Idle;
     bool asleep = false;
     bool boss = false;
@@ -798,6 +803,7 @@ class MissionWorld {
   u32 historyLimit_ = 0;
   std::deque<std::vector<glm::vec3>> history_;  // newest last: each step's Cyber positions
   std::vector<u32> rewind_;                     // per player, this step
+  std::vector<f32> rewoundLift_;                // each Cyber's lift while a shot is rewound
   std::array<i32, 2> teamScore_{};
   i32 bankedPending_ = 0;
   f32 refillT_ = 0.0f;

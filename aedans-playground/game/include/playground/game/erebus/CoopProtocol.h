@@ -49,7 +49,7 @@
 
 namespace playground::game::erebus::coop {
 
-inline constexpr u16 kVersion = 1009;  // 1009: the Marauder's and Scarab's attacks in each Cyber's snapshot (1008: AEGIS BARRIER's run (1007: SYSTEMS BREACH's, 1006: PHASE STEP's) in each player's snapshot)
+inline constexpr u16 kVersion = 1010;  // 1010: the Thrall's, Drone's, Warden's and Colossus's attacks, waking up and arriving (1009: the Marauder's and Scarab's attacks in each Cyber's snapshot (1008: AEGIS BARRIER's run (1007: SYSTEMS BREACH's, 1006: PHASE STEP's) in each player's snapshot)
 inline constexpr u32 kMaxRewindTicks = 36;  // lag compensation looks back at most 300 ms  // not the 2D playfield's (protocol::kVersion)
 inline constexpr u16 kDefaultPort = protocol::kDefaultPort;
 inline constexpr u16 kDiscoveryPort = protocol::kDefaultPort + 1;  // LAN discovery (net/Discovery.h), every server

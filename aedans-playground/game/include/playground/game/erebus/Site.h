@@ -68,6 +68,7 @@ struct SiteHostile {
   glm::vec3 position{0.0f};
   std::string wakeOn;
   std::string group;
+  bool marsh = false;  // under the marsh till its encounter wakes or somebody comes near
 };
 
 // A weapon lying there to pick up. "@issued" means the doctrine's own weapon.

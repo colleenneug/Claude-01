@@ -67,9 +67,24 @@ PlayerCommand MissionBot::think(const MissionWorld& world) {
       }
     }
   }
+  // Squadmates on the same route: the one behind waits rather than shove
+  // the one in front along (the lower slot goes first).
+  auto blocked = [&](glm::vec2 to) {
+    const glm::vec2 ahead = to - glm::vec2(me.feet.x, me.feet.z);
+    const f32 len = glm::length(ahead);
+    if (len < 1e-3f) return false;
+    for (usize k = 0; k < player && k < world.operatives().size(); ++k) {
+      const Operative& o = world.operative(k);
+      if (!o.up()) continue;
+      const glm::vec2 d(o.feet.x - me.feet.x, o.feet.z - me.feet.z);
+      if (glm::length(d) < 1.3f && glm::dot(d, ahead / len) > 0.2f) return true;
+    }
+    return false;
+  };
   // The route, reloading on the way when the magazine is under half.
   while (leg < route.size()) {
     if (glm::length(route[leg] - glm::vec2(me.feet.x, me.feet.z)) > 0.5f) {
+      if (blocked(route[leg])) return c;
       PlayerCommand walk = walkTowards(me.feet, route[leg]);
       walk.reload = me.weapon() != nullptr && me.weapon()->ammoInMag < me.weapon()->magSize / 2;
       return walk;
@@ -83,7 +98,10 @@ PlayerCommand MissionBot::think(const MissionWorld& world) {
       nearest = &h;
     }
   }
-  if (nearest != nullptr) return walkTowards(me.feet, {nearest->pos.x, nearest->pos.z});
+  if (nearest != nullptr) {
+    if (blocked({nearest->pos.x, nearest->pos.z})) return c;
+    return walkTowards(me.feet, {nearest->pos.x, nearest->pos.z});
+  }
   return c;
 }
 

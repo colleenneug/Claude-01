@@ -180,6 +180,11 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
                                        .drag = 2.5f, .startSize = 0.25f, .endSize = 1.0f,
                                        .startColour = {0.03f, 0.02f, 0.05f, 0.55f},
                                        .endColour = {0.02f, 0.02f, 0.03f, 0.0f}, .fadeIn = 0.1f, .fadeOut = 0.7f});
+  cyberDust_ = particles_.addEmitter({.spawnExtent = {1.2f, 0.2f, 1.2f}, .maxParticles = 400, .lifetime = 1.6f,
+                                      .lifetimeJitter = 0.5f, .velocity = {0.0f, 1.1f, 0.0f}, .spreadSpeed = 3.2f,
+                                      .drag = 2.2f, .startSize = 0.35f, .endSize = 1.6f,
+                                      .startColour = {0.36f, 0.33f, 0.29f, 0.6f},
+                                      .endColour = {0.30f, 0.28f, 0.25f, 0.0f}, .fadeIn = 0.05f, .fadeOut = 0.8f});
   makeBreachEmitters();
   makeAegisEmitters();
   if (site.station) {
@@ -332,7 +337,15 @@ void MissionScene::handleEvents(u64 tick) {
                 event.at);
         }
         break;
-      case Kind::HostileAttack: sfxAt(attackSound(event.at), event.at, 0.8f); break;
+      case Kind::HostileAttack:
+        sfxAt(attackSound(event.at), event.at, event.text == "slam" ? 1.0f : 0.8f);
+        if (event.text == "slam") {
+          // The ground shakes under you, more the nearer you are, and dust goes up.
+          const f32 d = glm::length(world_->operative(local_).feet - event.at);
+          slamShake_ = std::max(slamShake_, std::clamp(1.4f - d / 12.0f, 0.0f, 1.0f));
+          particles_.burst(cyberDust_, 60, glm::vec3(event.at.x, world_->operative(local_).feet.y + 0.2f, event.at.z));
+        }
+        break;
       case Kind::PlayerHurt:
         // AEGIS BARRIER: the shield took it (and still holds): its armour flares.
         if (event.player < world_->operatives().size() && world_->operative(event.player).overshield > 0.0f) {
@@ -460,6 +473,7 @@ void MissionScene::fixedUpdate(const FixedStep& step, const platform::InputState
       phaseTrailT_ = std::max(0.0f, phaseTrailT_ - dt);
     }
     phaseShake_ = std::max(0.0f, phaseShake_ - dt * 5.0f);
+    slamShake_ = std::max(0.0f, slamShake_ - dt * 2.5f);
     phaseKick_ = std::max(0.0f, phaseKick_ - dt * 4.0f);
     for (PhaseFlash& f : phaseFlashes_) f.life -= dt;
     std::erase_if(phaseFlashes_, [](const PhaseFlash& f) { return f.life <= 0.0f; });
@@ -869,7 +883,7 @@ engine::CameraPose MissionScene::playerPose(f32 alpha) const {
   // Our own teleport shakes the view and throws it wider for a moment.
   const f32 t = static_cast<f32>(world_->missionSeconds());
   const glm::vec3 shake = glm::vec3(std::sin(t * 53.0f), std::sin(t * 61.0f + 1.3f), std::sin(t * 47.0f + 2.1f)) *
-                          (kPhaseShakeMetres * phaseShake_);
+                          (kPhaseShakeMetres * phaseShake_ + 0.07f * slamShake_);
   const f32 fov = fieldOfView() + kPhaseKickDegrees * phaseKick_;
   if (phaseView_ <= 0.0f) {
     // A heavy shot jolts the view a touch (the gun's own kick is MissionSceneGun.cpp's).

@@ -699,6 +699,30 @@ These use the user's numbering. "ROADMAP M#" is `ROADMAP.md`'s.
   and drops off the far side; one giving chase brings the idle ones within
   14 m, and the swarm keeps 1 m apart. Poses travel in co-op (protocol
   1009, one bit for a Cyber with none). Drawing in `app/Figures.cpp`.
+- [x] **The Thrall's, Drone's, Warden's and Colossus's attacks, waking up
+  and arriving** (`attack = swing | dive | track | cannon`, `slams` in
+  `content/enemies/*.cfg`; timings in `kCyber`, `Combat.h`). The Thrall
+  hauls its arm back over its shoulder (the tell, its fist lighting), steps
+  in and brings it down and across; back off in the wind-up and it misses.
+  The Drone circles you, climbs, swoops at where you were and pulls up
+  through, leaving a streak; step aside as it commits and it misses (its
+  height, `lift`, is in the hit spheres and in lag compensation's history).
+  The Warden settles behind cover and comes up in time to hold a red
+  targeting beam on you; the beam follows at `trackSpeed`, and the shot goes
+  down it, so a target that keeps moving is missed. The Colossus braces and
+  swings its twin cannon round off its back before a heavy shell (smoke at
+  the barrels); within `slamRange` it raises both arms and smashes the
+  ground, a shockwave that hurts everyone within `slamRadius` (the view
+  shakes, dust goes up). Every sleeper kneels slumped, optics all but out,
+  and when its trigger fires (or it is shot) gets up: the optics stutter
+  on, the head comes up, a hand pushes off a knee, a shudder; it cannot
+  move or hit until it is up (`wakeSeconds`). Reinforcements arrive off a
+  landing ship that comes in, hovers with its bay lit and drops them on a
+  line of light (`Hostile::arrive`). `wave <enemy> <count> [radius] marsh`
+  puts a wave under the floor (THE CAUSEWAY's Marauders): out of reach till
+  somebody comes within `marshNotice` (the three come up together) or their
+  encounter wakes (in threes, `marshStagger` apart). Protocol 1010. The
+  co-op test bot behind its squadmate now waits rather than shoving it.
 - [x] **Loot**: `maybeDropWeapon`'s odds and pool (field weapons up to the
   player's rank tier, none owned); picked up, or swept up at the end, and
   banked into the record like a pickup.

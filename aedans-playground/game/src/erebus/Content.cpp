@@ -358,11 +358,16 @@ void parseEnemyKey(std::string_view k, std::string_view v, Reporter& report, Ene
   else if (k == "attack") {
     if (v == "aim") e.attack = AttackStyle::Aim;
     else if (v == "lunge") e.attack = AttackStyle::Lunge;
+    else if (v == "swing") e.attack = AttackStyle::Swing;
+    else if (v == "dive") e.attack = AttackStyle::Dive;
+    else if (v == "track") e.attack = AttackStyle::Track;
+    else if (v == "cannon") e.attack = AttackStyle::Cannon;
     else if (v == "plain") e.attack = AttackStyle::Plain;
     else report.warn("unknown attack '{}', treated as plain", v);
   }
   else if (k == "takes_cover") e.takesCover = report.flag(k, v);
   else if (k == "climbs") e.climbs = report.flag(k, v);
+  else if (k == "slams") e.slams = report.flag(k, v);
   else if (k == "xp") report.set(e.xp, k, v);
   else report.warn("unknown key '{}', ignored", k);
 }
@@ -613,7 +618,12 @@ MissionDef parseMission(std::string_view id, std::string_view text, std::string_
         report.warn("malformed wave line '{}', skipped", line);
         return;
       }
-      m.waves.push_back({.enemyId = std::string(tokens[1]), .count = *count, .radius = *radius});
+      bool marsh = false;
+      if (tokens.size() >= 5) {
+        if (tokens[4] == "marsh") marsh = true;
+        else report.warn("unknown wave option '{}', ignored", tokens[4]);
+      }
+      m.waves.push_back({.enemyId = std::string(tokens[1]), .count = *count, .radius = *radius, .marsh = marsh});
       return;
     }
     if (first == "boss" && tokens.size() >= 2) {

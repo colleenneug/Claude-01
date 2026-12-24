@@ -377,7 +377,7 @@ std::vector<std::byte> encode(const Snapshot& message) {
     // The attack's pose, only while there is one (a sleeping or walking
     // Cyber is most of them): one bit otherwise.
     const bool posed = f.aimRaise > 0.0f || f.crouch > 0.0f || f.lean != 0.0f || f.lungeT >= 0.0f || f.climbing ||
-                       f.sinceAttack < 1.0f;
+                       f.sinceAttack < 1.0f || f.swingT >= 0.0f || f.diveT >= 0.0f;
     out.writeBool(posed);
     if (posed) {
       out.writeF32(f.cooldown);
@@ -389,6 +389,24 @@ std::vector<std::byte> encode(const Snapshot& message) {
       writeVec3(out, f.aimPoint);
       writeVec3(out, f.lungeDir);
       out.writeBool(f.climbing);
+    }
+    // The rest of the moves (a swing, a dive, the beam, a slam) and getting
+    // up or arriving: one bit for a Cyber doing none of it.
+    const bool moving = f.swingT >= 0.0f || f.diveT >= 0.0f || f.lift != 0.0f || f.slamT >= 0.0f ||
+                        f.sinceSlam < 1.0f || f.wakeT >= 0.0f || f.arriveT >= 0.0f || f.riseT >= 0.0f || f.buried ||
+                        f.aimRaise > 0.0f;  // (aiming: where the beam is)
+    out.writeBool(moving);
+    if (moving) {
+      out.writeF32(f.swingT);
+      out.writeF32(f.diveT);
+      out.writeF32(f.lift);
+      out.writeF32(f.slamT);
+      out.writeF32(std::min(f.sinceSlam, 99.0f));
+      out.writeF32(f.wakeT);
+      out.writeF32(f.arriveT);
+      out.writeF32(f.riseT);
+      writeVec3(out, f.trackPoint);
+      out.writeBool(f.buried);
     }
   }
   writeCount(out, w.supplies.size());
@@ -561,6 +579,18 @@ std::optional<Snapshot> decodeSnapshot(std::span<const std::byte> packet) {
         f.aimPoint = readVec3(*in);
         f.lungeDir = readVec3(*in);
         f.climbing = in->readBool();
+      }
+      if (in->readBool()) {
+        f.swingT = in->readF32();
+        f.diveT = in->readF32();
+        f.lift = in->readF32();
+        f.slamT = in->readF32();
+        f.sinceSlam = in->readF32();
+        f.wakeT = in->readF32();
+        f.arriveT = in->readF32();
+        f.riseT = in->readF32();
+        f.trackPoint = readVec3(*in);
+        f.buried = in->readBool();
       }
     }
     w.hostiles.push_back(std::move(f));

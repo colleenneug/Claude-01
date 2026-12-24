@@ -657,6 +657,7 @@ Site buildExpedition(const MissionDef& m) {
   struct Foe {
     std::string id;
     i32 n;
+    bool marsh = false;  // waits under the marsh (WaveSpawn::marsh)
   };
   auto ceilCount = [](i32 count, f32 k) { return static_cast<i32>(std::ceil(static_cast<f32>(count) * k)); };
   std::vector<std::vector<Foe>> enc;
@@ -667,14 +668,14 @@ Site buildExpedition(const MissionDef& m) {
     enc.push_back({{"drone", 5}, {"thrall", 3}});
     enc.push_back({{"warden", 2}, {"thrall", 5}});
   } else {
-    enc.push_back({{W[0].enemyId, std::max(2, (W[0].count + 1) / 2)}});
+    enc.push_back({{W[0].enemyId, std::max(2, (W[0].count + 1) / 2), W[0].marsh}});
     for (usize i = 0; i < W.size(); ++i) {
-      std::vector<Foe> e{{W[i].enemyId, ceilCount(W[i].count, 1.3f)}};
-      if (i > 0) e.push_back({W[i - 1].enemyId, std::max(1, ceilCount(W[i - 1].count, 0.4f))});
+      std::vector<Foe> e{{W[i].enemyId, ceilCount(W[i].count, 1.3f), W[i].marsh}};
+      if (i > 0) e.push_back({W[i - 1].enemyId, std::max(1, ceilCount(W[i - 1].count, 0.4f)), W[i - 1].marsh});
       enc.push_back(e);
     }
     std::vector<Foe> last;
-    for (const WaveSpawn& w : W) last.push_back({w.enemyId, std::max(1, ceilCount(w.count, 0.6f))});
+    for (const WaveSpawn& w : W) last.push_back({w.enemyId, std::max(1, ceilCount(w.count, 0.6f)), w.marsh});
     enc.push_back(last);
   }
   // ---- the legs: the mission's own stages, or a clear per encounter, and
@@ -878,8 +879,15 @@ Site buildExpedition(const MissionDef& m) {
     i32 guards = 0;
     for (const Foe& f : foes) {
       const i32 n = std::max(1, static_cast<i32>(std::round(static_cast<f32>(f.n) * guardScale)));
+      glm::vec3 three(0.0f);
       for (i32 k = 0; k < n; ++k) {
-        s.hostiles.push_back({.enemyId = f.id, .position = farPoint(0.33f), .wakeOn = gid, .group = gid});
+        glm::vec3 at = farPoint(0.33f);
+        if (f.marsh) {
+          // Under the marsh they wait in threes, a few metres apart.
+          if (k % 3 == 0) three = at;
+          at = three + glm::vec3(std::cos(static_cast<f32>(k) * 2.1f) * 2.5f, 0.0f, std::sin(static_cast<f32>(k) * 2.1f) * 2.5f);
+        }
+        s.hostiles.push_back({.enemyId = f.id, .position = at, .wakeOn = gid, .group = gid, .marsh = f.marsh});
         ++guards;
       }
     }
