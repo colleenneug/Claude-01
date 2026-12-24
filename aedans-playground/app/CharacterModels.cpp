@@ -30,10 +30,12 @@ std::span<const std::string_view> clipNamesFor(Motion motion) noexcept {
   static constexpr std::array<std::string_view, 2> walk{"walk", "run"};
   static constexpr std::array<std::string_view, 2> run{"run", "walk"};
   static constexpr std::array<std::string_view, 2> down{"down", "idle"};
+  static constexpr std::array<std::string_view, 2> attack{"attack", "idle"};
   switch (motion) {
     case Motion::Walk: return walk;
     case Motion::Run: return run;
     case Motion::Down: return down;
+    case Motion::Attack: return attack;
     case Motion::Idle:
     default: return idle;
   }
@@ -42,8 +44,8 @@ std::span<const std::string_view> clipNamesFor(Motion motion) noexcept {
 // --- CharacterModels ----------------------------------------------------------
 
 CharacterModels::CharacterModels(render::Renderer& renderer, JobSystem& jobs, std::filesystem::path root,
-                                 u32 maxTextureSize)
-    : root_(std::move(root)), assets_(jobs, root_) {
+                                 u32 maxTextureSize, bool light)
+    : root_(std::move(root)), light_(light), assets_(jobs, root_) {
   assets_.registerType<engine::Model>(engine::gltfLoader(renderer, {.maxTextureSize = maxTextureSize}));
 }
 
@@ -69,7 +71,9 @@ const Character* CharacterModels::get(std::string_view id) {
     if (!exists(id)) {
       entry.state = Entry::State::Missing;  // no model made yet: the boxes, quietly
     } else {
-      entry.body = assets_.load<engine::Model>(std::string(id) + "/body.glb");
+      std::error_code lightEc;
+      const bool useLight = light_ && std::filesystem::is_regular_file(root_ / id / "body_light.glb", lightEc);
+      entry.body = assets_.load<engine::Model>(std::string(id) + (useLight ? "/body_light.glb" : "/body.glb"));
       for (const std::string_view clip : kClipFiles) {
         std::error_code ec;
         const std::filesystem::path file = root_ / id / (std::string(clip) + ".glb");
@@ -104,7 +108,7 @@ void CharacterModels::finish(Entry& entry) {
   Character& c = entry.character;
   c.body = body;
   const engine::Bounds& bounds = body->bounds();
-  c.height = std::max(bounds.size().y, 0.1f);
+  c.height = std::max({bounds.size().y, bounds.size().z, 0.1f});
   c.ground = bounds.min.y;
   for (const auto& [name, handle] : entry.clips) {
     const engine::Model* file = assets_.get(handle);

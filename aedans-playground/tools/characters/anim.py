@@ -1,0 +1,254 @@
+# anim.py RIG body.glb out_dir [height]: writes idle/walk/run/attack/down .glb clips for a body.
+# RIG: humanoid | drone | scarab. Bones turn about the character's own axes (x its left,
+# y up, z its front) from the rest pose; each clip file is the body's node tree with the
+# animation and no mesh (CharacterModels.h).
+import sys, json, struct, math, os
+import numpy as np
+sys.path.insert(0, os.path.dirname(__file__))
+from rig import Rig, m2q, axis_angle
+
+FPS = 30
+X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+
+
+def turn(*parts):
+    """A world rotation from (axis, degrees) pairs, applied in order."""
+    R = np.eye(3)
+    for axis, deg in parts:
+        if abs(deg) > 1e-6: R = axis_angle(axis, deg) @ R
+    return R
+
+
+class Clip:
+    def __init__(self, rig, seconds):
+        self.rig, self.seconds = rig, seconds
+        self.times = [i / FPS for i in range(int(round(seconds * FPS)) + 1)]
+        self.rot = {}    # node -> list of quaternions
+        self.trans = {}  # node -> list of translations
+
+    def pose(self, frame_fn):
+        for k, t in enumerate(self.times):
+            phase = t / self.seconds  # 0..1
+            for name, value in frame_fn(phase).items():
+                if not self.rig.has(name): continue
+                i = self.rig.by_name[name]
+                if isinstance(value, tuple) and value[0] == 'move':
+                    self.trans.setdefault(i, [None] * len(self.times))[k] = self.rig.rest_t[i] + self.rig.to_parent(i, value[1])
+                else:
+                    self.rot.setdefault(i, [None] * len(self.times))[k] = m2q(self.rig.posed_local(i, value))
+        return self
+
+    def write(self, path):
+        rig = self.rig
+        g = {'asset': {'version': '2.0', 'generator': 'Erebus Cradle anim.py'}, 'nodes': [], 'scenes': [{'nodes': []}],
+             'scene': 0, 'accessors': [], 'bufferViews': [], 'buffers': [], 'animations': []}
+        for i, n in enumerate(rig.nodes):
+            m = {k: n[k] for k in ('name', 'children', 'translation', 'rotation', 'scale') if k in n}
+            g['nodes'].append(m)
+        g['scenes'][0]['nodes'] = [i for i in range(len(rig.nodes)) if i not in rig.parent]
+        blob = bytearray()
+
+        def add(arr, kind, minmax=False):
+            arr = np.asarray(arr, np.float32)
+            while len(blob) % 4: blob.append(0)
+            off = len(blob); blob.extend(arr.tobytes())
+            g['bufferViews'].append({'buffer': 0, 'byteOffset': off, 'byteLength': arr.nbytes})
+            acc = {'bufferView': len(g['bufferViews']) - 1, 'componentType': 5126, 'count': int(arr.shape[0]), 'type': kind}
+            if minmax: acc['min'] = [float(arr.min())]; acc['max'] = [float(arr.max())]
+            g['accessors'].append(acc); return len(g['accessors']) - 1
+
+        times = add(np.array(self.times), 'SCALAR', True)
+        anim = {'name': os.path.splitext(os.path.basename(path))[0], 'samplers': [], 'channels': []}
+        for i, qs in self.rot.items():
+            qs = [q if q is not None else m2q(rig.rest_r[i]) for q in qs]
+            for k in range(1, len(qs)):  # the shorter way round, frame to frame
+                if np.dot(qs[k], qs[k - 1]) < 0: qs[k] = -qs[k]
+            anim['samplers'].append({'input': times, 'output': add(np.array(qs), 'VEC4'), 'interpolation': 'LINEAR'})
+            anim['channels'].append({'sampler': len(anim['samplers']) - 1, 'target': {'node': i, 'path': 'rotation'}})
+        for i, ts in self.trans.items():
+            ts = [t if t is not None else rig.rest_t[i] for t in ts]
+            anim['samplers'].append({'input': times, 'output': add(np.array(ts), 'VEC3'), 'interpolation': 'LINEAR'})
+            anim['channels'].append({'sampler': len(anim['samplers']) - 1, 'target': {'node': i, 'path': 'translation'}})
+        g['animations'].append(anim)
+        while len(blob) % 4: blob.append(0)
+        g['buffers'].append({'byteLength': len(blob)})
+        js = json.dumps(g, separators=(',', ':')).encode()
+        while len(js) % 4: js += b' '
+        total = 12 + 8 + len(js) + 8 + len(blob)
+        with open(path, 'wb') as f:
+            f.write(struct.pack('<III', 0x46546C67, 2, total) + struct.pack('<II', len(js), 0x4E4F534A) + js)
+            f.write(struct.pack('<II', len(blob), 0x004E4942) + bytes(blob))
+
+
+def wave(phase, offset=0.0):
+    return math.sin(2 * math.pi * (phase + offset))
+
+
+# --------------------------------------------------------------------------- humanoids
+
+def humanoid(rig, kind):
+    """kind: 'strider' | 'marauder' | 'thrall' | 'warden' : how each one stands and moves."""
+    L, R = '.L', '.R'
+    heavy = kind == 'warden'
+    hunch = 14.0 if kind == 'thrall' else 4.0 if heavy else 2.0
+    arms_down = 32.0 if heavy else 40.0  # from the A-pose to the sides (the warden's plates stay out)
+
+    def arm_rest(side, extra_out=0.0, forward=0.0, elbow=10.0):
+        sgn = 1 if side == L else -1  # +x is the character's left
+        return {f'DEF-upper_arm{side}': turn((Z, -sgn * (arms_down - extra_out)), (X, -forward)),
+                f'DEF-forearm{side}': turn((X, -elbow))}
+
+    def stance(spine_lean=0.0, sway=0.0, breathe=0.0):
+        p = {'DEF-spine.001': turn((X, hunch * 0.4 + spine_lean * 0.5), (Y, sway * 0.5)),
+             'DEF-spine.003': turn((X, hunch * 0.6 + spine_lean * 0.5 + breathe), (Y, sway * 0.5)),
+             'DEF-spine.005': turn((X, -hunch * 0.5))}  # the head comes back up to look ahead
+        return p
+
+    def legs(phase, stride, knee, lift_knee):
+        out = {}
+        for side, off in ((L, 0.0), (R, 0.5)):
+            s = wave(phase, off)                   # +1: this leg forward
+            swing = stride * s
+            bend = knee * max(0.0, -wave(phase, off + 0.25)) + 4.0  # bends as it passes under, lifting the foot
+            out[f'DEF-thigh{side}'] = turn((X, -swing - lift_knee * max(0.0, wave(phase, off - 0.15))))
+            out[f'DEF-shin{side}'] = turn((X, bend))
+            out[f'DEF-foot{side}'] = turn((X, -bend * 0.4 + swing * 0.3))
+        return out
+
+    def idle(ph):
+        b = wave(ph)
+        p = stance(breathe=1.2 * b, sway=1.0 * wave(ph, 0.25))
+        p.update(arm_rest(L, extra_out=1.5 * b)); p.update(arm_rest(R, extra_out=1.5 * b))
+        if kind == 'marauder':  # its forearm gun held ready, half raised
+            p.update(arm_rest(R, forward=35.0, elbow=55.0))
+        if kind == 'warden':
+            p.update(arm_rest(R, forward=25.0, elbow=40.0)); p.update(arm_rest(L, forward=20.0, elbow=35.0))
+        p['DEF-spine'] = ('move', (0.0, -0.006 * (1 + b), 0.0))
+        return p
+
+    def gait(ph, run):
+        stride = (36 if run else 28) * (0.75 if heavy else 1.0)
+        p = stance(spine_lean=(12 if run else 3) + hunch * 0.2, sway=4 * wave(ph))
+        p.update(legs(ph, stride, 60 if run else 35, 18 if run else 6))
+        swing = (30 if run else 18) * (0.6 if heavy else 1.0)
+        for side, off in ((L, 0.5), (R, 0.0)):  # arms against the legs
+            a = arm_rest(side, forward=swing * wave(ph, off) + (15 if run else 0), elbow=(70 if run else 20))
+            p.update(a)
+        if kind == 'marauder' and not run:
+            p.update(arm_rest(R, forward=40.0, elbow=50.0))
+        bob = abs(wave(ph * 2)) * (0.05 if run else 0.025) * (0.6 if heavy else 1.0)
+        p['DEF-spine'] = ('move', (0.0, bob - (0.03 if run else 0.01), 0.0))
+        return p
+
+    def attack(ph):
+        p = stance(spine_lean=6.0)
+        p.update(arm_rest(L)); p.update(arm_rest(R))
+        if kind == 'thrall':  # a two-handed claw swipe, over and down
+            k = math.sin(math.pi * min(1.0, ph * 1.4))
+            for side in (L, R):
+                p.update(arm_rest(side, forward=-30 + 150 * k, elbow=60 - 40 * k, extra_out=10))
+            p.update(stance(spine_lean=6 + 22 * k))
+        else:  # aim the gun arm and fire: a kick at a third of the way in
+            kick = math.exp(-((ph - 0.33) / 0.06) ** 2)
+            p.update(arm_rest(R, forward=88 - 10 * kick, elbow=5 + 12 * kick, extra_out=-10))
+            if kind == 'warden': p.update(arm_rest(L, forward=60, elbow=40, extra_out=-5))
+            p['DEF-spine.003'] = turn((X, hunch * 0.6 - 4 * kick), (Y, -8))
+        return p
+
+    root = rig.nodes[rig.parent[rig.by_name['DEF-spine']]]['name']  # the armature: every bone hangs off it
+
+    def down(ph):
+        # Flat on its back: the whole armature tips over about the feet, a
+        # little raised so the back rests on the ground, limbs thrown loose.
+        p = {root: turn((X, -84.0)), 'DEF-spine.003': turn((X, -5)), 'DEF-spine.005': turn((X, 15))}
+        p.update(arm_rest(L, extra_out=50, elbow=20)); p.update(arm_rest(R, extra_out=35, elbow=40))
+        p['DEF-thigh.L'] = turn((X, -12)); p['DEF-shin.L'] = turn((X, 20)); p['DEF-thigh.R'] = turn((X, -4))
+        return p, ('move', (0.0, 0.16, 0.0)), root
+
+    return {'idle': (3.0, idle), 'walk': (1.0, lambda ph: gait(ph, False)), 'run': (0.66, lambda ph: gait(ph, True)),
+            'attack': (1.2, attack), 'down': (1.0, None, down)}
+
+
+# --------------------------------------------------------------------------- the drone
+
+def drone(rig):
+    def base(ph, tilt, speed):
+        return {'body': turn((X, tilt + 3 * wave(ph, 0.1))), 'ring': turn((Y, 360 * ph * speed)),
+                'root': ('move', (0.0, 0.05 * wave(ph), 0.0)),
+                'arm.L': turn((Z, 6 * wave(ph, 0.3))), 'arm.R': turn((Z, -6 * wave(ph, 0.3)))}
+
+    def idle(ph): return base(ph, 0, 1)
+    def walk(ph): return base(ph, 10, 2)
+    def run(ph): return base(ph, 20, 3)
+
+    def attack(ph):
+        p = base(ph, 14, 3)
+        k = math.sin(math.pi * min(1.0, ph * 1.6))
+        p['arm.L'] = turn((X, -70 * k), (Z, 20 * k)); p['arm.R'] = turn((X, -70 * k), (Z, -20 * k))
+        p['blade.L'] = turn((X, -40 * k)); p['blade.R'] = turn((X, -40 * k))
+        return p
+
+    def down(ph):
+        return {'body': turn((X, 70), (Z, 25)), 'root': ('move', (0.0, -0.8, 0.0)), 'arm.L': turn((Z, 40)),
+                'arm.R': turn((Z, -40))}
+
+    return {'idle': (2.0, idle), 'walk': (1.0, walk), 'run': (0.8, run), 'attack': (0.9, attack), 'down': (1.0, down)}
+
+
+# --------------------------------------------------------------------------- the scarab
+
+def scarab(rig):
+    """It hovers (Erebus Cradle flies its Scarabs): wing cases open, legs paddling below."""
+    legs = [('1', 0.0), ('2', 0.33), ('3', 0.66)]
+
+    def base(ph, rate, lean):
+        p = {'body': turn((X, lean + 2 * wave(ph * rate))), 'root': ('move', (0.0, 0.04 * wave(ph * rate), 0.0)),
+             'case.L': turn((Z, 38 + 4 * wave(ph * rate * 4)), (X, -8)), 'case.R': turn((Z, -38 - 4 * wave(ph * rate * 4)), (X, -8))}
+        for n, off in legs:
+            for side, sgn in (('.L', 1), ('.R', -1)):
+                s = wave(ph * rate, off + (0.5 if side == '.R' else 0.0))
+                p[f'thigh{n}{side}'] = turn((Y, sgn * 14 * s), (Z, sgn * 22))  # tucked up, paddling
+                p[f'shin{n}{side}'] = turn((Z, sgn * (30 + 10 * s)))
+        p['jaw.L'] = turn((Y, 6 * wave(ph * rate * 2))); p['jaw.R'] = turn((Y, -6 * wave(ph * rate * 2)))
+        return p
+
+    def attack(ph):
+        p = base(ph, 2, 18)
+        k = math.sin(math.pi * min(1.0, ph * 2.0))
+        p['head'] = turn((X, 20 * k)); p['jaw.L'] = turn((Y, 35 - 50 * k)); p['jaw.R'] = turn((Y, -35 + 50 * k))
+        return p
+
+    def down(ph):
+        p = {'body': turn((Z, 170)), 'root': ('move', (0.0, -0.1, 0.0)), 'case.L': turn((Z, 5)), 'case.R': turn((Z, -5))}
+        for n, _ in legs:
+            for side, sgn in (('.L', 1), ('.R', -1)):
+                p[f'thigh{n}{side}'] = turn((Z, sgn * 45)); p[f'shin{n}{side}'] = turn((Z, sgn * 70))
+        return p
+
+    return {'idle': (1.2, lambda ph: base(ph, 1, 0)), 'walk': (0.6, lambda ph: base(ph, 1, 8)),
+            'run': (0.4, lambda ph: base(ph, 1, 15)), 'attack': (0.7, attack), 'down': (1.0, down)}
+
+
+def main():
+    kind, body, out = sys.argv[1], sys.argv[2], sys.argv[3]
+    os.makedirs(out, exist_ok=True)
+    rig = Rig(body)
+    if kind == 'drone': clips = drone(rig)
+    elif kind == 'scarab': clips = scarab(rig)
+    else: clips = humanoid(rig, kind)
+    for name, spec in clips.items():
+        if len(spec) == 3:  # humanoid down: (seconds, None, fn -> (pose, lie, node lie moves))
+            seconds, _, fn = spec
+            c = Clip(rig, seconds).pose(lambda ph, fn=fn: dict(fn(ph)[0]))
+            _, lie, who = fn(0.0)
+            i = rig.by_name[who]
+            c.trans[i] = [rig.rest_t[i] + rig.to_parent(i, lie[1])] * len(c.times)
+        else:
+            seconds, fn = spec
+            c = Clip(rig, seconds).pose(fn)
+        c.write(os.path.join(out, name + '.glb'))
+    print(out, sorted(os.listdir(out)))
+
+
+if __name__ == '__main__':
+    main()

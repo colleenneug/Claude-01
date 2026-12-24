@@ -647,7 +647,8 @@ void MissionScene::updateCharacters(f32 dt) {
     hostileRigs_[i].attach(*character);
     const f32 speed = glm::length(glm::vec2(h.vel.x, h.vel.z));
     const bool dying = h.state == erebus::HostileState::Dying;
-    hostileRigs_[i].update(dt, motionFor(speed, dying), speed);
+    const bool attacking = h.state == erebus::HostileState::Attack || h.lunging();
+    hostileRigs_[i].update(dt, dying ? Motion::Down : attacking ? Motion::Attack : motionFor(speed, false), speed);
   }
 }
 
@@ -662,7 +663,9 @@ void MissionScene::extractCharacters(render::FrameData& frame, f32 alpha) const 
       appendHostile(frame.meshes, viewModel_, h);
       continue;
     }
-    hostileRigs_[i].extract(frame, h.pos, turnForHostile(h.yaw), h.type->height * (h.isBoss ? h.bossScale : 1.0f));
+    // Lifted as the boxes are (a dive, a drop off a ship, up out of the marsh).
+    hostileRigs_[i].extract(frame, h.pos + glm::vec3(0.0f, h.lift, 0.0f), turnForHostile(h.yaw),
+                            h.type->height * (h.isBoss ? h.bossScale : 1.0f));
   }
   for (usize i = 0; i < world_->operatives().size(); ++i) {
     // Ourselves only in PHASE STEP's third person, and only once the view

@@ -55,11 +55,6 @@ Result<std::unique_ptr<ErebusGame>> ErebusGame::create(render::Renderer& rendere
   if (!content) return tl::unexpected(std::move(content.error()));
   for (const erebus::ContentWarning& w : content->warnings()) log::warn(Category::Game, "{}:{}: {}", w.file, w.line, w.message);
   game->content_ = std::make_shared<const erebus::ContentLibrary>(std::move(*content));
-  // assets/models/characters next to assets/erebus. LOW graphics (a built-in
-  // GPU) halves big textures as they load.
-  game->characters_ = std::make_unique<CharacterModels>(renderer, jobs,
-                                                        desc.contentRoot.parent_path() / "models" / "characters",
-                                                        quality() == Quality::Low ? 1024u : 0u);
 
   std::error_code ec;
   std::filesystem::create_directories(desc.saveFolder, ec);
@@ -85,6 +80,15 @@ Result<std::unique_ptr<ErebusGame>> ErebusGame::create(render::Renderer& rendere
   if (!desc.qualityGiven && playerSettings().graphics) quality() = static_cast<Quality>(std::min<u8>(*playerSettings().graphics, 2));
   game->lastQuality_ = static_cast<u8>(quality());
   if (sound != nullptr) sound->setMasterVolume(playerSettings().volume);
+  // The people and Cybers as 3D models (assets/models/characters next to
+  // assets/erebus). LOW graphics (a built-in GPU) halves big textures as
+  // they load; MODEL DETAIL LIGHT draws each one's lighter copy.
+  const bool lightModels = playerSettings().models.value_or(desc.integratedGpu ? erebus::ModelDetail::Light
+                                                                                : erebus::ModelDetail::Full) ==
+                           erebus::ModelDetail::Light;
+  game->characters_ = std::make_unique<CharacterModels>(renderer, jobs,
+                                                        desc.contentRoot.parent_path() / "models" / "characters",
+                                                        quality() == Quality::Low ? 1024u : 0u, lightModels);
   if (Status s = game->previewMeshes_.create(renderer); s) game->previewReady_ = true;
   else log::warn(Category::Game, "no character preview: {}", s.error().message);
   if (auto pedestal = renderer.createMesh(render::cylinder(0.5f, 0.5f, 1.0f, 48), "character preview pedestal")) {

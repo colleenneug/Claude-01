@@ -6,6 +6,8 @@
 //
 //  WHERE THE FILES GO: one folder per character,
 //      assets/models/characters/<id>/body.glb   the rigged model (required)
+//      assets/models/characters/<id>/body_light.glb  a lighter copy (optional):
+//                                               MODEL DETAIL LIGHT draws it
 //      assets/models/characters/<id>/<clip>.glb  one animation each:
 //                                               idle, walk, run, down, ...
 //  A clip file holds the same skeleton (node names) as the body; its mesh,
@@ -51,7 +53,8 @@ struct Character {
   std::string id;
   const engine::Model* body = nullptr;
   std::vector<std::pair<std::string, const engine::AnimationClip*>> clips;  // by file name: "idle", "walk", ...
-  f32 height = 1.8f;  // the body's own height (metres, standing), from its bounds
+  f32 height = 1.8f;  // the body's own size (metres): its height standing, or its length for a body longer
+                      // than it is tall (the Scarab), so the game's size for it is its longest way
   f32 ground = 0.0f;  // the body's lowest point: lifted by this so its feet touch the ground
 };
 
@@ -59,7 +62,9 @@ class CharacterModels {
  public:
   // `root`: the folder holding one folder per character. `maxTextureSize`:
   // 0 keeps textures as made.
-  CharacterModels(render::Renderer& renderer, JobSystem& jobs, std::filesystem::path root, u32 maxTextureSize);
+  // `light`: body_light.glb where a character has one (the setting's LIGHT).
+  CharacterModels(render::Renderer& renderer, JobSystem& jobs, std::filesystem::path root, u32 maxTextureSize,
+                  bool light = false);
   ~CharacterModels();  // unloads every model (before the renderer goes)
   CharacterModels(const CharacterModels&) = delete;
   CharacterModels& operator=(const CharacterModels&) = delete;
@@ -85,12 +90,13 @@ class CharacterModels {
   void finish(Entry& entry);
 
   std::filesystem::path root_;
+  bool light_ = false;  // body_light.glb where there is one
   engine::AssetManager assets_;
   std::map<std::string, Entry, std::less<>> entries_;
 };
 
 // What a figure is doing, for its clip.
-enum class Motion : u8 { Idle, Walk, Run, Down };
+enum class Motion : u8 { Idle, Walk, Run, Down, Attack };
 
 // One figure's animation: which clip plays, crossfades between them, and
 // where the posed body is drawn.

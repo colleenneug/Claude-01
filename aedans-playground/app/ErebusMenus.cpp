@@ -306,7 +306,7 @@ void ErebusGame::drawSettingsPage(render::OverlayList& overlay, glm::vec2 screen
                              : v,
                 {valueX, y + 7.0f}, 2.0f, sel ? kBright : kDim);
       if (row.kind == K::Models) {
-        hud::text(overlay, "FOR THE NEW 3D MODELS", {left + width - hud::textWidth("FOR THE NEW 3D MODELS", 1.5f) - 12.0f, y + 9.0f},
+        hud::text(overlay, "CHANGES AT THE NEXT START", {left + width - hud::textWidth("CHANGES AT THE NEXT START", 1.5f) - 12.0f, y + 9.0f},
                   1.5f, kDim);
       }
     }
