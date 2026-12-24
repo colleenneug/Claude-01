@@ -404,7 +404,7 @@ HOUSE = dict(dust=0.0, grime=.60, wear=-.022, steel=((.060, .064, .074), (.118, 
 def maker_materials(S, **colours):
     """Every role a gun part can have, in this maker's paint."""
     m = soldier_materials(**{**HOUSE, **colours, **S.colours})
-    m.update(steel=m["brass"], panel=m["enamel"], panel2=m["blue"], grip=m["third"], inlay=m["dark"], mag=m["gun"])
+    m.update(steel=m["brass"], panel=m["enamel"], panel2=m["blue"], grip=m["third"], inlay=m["dark"], mag=m["gun"], rocket=m["enamel"])
     return m
 
 
