@@ -38,18 +38,19 @@ def sofa(M, S):
     zc = SEAT + .165 + .20
     cushion(M, lean_back(-(w + .006), SF - .135, zc + .010, 17), w + .01, .43, .165, "blue_", .42, PIPE, 31, ((0, -.02, .15, .030),), .0065, 24)
     cushion(M, lean_back(.035, SF - .085, zc - .010, 26, 9, -15), w + .01, .43, .165, "blue_", .42, PIPE, 32, ((.05, .04, .13, .026),), .0065, 24)
-    cushion(M, lean_back(.900, SF + SD / 2 + .245, .190, 38, -24, 10), w + .01, .43, .165, "blue_", .42, PIPE, 33, ((-.04, .0, .13, .024),), .0065, 24)
+    on_floor = cushion(M, lean_back(.900, SF + SD / 2 + .270, .258, 38, -24, 10), w + .01, .43, .165, "blue_", .42, PIPE, 33, ((-.04, .0, .13, .024),), .0065, 24)
     # scatter cushions
     cushion(M, lean_back(-.735, SF + .040, zc - .020, 28, -30, 14), .41, .41, .140, "mustard", .0, ("mustard", .0030), 41, ((0, .02, .10, .020),), .0060, 23)
-    cushion(M, place((.18, .44, .052), 33, 3, 0), .41, .41, .135, "stripe1", .0, ("stripe1", .0030), 42, ((.02, .0, .10, .024),), .0060, 23)
-    return seats
+    under = cushion(M, place((.18, .44, .056), 33, 3, 0), .41, .41, .135, "stripe1", .0, ("stripe1", .0030), 42, ((.02, .0, .10, .024),), .0060, 23)
+    return [*seats, on_floor, under]
 
 
 def throw(M, seats):
     """Knitted throw: dropped over the seat and the right arm until half of it lies on the floor."""
     P, F, flat = crumpled(1.25, 1.62, 42, 54, (.40, SF + .50), (.88, .90), SEAT + .32, 9, .060, 16)
     arm = solid_box(SW / 2 - .0925, SF, .32, .20, SD, .65)
-    P = drop_cloth(P, F, [*seats, arm, solid_box(0, SF, .21, SW - .37, SD - .08, .19), solid_box(.18, .44, .05, .34, .34, .10, 33), solid_box(.900, SF + SD / 2 + .26, .15, .50, .22, .30, -24)], 80, stiff=3.0, weight=.6, gap=.011, floor=0.0, seed=9, grip=9.0)
+    P = drop_cloth(P, F, [*seats, arm, solid_box(0, SF, .21, SW - .37, SD - .08, .19)], 80, stiff=3.0, weight=.6, gap=.011, floor=0.0, seed=9, grip=9.0)
+    P, F, flat = finer(P, F, flat)
     V = P
     lim = lambda v: abs((flat[v][1] / 1.62) % .125 - .0625) > .043
     a = [f for f in F if lim(f[0])]
@@ -57,11 +58,11 @@ def throw(M, seats):
     for part, mat in ((a, "wool"), (b, "wool2")):
         use = sorted({k for f in part for k in f})
         ix = {k: i for i, k in enumerate(use)}
-        cloth_part(M, [V[k] for k in use], [tuple(ix[k] for k in f) for f in part], [flat[k] for k in use], mat, .0085)
+        cloth_part(M, [V[k] for k in use], [tuple(ix[k] for k in f) for f in part], [flat[k] for k in use], mat, .0060)
     g = np.random.default_rng(2)
     for e in (-.81, .81):                                                     # fringe
         row = sorted((flat[k][0], k) for k in range(len(V)) if abs(flat[k][1] - e) < 1e-4)
-        inner = {round(flat[k][0], 4): k for k in range(len(V)) if abs(abs(flat[k][1]) - (.81 - 1.62 / 78)) < 2e-3 and flat[k][1] * e > 0}
+        inner = {round(flat[k][0], 4): k for k in range(len(V)) if .004 < .81 - abs(flat[k][1]) < .022 and flat[k][1] * e > 0}
         for u, k in row[::2]:
             p = np.array(V[k])
             n_ = inner.get(round(u, 4))

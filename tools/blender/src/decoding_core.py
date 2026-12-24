@@ -23,7 +23,7 @@ def canister(M, S):
     # fins: seven thin discs round the lower body
     for i in range(7):
         z = .0615 + .0085 * i
-        T([(.052, z), (.0755, z + .0004), (.0765, z + .0014), (.0765, z + .0024), (.0755, z + .0034), (.052, z + .0038)], "machined", 56, caps=(False, False))
+        T([(.052, z), (.0755, z + .0004), (.0765, z + .0014), (.0765, z + .0024), (.0755, z + .0034), (.052, z + .0038)], "black_", 56, caps=(False, False))
     T([(.0535, .058), (.0535, .124)], "dark", 40, caps=(False, False))
     for u in (45, 135, 225, 315):                                             # tie rods through the fins
         turnpart(M, [(.0032, 0), (.0032, .066)], B.at(.0580, u, .0050), Z_, "steel", 10, caps=(False, False))
@@ -178,8 +178,10 @@ def build_decoding_core():
     NATURE["gemv"] = gemv
     NATURE["scope"] = lambda G: lambda N: dict(color=(.012, .010, .016), metal=0.0, rough=.14, height=0.0, emit=N.mix(_Ch(N).glow, (.004, .001, .010), (.62, .25, 1.0)), power=5.0, round=0)
     paints = {"redc": ((.42, .035, .028), (.32, .025, .020)), "black_": ((.030, .031, .034), (.020, .021, .023))}
-    return build_place("Decoding Core", .235, {"decoder_all": lambda M, S: (canister(M, S), gem(M, S), fittings(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("crystal", RT, (0, 0, Z0 + .02), (0, 0, Z1 - .02))], res=1700, glass=((.08, .07, .12), .14), use=("machined", "goldb", "gemv", "scope"), paints=paints,
-                       lamps_={"violetl": VIOLET, "greenl": (.10, 1.0, .25), "deadl": (.02, .02, .02)}, glow=VIOLET, paint=((.245, .270, .285), (.185, .205, .218)), mark=(.72, .73, .72), accent=((.600, .380, .030), (.480, .290, .022)), wear=.004, dusty=.12, grime=.7)
+    R = build_place("Decoding Core", .235, {"decoder_all": lambda M, S: (canister(M, S), gem(M, S), fittings(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("crystal", RT, (0, 0, Z0 + .02), (0, 0, Z1 - .02))], res=1700, glass=((.08, .07, .12), .14), use=("machined", "goldb", "gemv", "scope"), paints=paints,
+                    lamps_={"violetl": VIOLET, "greenl": (.10, 1.0, .25), "deadl": (.02, .02, .02)}, glow=VIOLET, paint=((.245, .270, .285), (.185, .205, .218)), mark=(.72, .73, .72), accent=((.600, .380, .030), (.480, .290, .022)), wear=.004, dusty=.12, grime=.7)
+    R["power"] = {"decoder_all": 2.1}
+    return R
 
 
 if __name__ == "__main__":

@@ -134,7 +134,10 @@ def sheet(M, kind, x, f, yaw, z, curl, seed):
     def h(u, v):
         e = max(0, (-v + .22) / .72) ** 2                                      # lifts toward the free end
         c = max(0, u * (1 if curl > 0 else -1) - .10) ** 2 * abs(curl) * max(0, .5 - v) ** 1.5
-        return z + .0060 * e * (1 + .5 * math.sin(u * 5 + ph[0])) + c + .0007 * math.sin(v * 17 + ph[1]) * (.5 - v) * math.cos(u * 6 + ph[2])
+        k = z + .0060 * e * (1 + .5 * math.sin(u * 5 + ph[0])) + c + .0007 * math.sin(v * 17 + ph[1]) * (.5 - v) * math.cos(u * 6 + ph[2])
+        px, pf = q(u * w, -v * l, 0)[:2]                                       # the elastic band holds the sheets down where it crosses them
+        band = max(z + .0004, float(np.interp(abs(px), (TW / 2 - .010, TW / 2 + .010, BW / 2), (.019, .0125, .0050))) - .0026 + (z - .0064)) + .42 * max(0, abs(pf - .078) - .010)
+        return min(k, band) if k > band else k
     P = lambda a, b: g3(*q(a / K, -b / K, h(a / K / w, b / K / l)))
 
     class Skin:
@@ -273,9 +276,11 @@ def build_dock_manifest():
     for k, c, r in (("pinew", (.52, .34, .17), .75), ("eraser", (.50, .16, .15), .85), ("string", (.52, .46, .34), .92), ("elastic", (.022, .024, .030), .80)):
         NATURE[k] = lambda G, c=c, r=r: lambda N: dict(color=N.mix(N.noise(90, 4), c, tuple(q * .66 for q in c)), rough=r, metal=0.0, height=N.mul(N.noise(400, 2), .0003), round=0)
     paints = {"case_": ((.520, .175, .020), (.380, .125, .016)), "black_": ((.012, .013, .015), (.008, .009, .010)), "red_": ((.42, .035, .028), (.32, .025, .020))}
-    return build_place("Dock Manifest", .205, {"manifest_all": lambda M, S: (clipboard(M, S), tablet(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .03)), ("tablet", RT, (TX, TF, ZT), (TX, TF, ZT + .03))],
-                       res=1700, glass=((.62, .72, .74), .22), use=("screen", "paper", "hardb", "pinew", "eraser", "string", "elastic"), paints=paints, lamps_={"amberl": (1.0, .42, .06)}, screen=((.05, .55, .78), (1.0, .36, .06)),
-                       paper=((.66, .62, .51), (.53, .49, .38)), accent=((.10, .24, .42), (.08, .19, .33)), mark=(.70, .70, .66), wear=.0022, dusty=.06, grime=.8)
+    R = build_place("Dock Manifest", .205, {"manifest_all": lambda M, S: (clipboard(M, S), tablet(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .03)), ("tablet", RT, (TX, TF, ZT), (TX, TF, ZT + .03))],
+                    res=1700, glass=((.62, .72, .74), .22), use=("screen", "paper", "hardb", "pinew", "eraser", "string", "elastic"), paints=paints, lamps_={"amberl": (1.0, .42, .06)}, screen=((.05, .55, .78), (1.0, .36, .06)),
+                    paper=((.66, .62, .51), (.53, .49, .38)), accent=((.10, .24, .42), (.08, .19, .33)), mark=(.70, .70, .66), wear=.0022, dusty=.06, grime=.8)
+    R["power"] = {"manifest_all": 1.3}
+    return R
 
 
 if __name__ == "__main__":

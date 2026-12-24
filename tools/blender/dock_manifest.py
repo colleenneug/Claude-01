@@ -6076,22 +6076,53 @@ def sheet_grid(w, l, nx, ny, keep=None):
 def cloth_part(M, pts, faces, flat, mat, th=.004, bone=RT):
     """Settled cloth with thickness: outside, inside and hems. flat: each point's place on the uncut cloth."""
     P = np.array([g3(*p) for p in pts])
-    N = np.zeros_like(P)
-    for f in faces:
-        n = np.cross(P[f[2]] - P[f[0]], P[f[3]] - P[f[1]])
-        for v in f:
-            N[v] += n
-    N /= np.linalg.norm(N, axis=1)[:, None] + 1e-12
     n = len(P)
-    V = np.vstack([P + N * th * K / 2, P - N * th * K / 2])
+    E = np.array(sorted({(min(a, b), max(a, b)) for f in faces for a, b in zip(f, f[1:] + f[:1])}))
+    A, B = np.concatenate([E[:, 0], E[:, 1]]), np.concatenate([E[:, 1], E[:, 0]])
+    hem = {}
+    for f in faces:
+        for a, b in zip(f, f[1:] + f[:1]):
+            hem[(min(a, b), max(a, b))] = hem.get((min(a, b), max(a, b)), 0) + 1
+    rim = np.zeros(n, bool)
+    rim[[v for e, c in hem.items() if c == 1 for v in e]] = True
+    count = np.bincount(A, minlength=n)[:, None] + 1e-9
+
+    def out_():
+        N = np.zeros_like(P)
+        for f in faces:
+            m = np.cross(P[f[2]] - P[f[0]], P[f[3]] - P[f[1]])
+            for v in f:
+                N[v] += m
+        return N / (np.linalg.norm(N, axis=1)[:, None] + 1e-12)
+
+    def room(N):                                                              # how thick the cloth may be before its two sides cross in a tight fold
+        e = P[B] - P[A]
+        k = np.abs(np.einsum("ij,ij->i", N[B] - N[A], e)) / (np.einsum("ij,ij->i", e, e) + 1e-12)
+        t = np.full(n, th * K / 2)
+        np.minimum.at(t, A, .55 / (k + 1e-9))
+        return t
+    for _ in range(16):                                                       # ease the sharpest creases
+        t = room(out_())
+        k = (np.clip(1.8 - t / (th * K / 2) * 1.8, 0, 1) * .55)[:, None] * ~rim[:, None]
+        mean = np.zeros_like(P)
+        np.add.at(mean, A, P[B])
+        P = P + (mean / count - P) * k
+    N = out_()
+    t = room(N)
+    for _ in range(3):
+        m = t.copy()
+        np.minimum.at(m, A, t[B] * 1.35)
+        t = m
+    V = np.vstack([P + N * t[:, None], P - N * t[:, None]])
     F, U = [], []
     q = lambda v, o: (flat[v][0] * K + o, flat[v][1] * K)
     edge = {}
     for f in faces:
         F.append(list(f))
         U.append([q(v, 0) for v in f])
-        F.append([v + n for v in reversed(f)])
-        U.append([q(v, 30) for v in reversed(f)])
+        k = (f[0], *f[:0:-1])                                                  # the same diagonal as in front: otherwise the back comes through in the folds
+        F.append([v + n for v in k])
+        U.append([q(v, 30) for v in k])
         for a, b in zip(f, f[1:] + f[:1]):
             edge[(a, b)] = edge.get((a, b), 0) + 1
     for a, b in edge:
@@ -7706,7 +7737,10 @@ def sheet(M, kind, x, f, yaw, z, curl, seed):
     def h(u, v):
         e = max(0, (-v + .22) / .72) ** 2                                      # lifts toward the free end
         c = max(0, u * (1 if curl > 0 else -1) - .10) ** 2 * abs(curl) * max(0, .5 - v) ** 1.5
-        return z + .0060 * e * (1 + .5 * math.sin(u * 5 + ph[0])) + c + .0007 * math.sin(v * 17 + ph[1]) * (.5 - v) * math.cos(u * 6 + ph[2])
+        k = z + .0060 * e * (1 + .5 * math.sin(u * 5 + ph[0])) + c + .0007 * math.sin(v * 17 + ph[1]) * (.5 - v) * math.cos(u * 6 + ph[2])
+        px, pf = q(u * w, -v * l, 0)[:2]                                       # the elastic band holds the sheets down where it crosses them
+        band = max(z + .0004, float(np.interp(abs(px), (TW / 2 - .010, TW / 2 + .010, BW / 2), (.019, .0125, .0050))) - .0026 + (z - .0064)) + .42 * max(0, abs(pf - .078) - .010)
+        return min(k, band) if k > band else k
     P = lambda a, b: g3(*q(a / K, -b / K, h(a / K / w, b / K / l)))
 
     class Skin:
@@ -7845,9 +7879,11 @@ def build_dock_manifest():
     for k, c, r in (("pinew", (.52, .34, .17), .75), ("eraser", (.50, .16, .15), .85), ("string", (.52, .46, .34), .92), ("elastic", (.022, .024, .030), .80)):
         NATURE[k] = lambda G, c=c, r=r: lambda N: dict(color=N.mix(N.noise(90, 4), c, tuple(q * .66 for q in c)), rough=r, metal=0.0, height=N.mul(N.noise(400, 2), .0003), round=0)
     paints = {"case_": ((.520, .175, .020), (.380, .125, .016)), "black_": ((.012, .013, .015), (.008, .009, .010)), "red_": ((.42, .035, .028), (.32, .025, .020))}
-    return build_place("Dock Manifest", .205, {"manifest_all": lambda M, S: (clipboard(M, S), tablet(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .03)), ("tablet", RT, (TX, TF, ZT), (TX, TF, ZT + .03))],
-                       res=1700, glass=((.62, .72, .74), .22), use=("screen", "paper", "hardb", "pinew", "eraser", "string", "elastic"), paints=paints, lamps_={"amberl": (1.0, .42, .06)}, screen=((.05, .55, .78), (1.0, .36, .06)),
-                       paper=((.66, .62, .51), (.53, .49, .38)), accent=((.10, .24, .42), (.08, .19, .33)), mark=(.70, .70, .66), wear=.0022, dusty=.06, grime=.8)
+    R = build_place("Dock Manifest", .205, {"manifest_all": lambda M, S: (clipboard(M, S), tablet(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .03)), ("tablet", RT, (TX, TF, ZT), (TX, TF, ZT + .03))],
+                    res=1700, glass=((.62, .72, .74), .22), use=("screen", "paper", "hardb", "pinew", "eraser", "string", "elastic"), paints=paints, lamps_={"amberl": (1.0, .42, .06)}, screen=((.05, .55, .78), (1.0, .36, .06)),
+                    paper=((.66, .62, .51), (.53, .49, .38)), accent=((.10, .24, .42), (.08, .19, .33)), mark=(.70, .70, .66), wear=.0022, dusty=.06, grime=.8)
+    R["power"] = {"manifest_all": 1.3}
+    return R
 
 
 if __name__ == "__main__":

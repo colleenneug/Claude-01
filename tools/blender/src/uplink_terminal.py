@@ -198,10 +198,12 @@ def dish(M, S):
 
 def build_uplink_terminal():
     paints = {"yellow_": ((.62, .37, .025), (.50, .285, .020)), "red_": ((.42, .035, .028), (.32, .025, .020)), "white_": ((.58, .585, .56), (.47, .475, .455)), "keys": ((.050, .053, .058), (.034, .036, .040))}
-    return build_place("Uplink Terminal", .58, {"uplink_all": lambda M, S: (tripod(M, S), console(M, S), lid(M, S), dish(M, S))},
-                       [(RT, None, (0, 0, 0), (0, 0, .2)), ("screen", RT, (0, -BD / 2 + .022, ZT + .008), (0, -BD / 2 - .05, ZT + .20)), ("turn", RT, (MX, MF, .800), (MX, MF, MZ - .005)), ("tilt", "turn", (MX, MF, MZ), (MX + .05, MF + .09, MZ + .08))],
-                       res=1700, use=("screen",), paints=paints, lamps_={"cyanl": (.06, .72, 1.0), "amberl": (1.0, .42, .06), "deadl": (.02, .024, .028)}, paint=((.215, .235, .190), (.155, .172, .138)), second=((.075, .085, .092), (.050, .058, .064)),
-                       mark=(.66, .67, .62), accent=((.620, .370, .025), (.500, .285, .020)), wear=.004, dusty=.16, grime=.7)
+    R = build_place("Uplink Terminal", .58, {"uplink_all": lambda M, S: (tripod(M, S), console(M, S), lid(M, S), dish(M, S))},
+                    [(RT, None, (0, 0, 0), (0, 0, .2)), ("screen", RT, (0, -BD / 2 + .022, ZT + .008), (0, -BD / 2 - .05, ZT + .20)), ("turn", RT, (MX, MF, .800), (MX, MF, MZ - .005)), ("tilt", "turn", (MX, MF, MZ), (MX + .05, MF + .09, MZ + .08))],
+                    res=1700, use=("screen",), paints=paints, lamps_={"cyanl": (.06, .72, 1.0), "amberl": (1.0, .42, .06), "deadl": (.02, .024, .028)}, paint=((.215, .235, .190), (.155, .172, .138)), second=((.075, .085, .092), (.050, .058, .064)),
+                    mark=(.66, .67, .62), accent=((.620, .370, .025), (.500, .285, .020)), wear=.004, dusty=.16, grime=.7)
+    R["power"] = {"uplink_all": 1.6}
+    return R
 
 
 if __name__ == "__main__":

@@ -6076,22 +6076,53 @@ def sheet_grid(w, l, nx, ny, keep=None):
 def cloth_part(M, pts, faces, flat, mat, th=.004, bone=RT):
     """Settled cloth with thickness: outside, inside and hems. flat: each point's place on the uncut cloth."""
     P = np.array([g3(*p) for p in pts])
-    N = np.zeros_like(P)
-    for f in faces:
-        n = np.cross(P[f[2]] - P[f[0]], P[f[3]] - P[f[1]])
-        for v in f:
-            N[v] += n
-    N /= np.linalg.norm(N, axis=1)[:, None] + 1e-12
     n = len(P)
-    V = np.vstack([P + N * th * K / 2, P - N * th * K / 2])
+    E = np.array(sorted({(min(a, b), max(a, b)) for f in faces for a, b in zip(f, f[1:] + f[:1])}))
+    A, B = np.concatenate([E[:, 0], E[:, 1]]), np.concatenate([E[:, 1], E[:, 0]])
+    hem = {}
+    for f in faces:
+        for a, b in zip(f, f[1:] + f[:1]):
+            hem[(min(a, b), max(a, b))] = hem.get((min(a, b), max(a, b)), 0) + 1
+    rim = np.zeros(n, bool)
+    rim[[v for e, c in hem.items() if c == 1 for v in e]] = True
+    count = np.bincount(A, minlength=n)[:, None] + 1e-9
+
+    def out_():
+        N = np.zeros_like(P)
+        for f in faces:
+            m = np.cross(P[f[2]] - P[f[0]], P[f[3]] - P[f[1]])
+            for v in f:
+                N[v] += m
+        return N / (np.linalg.norm(N, axis=1)[:, None] + 1e-12)
+
+    def room(N):                                                              # how thick the cloth may be before its two sides cross in a tight fold
+        e = P[B] - P[A]
+        k = np.abs(np.einsum("ij,ij->i", N[B] - N[A], e)) / (np.einsum("ij,ij->i", e, e) + 1e-12)
+        t = np.full(n, th * K / 2)
+        np.minimum.at(t, A, .55 / (k + 1e-9))
+        return t
+    for _ in range(16):                                                       # ease the sharpest creases
+        t = room(out_())
+        k = (np.clip(1.8 - t / (th * K / 2) * 1.8, 0, 1) * .55)[:, None] * ~rim[:, None]
+        mean = np.zeros_like(P)
+        np.add.at(mean, A, P[B])
+        P = P + (mean / count - P) * k
+    N = out_()
+    t = room(N)
+    for _ in range(3):
+        m = t.copy()
+        np.minimum.at(m, A, t[B] * 1.35)
+        t = m
+    V = np.vstack([P + N * t[:, None], P - N * t[:, None]])
     F, U = [], []
     q = lambda v, o: (flat[v][0] * K + o, flat[v][1] * K)
     edge = {}
     for f in faces:
         F.append(list(f))
         U.append([q(v, 0) for v in f])
-        F.append([v + n for v in reversed(f)])
-        U.append([q(v, 30) for v in reversed(f)])
+        k = (f[0], *f[:0:-1])                                                  # the same diagonal as in front: otherwise the back comes through in the folds
+        F.append([v + n for v in k])
+        U.append([q(v, 30) for v in k])
         for a, b in zip(f, f[1:] + f[:1]):
             edge[(a, b)] = edge.get((a, b), 0) + 1
     for a, b in edge:
@@ -7595,7 +7626,7 @@ def canister(M, S):
     # fins: seven thin discs round the lower body
     for i in range(7):
         z = .0615 + .0085 * i
-        T([(.052, z), (.0755, z + .0004), (.0765, z + .0014), (.0765, z + .0024), (.0755, z + .0034), (.052, z + .0038)], "machined", 56, caps=(False, False))
+        T([(.052, z), (.0755, z + .0004), (.0765, z + .0014), (.0765, z + .0024), (.0755, z + .0034), (.052, z + .0038)], "black_", 56, caps=(False, False))
     T([(.0535, .058), (.0535, .124)], "dark", 40, caps=(False, False))
     for u in (45, 135, 225, 315):                                             # tie rods through the fins
         turnpart(M, [(.0032, 0), (.0032, .066)], B.at(.0580, u, .0050), Z_, "steel", 10, caps=(False, False))
@@ -7750,8 +7781,10 @@ def build_decoding_core():
     NATURE["gemv"] = gemv
     NATURE["scope"] = lambda G: lambda N: dict(color=(.012, .010, .016), metal=0.0, rough=.14, height=0.0, emit=N.mix(_Ch(N).glow, (.004, .001, .010), (.62, .25, 1.0)), power=5.0, round=0)
     paints = {"redc": ((.42, .035, .028), (.32, .025, .020)), "black_": ((.030, .031, .034), (.020, .021, .023))}
-    return build_place("Decoding Core", .235, {"decoder_all": lambda M, S: (canister(M, S), gem(M, S), fittings(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("crystal", RT, (0, 0, Z0 + .02), (0, 0, Z1 - .02))], res=1700, glass=((.08, .07, .12), .14), use=("machined", "goldb", "gemv", "scope"), paints=paints,
-                       lamps_={"violetl": VIOLET, "greenl": (.10, 1.0, .25), "deadl": (.02, .02, .02)}, glow=VIOLET, paint=((.245, .270, .285), (.185, .205, .218)), mark=(.72, .73, .72), accent=((.600, .380, .030), (.480, .290, .022)), wear=.004, dusty=.12, grime=.7)
+    R = build_place("Decoding Core", .235, {"decoder_all": lambda M, S: (canister(M, S), gem(M, S), fittings(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .1)), ("crystal", RT, (0, 0, Z0 + .02), (0, 0, Z1 - .02))], res=1700, glass=((.08, .07, .12), .14), use=("machined", "goldb", "gemv", "scope"), paints=paints,
+                    lamps_={"violetl": VIOLET, "greenl": (.10, 1.0, .25), "deadl": (.02, .02, .02)}, glow=VIOLET, paint=((.245, .270, .285), (.185, .205, .218)), mark=(.72, .73, .72), accent=((.600, .380, .030), (.480, .290, .022)), wear=.004, dusty=.12, grime=.7)
+    R["power"] = {"decoder_all": 2.1}
+    return R
 
 
 if __name__ == "__main__":

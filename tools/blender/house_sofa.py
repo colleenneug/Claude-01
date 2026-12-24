@@ -6076,22 +6076,53 @@ def sheet_grid(w, l, nx, ny, keep=None):
 def cloth_part(M, pts, faces, flat, mat, th=.004, bone=RT):
     """Settled cloth with thickness: outside, inside and hems. flat: each point's place on the uncut cloth."""
     P = np.array([g3(*p) for p in pts])
-    N = np.zeros_like(P)
-    for f in faces:
-        n = np.cross(P[f[2]] - P[f[0]], P[f[3]] - P[f[1]])
-        for v in f:
-            N[v] += n
-    N /= np.linalg.norm(N, axis=1)[:, None] + 1e-12
     n = len(P)
-    V = np.vstack([P + N * th * K / 2, P - N * th * K / 2])
+    E = np.array(sorted({(min(a, b), max(a, b)) for f in faces for a, b in zip(f, f[1:] + f[:1])}))
+    A, B = np.concatenate([E[:, 0], E[:, 1]]), np.concatenate([E[:, 1], E[:, 0]])
+    hem = {}
+    for f in faces:
+        for a, b in zip(f, f[1:] + f[:1]):
+            hem[(min(a, b), max(a, b))] = hem.get((min(a, b), max(a, b)), 0) + 1
+    rim = np.zeros(n, bool)
+    rim[[v for e, c in hem.items() if c == 1 for v in e]] = True
+    count = np.bincount(A, minlength=n)[:, None] + 1e-9
+
+    def out_():
+        N = np.zeros_like(P)
+        for f in faces:
+            m = np.cross(P[f[2]] - P[f[0]], P[f[3]] - P[f[1]])
+            for v in f:
+                N[v] += m
+        return N / (np.linalg.norm(N, axis=1)[:, None] + 1e-12)
+
+    def room(N):                                                              # how thick the cloth may be before its two sides cross in a tight fold
+        e = P[B] - P[A]
+        k = np.abs(np.einsum("ij,ij->i", N[B] - N[A], e)) / (np.einsum("ij,ij->i", e, e) + 1e-12)
+        t = np.full(n, th * K / 2)
+        np.minimum.at(t, A, .55 / (k + 1e-9))
+        return t
+    for _ in range(16):                                                       # ease the sharpest creases
+        t = room(out_())
+        k = (np.clip(1.8 - t / (th * K / 2) * 1.8, 0, 1) * .55)[:, None] * ~rim[:, None]
+        mean = np.zeros_like(P)
+        np.add.at(mean, A, P[B])
+        P = P + (mean / count - P) * k
+    N = out_()
+    t = room(N)
+    for _ in range(3):
+        m = t.copy()
+        np.minimum.at(m, A, t[B] * 1.35)
+        t = m
+    V = np.vstack([P + N * t[:, None], P - N * t[:, None]])
     F, U = [], []
     q = lambda v, o: (flat[v][0] * K + o, flat[v][1] * K)
     edge = {}
     for f in faces:
         F.append(list(f))
         U.append([q(v, 0) for v in f])
-        F.append([v + n for v in reversed(f)])
-        U.append([q(v, 30) for v in reversed(f)])
+        k = (f[0], *f[:0:-1])                                                  # the same diagonal as in front: otherwise the back comes through in the folds
+        F.append([v + n for v in k])
+        U.append([q(v, 30) for v in k])
         for a, b in zip(f, f[1:] + f[:1]):
             edge[(a, b)] = edge.get((a, b), 0) + 1
     for a, b in edge:
@@ -7610,18 +7641,19 @@ def sofa(M, S):
     zc = SEAT + .165 + .20
     cushion(M, lean_back(-(w + .006), SF - .135, zc + .010, 17), w + .01, .43, .165, "blue_", .42, PIPE, 31, ((0, -.02, .15, .030),), .0065, 24)
     cushion(M, lean_back(.035, SF - .085, zc - .010, 26, 9, -15), w + .01, .43, .165, "blue_", .42, PIPE, 32, ((.05, .04, .13, .026),), .0065, 24)
-    cushion(M, lean_back(.900, SF + SD / 2 + .245, .190, 38, -24, 10), w + .01, .43, .165, "blue_", .42, PIPE, 33, ((-.04, .0, .13, .024),), .0065, 24)
+    on_floor = cushion(M, lean_back(.900, SF + SD / 2 + .270, .258, 38, -24, 10), w + .01, .43, .165, "blue_", .42, PIPE, 33, ((-.04, .0, .13, .024),), .0065, 24)
     # scatter cushions
     cushion(M, lean_back(-.735, SF + .040, zc - .020, 28, -30, 14), .41, .41, .140, "mustard", .0, ("mustard", .0030), 41, ((0, .02, .10, .020),), .0060, 23)
-    cushion(M, place((.18, .44, .052), 33, 3, 0), .41, .41, .135, "stripe1", .0, ("stripe1", .0030), 42, ((.02, .0, .10, .024),), .0060, 23)
-    return seats
+    under = cushion(M, place((.18, .44, .056), 33, 3, 0), .41, .41, .135, "stripe1", .0, ("stripe1", .0030), 42, ((.02, .0, .10, .024),), .0060, 23)
+    return [*seats, on_floor, under]
 
 
 def throw(M, seats):
     """Knitted throw: dropped over the seat and the right arm until half of it lies on the floor."""
     P, F, flat = crumpled(1.25, 1.62, 42, 54, (.40, SF + .50), (.88, .90), SEAT + .32, 9, .060, 16)
     arm = solid_box(SW / 2 - .0925, SF, .32, .20, SD, .65)
-    P = drop_cloth(P, F, [*seats, arm, solid_box(0, SF, .21, SW - .37, SD - .08, .19), solid_box(.18, .44, .05, .34, .34, .10, 33), solid_box(.900, SF + SD / 2 + .26, .15, .50, .22, .30, -24)], 80, stiff=3.0, weight=.6, gap=.011, floor=0.0, seed=9, grip=9.0)
+    P = drop_cloth(P, F, [*seats, arm, solid_box(0, SF, .21, SW - .37, SD - .08, .19)], 80, stiff=3.0, weight=.6, gap=.011, floor=0.0, seed=9, grip=9.0)
+    P, F, flat = finer(P, F, flat)
     V = P
     lim = lambda v: abs((flat[v][1] / 1.62) % .125 - .0625) > .043
     a = [f for f in F if lim(f[0])]
@@ -7629,11 +7661,11 @@ def throw(M, seats):
     for part, mat in ((a, "wool"), (b, "wool2")):
         use = sorted({k for f in part for k in f})
         ix = {k: i for i, k in enumerate(use)}
-        cloth_part(M, [V[k] for k in use], [tuple(ix[k] for k in f) for f in part], [flat[k] for k in use], mat, .0085)
+        cloth_part(M, [V[k] for k in use], [tuple(ix[k] for k in f) for f in part], [flat[k] for k in use], mat, .0060)
     g = np.random.default_rng(2)
     for e in (-.81, .81):                                                     # fringe
         row = sorted((flat[k][0], k) for k in range(len(V)) if abs(flat[k][1] - e) < 1e-4)
-        inner = {round(flat[k][0], 4): k for k in range(len(V)) if abs(abs(flat[k][1]) - (.81 - 1.62 / 78)) < 2e-3 and flat[k][1] * e > 0}
+        inner = {round(flat[k][0], 4): k for k in range(len(V)) if .004 < .81 - abs(flat[k][1]) < .022 and flat[k][1] * e > 0}
         for u, k in row[::2]:
             p = np.array(V[k])
             n_ = inner.get(round(u, 4))
