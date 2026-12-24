@@ -20,10 +20,10 @@ def sofa(M, S):
     cushion(M, place((0, SF + .02, .205)), inn + .03, SD - .08, .19, "blue_", 1.0, None, 2, (), .0025, 20)
     for s in (-1, 1):
         q = basis((s * (SW / 2 - aw / 2), SF, .345), (0, -s, 0), (0, 0, 1))
-        cushion(M, q, SD, .47, aw, "blue_", .92, PIPE, 5 + s, ((.10, .13, .13, .012),), .0035, 28)
+        cushion(M, q, SD, .47, aw, "blue_", .92, PIPE, 5 + s, ((.10, .13, .13, .012),), .0035, 22)
         cushion(M, place((s * (SW / 2 - aw / 2), SF + .012, .600)), aw + .030, SD - .03, .090, "blue_", .55, PIPE, 8 + s, ((0, .16, .10, .016),), .0045, 24)
     q = lean_back(0, SF - SD / 2 + .115, .535, 9)
-    cushion(M, q, inn + .02, .66, .17, "blue_", .92, PIPE, 11, (), .0040, 30)
+    cushion(M, q, inn + .02, .66, .17, "blue_", .92, PIPE, 11, (), .0040, 23)
     for x in (-1, 1):
         for f in (-1, 1):
             turnpart(M, [(0, 0), (.017, 0), (.019, .006), (.030, .10), (.030, .115), (0, .115)], (x * (SW / 2 - .10), SF + f * (SD / 2 - .10), 0), Z_, "wood_z", 20)
@@ -33,24 +33,23 @@ def sofa(M, S):
     for i, (dx, df, dz, yaw, pitch, roll, dents) in enumerate(((0, .0, 0, 0, 0, 0, ((.03, .02, .19, .030),)), (.012, .070, .004, 5, -2, 0, ((-.04, -.04, .20, .034),)), (-.02, .150, .010, -13, -7, 3, ((.05, .05, .15, .022),)))):
         c = ((i - 1) * (w + .006) + dx, SF + .095 + df, SEAT + .082 + dz)
         q = place(c, yaw, pitch, roll)
-        cushion(M, q, w, .66, .168, "blue_", .74, PIPE, 20 + i, dents, .0055, 34)
-        seats.append(as_body(q, w - .01, .64, .150))
+        seats.append(cushion(M, q, w, .66, .168, "blue_", .74, PIPE, 20 + i, dents, .0055, 26))
     # back cushions: one in place, one slumped, one on the floor against the sofa
     zc = SEAT + .165 + .20
-    cushion(M, lean_back(-(w + .006), SF - .135, zc + .010, 17), w + .01, .43, .165, "blue_", .42, PIPE, 31, ((0, -.02, .15, .030),), .0065, 32)
-    cushion(M, lean_back(.035, SF - .085, zc - .010, 26, 9, -15), w + .01, .43, .165, "blue_", .42, PIPE, 32, ((.05, .04, .13, .026),), .0065, 32)
-    cushion(M, lean_back(.900, SF + SD / 2 + .245, .190, 38, -24, 10), w + .01, .43, .165, "blue_", .42, PIPE, 33, ((-.04, .0, .13, .024),), .0065, 32)
+    cushion(M, lean_back(-(w + .006), SF - .135, zc + .010, 17), w + .01, .43, .165, "blue_", .42, PIPE, 31, ((0, -.02, .15, .030),), .0065, 24)
+    cushion(M, lean_back(.035, SF - .085, zc - .010, 26, 9, -15), w + .01, .43, .165, "blue_", .42, PIPE, 32, ((.05, .04, .13, .026),), .0065, 24)
+    cushion(M, lean_back(.900, SF + SD / 2 + .245, .190, 38, -24, 10), w + .01, .43, .165, "blue_", .42, PIPE, 33, ((-.04, .0, .13, .024),), .0065, 24)
     # scatter cushions
-    cushion(M, lean_back(-.735, SF + .040, zc - .020, 28, -30, 14), .41, .41, .140, "mustard", .0, ("mustard", .0030), 41, ((0, .02, .10, .020),), .0060, 30)
-    cushion(M, place((.18, .44, .052), 33, 3, 0), .41, .41, .135, "stripe1", .0, ("stripe1", .0030), 42, ((.02, .0, .10, .024),), .0060, 30)
+    cushion(M, lean_back(-.735, SF + .040, zc - .020, 28, -30, 14), .41, .41, .140, "mustard", .0, ("mustard", .0030), 41, ((0, .02, .10, .020),), .0060, 23)
+    cushion(M, place((.18, .44, .052), 33, 3, 0), .41, .41, .135, "stripe1", .0, ("stripe1", .0030), 42, ((.02, .0, .10, .024),), .0060, 23)
     return seats
 
 
 def throw(M, seats):
     """Knitted throw: dropped over the seat and the right arm until half of it lies on the floor."""
-    P, F, flat = crumpled(1.25, 1.62, 60, 78, (.40, SF + .50), (.80, .84), SEAT + .32, 9, .045, 16)
+    P, F, flat = crumpled(1.25, 1.62, 42, 54, (.40, SF + .50), (.88, .90), SEAT + .32, 9, .060, 16)
     arm = solid_box(SW / 2 - .0925, SF, .32, .20, SD, .65)
-    P = drop_cloth(P, F, [*seats, arm, solid_box(0, SF, .21, SW - .37, SD - .08, .19), solid_box(.18, .44, .05, .34, .34, .10, 33), solid_box(.900, SF + SD / 2 + .26, .15, .50, .22, .30, -24)], 52, stiff=9.0, weight=.6, gap=.011, floor=0.0, seed=9, grip=9.0)
+    P = drop_cloth(P, F, [*seats, arm, solid_box(0, SF, .21, SW - .37, SD - .08, .19), solid_box(.18, .44, .05, .34, .34, .10, 33), solid_box(.900, SF + SD / 2 + .26, .15, .50, .22, .30, -24)], 80, stiff=3.0, weight=.6, gap=.011, floor=0.0, seed=9, grip=9.0)
     V = P
     lim = lambda v: abs((flat[v][1] / 1.62) % .125 - .0625) > .043
     a = [f for f in F if lim(f[0])]

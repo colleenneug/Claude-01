@@ -79,7 +79,7 @@ def inside(M, S):
             x = .122 + .0026 * i
             run(M, [(x, y, H - .0215), (x, y + .0058 * math.cos(t), H - .0215 + .0058 * math.sin(t))], .00055, "brass", 3, ends=(False, False))
     # note that stayed behind
-    pan(M, S, -.045, .046, H - .010 - .0325, .058, .030, "paper", lambda d: (d.text("IN CASE", 0, .006 * K, .0070 * K, 0, "decal", .15), d.text("I AM LATE  - DAD", 0, -.006 * K, .0048 * K, 0, "decal", .15)), .0006, "up", bev=.0001, step=.02, lip=.001, yaw=8)
+    pan(M, S, -.098, -.012, H - .0094, .058, .030, "paper", lambda d: (d.text("IN CASE", 0, .006 * K, .0070 * K, 0, "decal", .15), d.text("I AM LATE  - DAD", 0, -.006 * K, .0048 * K, 0, "decal", .15)), .0006, "up", bev=.0001, step=.02, lip=.001, yaw=-11)
 
 
 def lid(M, S):

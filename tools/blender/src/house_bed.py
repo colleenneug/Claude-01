@@ -39,13 +39,13 @@ def bedframe(M, S):
 
 def bedding(M, S):
     q = place((BX, 0, TOP - .105))
-    cushion(M, q, BW, BL, .21, "sheet1", 1.0, ("sheet1", .0055), 3, ((.05, -.30, .24, .022), (-.02, .22, .26, .018), (-.30, .10, .12, .010)), .0050, 42)
+    b1 = cushion(M, q, BW, BL, .21, "sheet1", 1.0, ("sheet1", .0055), 3, ((.05, -.30, .24, .022), (-.02, .22, .26, .018), (-.30, .10, .12, .010)), .0050, 42)
     p1 = place((BX - .075, -.735, TOP + .058), 7, 6, -3)
-    cushion(M, p1, .66, .43, .150, "sheet2", 0.0, ("sheet2", .0030), 5, ((.04, -.01, .125, .050),), .0062, 34)
+    b2 = cushion(M, p1, .66, .43, .150, "sheet2", 0.0, ("sheet2", .0030), 5, ((.04, -.01, .125, .050),), .0062, 34)
     # rumpled top sheet: gathered, then dropped on the bed until it settles; half of it goes over the side
-    P, F, flat = crumpled(1.62, 1.95, 76, 92, (BX + .20, .22), (.78, .66), TOP + .16, 4, .070, 24)
-    body = [as_body(q, BW + .02, BL + .02, .205), as_body(p1, .54, .34, .11), solid_box(BX, BL / 2 + .035, .23, BW + .08, .062, .46), solid_box(TX, TF, TH_ / 2, TW + .02, TD + .02, TH_)]
-    P = drop_cloth(P, F, body, 46, stiff=5.0, weight=.40, gap=.007, floor=0.0, seed=4)
+    P, F, flat = crumpled(2.10, 2.10, 84, 84, (BX + .13, .30), (.74, .69), TOP + .13, 4, .085, 14)
+    body = [b1, b2, *[solid_box(BX + e * (BW / 2 + .022), 0, .25, .040, BL + .06, .155) for e in (-1, 1)], solid_box(BX, BL / 2 + .035, .23, BW + .10, .070, .47), solid_box(TX, TF, TH_ / 2, TW + .02, TD + .02, TH_)]
+    P = drop_cloth(P, F, body, 70, stiff=2.4, weight=.40, gap=.007, floor=0.0, seed=4)
     V = P
     cloth_part(M, V, F, flat, "sheet3", .0050)
 

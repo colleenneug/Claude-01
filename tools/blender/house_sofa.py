@@ -6554,7 +6554,7 @@ def stroke(d, pts, w, closed=False):
 # ------------------------------------------------------------ soft furnishing ---
 def cushion(M, q, w, l, h, mat, boxy=0.0, pipe=None, seed=1, dent=(), crease=.005, n=36, bone=RT, ears=.055, slump=0.0):
     """Stuffed cushion round the frame q (from place): w across, l deep, h thick. boxy: 0 pillow .. 1 upholstery block with a sewn band.
-    dent: (across, along, radius, depth) in metres, where a head or a knee was."""
+    dent: (across, along, radius, depth) in metres, where a head or a knee was. Returns its surface for drop_cloth."""
     s = np.linspace(-1, 1, n)
     s = s * .62 + np.sin(s * math.pi / 2) * .38
     U, V = np.meshgrid(s, s, indexing="ij")
@@ -6562,8 +6562,12 @@ def cushion(M, q, w, l, h, mat, boxy=0.0, pipe=None, seed=1, dent=(), crease=.00
     hb = h * .5 * (.70 * boxy)
     k, e = 2.3 + 4.5 * boxy, .46 - .20 * boxy
     c = .10 + .06 * boxy
-    X = w / 2 * U * (1 - ears * (1 - boxy) * (1 - V ** 4)) * np.sqrt(1 - c * V ** 6 * (.3 + .7 * boxy))
-    Y = l / 2 * V * (1 - ears * (1 - boxy) * (1 - U ** 4)) * np.sqrt(1 - c * U ** 6 * (.3 + .7 * boxy))
+    if boxy > .5:                                                             # sewn block: true rounded corners
+        R = min(.085, .16 * min(w, l))
+        X, Y = U * (w / 2 - R + np.sqrt(np.maximum(0, R * R - np.maximum(0, np.abs(V) * l / 2 - (l / 2 - R)) ** 2))), V * l / 2
+    else:
+        X = w / 2 * U * (1 - ears * (1 - boxy) * (1 - V ** 4)) * np.sqrt(1 - c * V ** 6 * (.3 + .7 * boxy))
+        Y = l / 2 * V * (1 - ears * (1 - boxy) * (1 - U ** 4)) * np.sqrt(1 - c * U ** 6 * (.3 + .7 * boxy))
     full = ((1 - np.abs(U) ** k) * (1 - np.abs(V) ** k)) ** e
     edge = np.minimum(1 - np.abs(U), 1 - np.abs(V))
     run_ = np.where(np.abs(U) > np.abs(V), V * l, U * w)                     # along the seam: cloth puckers where it is pulled
@@ -6608,6 +6612,7 @@ def cushion(M, q, w, l, h, mat, boxy=0.0, pipe=None, seed=1, dent=(), crease=.00
         for s_ in ((0, 1) if boxy > .3 else (0,)):
             pts = [q(*(verts[s_][a] if boxy > .3 else (verts[0][a] + verts[1][a]) / 2)) for a in ring[::2]]
             run(M, pts + pts[:1], pipe[1], pipe[0], 6, 0.0, bone, ends=(False, False))
+    return [(p[0] / K, -p[1] / K, p[2] / K) for p in P], F                    # what a sheet can land on
 
 
 def as_body(q, w, l, h, n=1):
@@ -7206,6 +7211,60 @@ def egg_crate(M, q, w, l, h, mat, pitch=.024, n=4, bone=RT):
     M.add(V, F, [[U0[v] for v in f] for f in F], mat, bone)
 
 
+class Barrel:
+    """Skin of a cylinder: t = metres along its axis from p, u = degrees round, 0 where `front` looks (Blender directions).
+    On a standing one writing reads as usual; on a lying one turn it by 90."""
+
+    def __init__(self, p, ax, r, front=(0, -1, 0)):
+        self.o, self.a, self.r = np.asarray(g3(*p), float), unit(np.asarray(ax, float)), r
+        f = np.asarray(front, float)
+        self.f = unit(f - self.a * (f @ self.a))
+        self.s = np.cross(self.a, self.f)
+
+    def out(self, u):
+        return self.f * math.cos(rad(u)) + self.s * math.sin(rad(u))
+
+    def rr(self, t):
+        return self.r(t) if callable(self.r) else self.r
+
+    def P(self, t, u):
+        return self.o + (self.a * t + self.out(u) * self.rr(t)) * K
+
+    def C(self, t, u):
+        return self.o + self.a * t * K
+
+    def N(self, t, u):
+        if not callable(self.r):
+            return self.out(u)
+        k = (self.r(t + .001) - self.r(t - .001)) / .002
+        return unit(self.out(u) - self.a * k)
+
+    def at(self, t, u, off=0.0):
+        """Real place coordinates of a point on the skin."""
+        p = self.P(t, u) + self.N(t, u) * off * K
+        return (p[0] / K, -p[1] / K, p[2] / K)
+
+
+def wrap(M, B, t0, t1, u0, u1, mat, art=None, off=0.0, th=.0015, bev=.0006, step=.02, lip=.002, bone=RT, seed=None):
+    """Curved plate on a Barrel, all in real metres."""
+    plate(M, B, (t0, t1), (u0, u1), off * K, th * K, mat, bone, bev=bev * K, step=step * K, lip=lip * K, art=art, seed=seed)
+
+
+def lined(name, base, gleam=.35, glow=None, power=5.0):
+    """Machined metal: fine tool marks, oily patches, a little wear. base: colour."""
+    def make(G):
+        def fn(N):
+            c = _Ch(N)
+            n, f = N.noise(18, 5, .6), N.noise(260, 3)
+            col = N.mix(n, base, tuple(q * .78 for q in base))
+            col = N.mix(N.mul(N.step(.50, .74, N.noise(7, 5, .65)), .35), col, tuple(q * .45 for q in base))
+            col = N.mix(c.decal, col, G["mark"])
+            col = N.mix(N.mul(N.attr("wear"), .6), col, tuple(min(1, q * 1.5 + .08) for q in base))
+            return dict(color=col, rough=N.add(gleam - .08, N.mul(f, .20)), metal=N.sub(1.0, c.decal), height=N.add(c.H, N.mul(f, .00006)), emit=N.mix(c.glow, (0, 0, 0), G["glow"]), power=power, round=.0008)
+        return fn
+    NATURE[name] = make
+
+
 # needs: home
 # ============================================================================
 #  SOFA AND COFFEE TABLE  (id: house_sofa)   three seats, 2.15 m, left in a hurry
@@ -7228,10 +7287,10 @@ def sofa(M, S):
     cushion(M, place((0, SF + .02, .205)), inn + .03, SD - .08, .19, "blue_", 1.0, None, 2, (), .0025, 20)
     for s in (-1, 1):
         q = basis((s * (SW / 2 - aw / 2), SF, .345), (0, -s, 0), (0, 0, 1))
-        cushion(M, q, SD, .47, aw, "blue_", .92, PIPE, 5 + s, ((.10, .13, .13, .012),), .0035, 28)
+        cushion(M, q, SD, .47, aw, "blue_", .92, PIPE, 5 + s, ((.10, .13, .13, .012),), .0035, 22)
         cushion(M, place((s * (SW / 2 - aw / 2), SF + .012, .600)), aw + .030, SD - .03, .090, "blue_", .55, PIPE, 8 + s, ((0, .16, .10, .016),), .0045, 24)
     q = lean_back(0, SF - SD / 2 + .115, .535, 9)
-    cushion(M, q, inn + .02, .66, .17, "blue_", .92, PIPE, 11, (), .0040, 30)
+    cushion(M, q, inn + .02, .66, .17, "blue_", .92, PIPE, 11, (), .0040, 23)
     for x in (-1, 1):
         for f in (-1, 1):
             turnpart(M, [(0, 0), (.017, 0), (.019, .006), (.030, .10), (.030, .115), (0, .115)], (x * (SW / 2 - .10), SF + f * (SD / 2 - .10), 0), Z_, "wood_z", 20)
@@ -7241,24 +7300,23 @@ def sofa(M, S):
     for i, (dx, df, dz, yaw, pitch, roll, dents) in enumerate(((0, .0, 0, 0, 0, 0, ((.03, .02, .19, .030),)), (.012, .070, .004, 5, -2, 0, ((-.04, -.04, .20, .034),)), (-.02, .150, .010, -13, -7, 3, ((.05, .05, .15, .022),)))):
         c = ((i - 1) * (w + .006) + dx, SF + .095 + df, SEAT + .082 + dz)
         q = place(c, yaw, pitch, roll)
-        cushion(M, q, w, .66, .168, "blue_", .74, PIPE, 20 + i, dents, .0055, 34)
-        seats.append(as_body(q, w - .01, .64, .150))
+        seats.append(cushion(M, q, w, .66, .168, "blue_", .74, PIPE, 20 + i, dents, .0055, 26))
     # back cushions: one in place, one slumped, one on the floor against the sofa
     zc = SEAT + .165 + .20
-    cushion(M, lean_back(-(w + .006), SF - .135, zc + .010, 17), w + .01, .43, .165, "blue_", .42, PIPE, 31, ((0, -.02, .15, .030),), .0065, 32)
-    cushion(M, lean_back(.035, SF - .085, zc - .010, 26, 9, -15), w + .01, .43, .165, "blue_", .42, PIPE, 32, ((.05, .04, .13, .026),), .0065, 32)
-    cushion(M, lean_back(.900, SF + SD / 2 + .245, .190, 38, -24, 10), w + .01, .43, .165, "blue_", .42, PIPE, 33, ((-.04, .0, .13, .024),), .0065, 32)
+    cushion(M, lean_back(-(w + .006), SF - .135, zc + .010, 17), w + .01, .43, .165, "blue_", .42, PIPE, 31, ((0, -.02, .15, .030),), .0065, 24)
+    cushion(M, lean_back(.035, SF - .085, zc - .010, 26, 9, -15), w + .01, .43, .165, "blue_", .42, PIPE, 32, ((.05, .04, .13, .026),), .0065, 24)
+    cushion(M, lean_back(.900, SF + SD / 2 + .245, .190, 38, -24, 10), w + .01, .43, .165, "blue_", .42, PIPE, 33, ((-.04, .0, .13, .024),), .0065, 24)
     # scatter cushions
-    cushion(M, lean_back(-.735, SF + .040, zc - .020, 28, -30, 14), .41, .41, .140, "mustard", .0, ("mustard", .0030), 41, ((0, .02, .10, .020),), .0060, 30)
-    cushion(M, place((.18, .44, .052), 33, 3, 0), .41, .41, .135, "stripe1", .0, ("stripe1", .0030), 42, ((.02, .0, .10, .024),), .0060, 30)
+    cushion(M, lean_back(-.735, SF + .040, zc - .020, 28, -30, 14), .41, .41, .140, "mustard", .0, ("mustard", .0030), 41, ((0, .02, .10, .020),), .0060, 23)
+    cushion(M, place((.18, .44, .052), 33, 3, 0), .41, .41, .135, "stripe1", .0, ("stripe1", .0030), 42, ((.02, .0, .10, .024),), .0060, 23)
     return seats
 
 
 def throw(M, seats):
     """Knitted throw: dropped over the seat and the right arm until half of it lies on the floor."""
-    P, F, flat = crumpled(1.25, 1.62, 60, 78, (.40, SF + .50), (.80, .84), SEAT + .32, 9, .045, 16)
+    P, F, flat = crumpled(1.25, 1.62, 42, 54, (.40, SF + .50), (.88, .90), SEAT + .32, 9, .060, 16)
     arm = solid_box(SW / 2 - .0925, SF, .32, .20, SD, .65)
-    P = drop_cloth(P, F, [*seats, arm, solid_box(0, SF, .21, SW - .37, SD - .08, .19), solid_box(.18, .44, .05, .34, .34, .10, 33), solid_box(.900, SF + SD / 2 + .26, .15, .50, .22, .30, -24)], 52, stiff=9.0, weight=.6, gap=.011, floor=0.0, seed=9, grip=9.0)
+    P = drop_cloth(P, F, [*seats, arm, solid_box(0, SF, .21, SW - .37, SD - .08, .19), solid_box(.18, .44, .05, .34, .34, .10, 33), solid_box(.900, SF + SD / 2 + .26, .15, .50, .22, .30, -24)], 80, stiff=3.0, weight=.6, gap=.011, floor=0.0, seed=9, grip=9.0)
     V = P
     lim = lambda v: abs((flat[v][1] / 1.62) % .125 - .0625) > .043
     a = [f for f in F if lim(f[0])]

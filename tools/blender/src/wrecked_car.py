@@ -96,25 +96,6 @@ def bodywork(M, S):
         run(M, [tuple((np.array(a) + np.array(b)) / 2), b], .006, "steel", 7)
 
 
-def cutout2(M, H, z0, z1, u0, u1, mat, art, off=0.0, th=.024, seed=None, bone=RT):
-    return plate(M, H, (z0, z1), (u0, u1), off * K, th * K, mat, bone, bev=.010 * K, step=.11 * K, lip=.014 * K, art=art, seed=seed)
-
-
-def strip(M, pts, w, d, mat, out, bone=RT):
-    """Pillar: a box section swept along points; out: which way its broad face looks."""
-    P = np.array([g3(*p) for p in pts])
-    T = np.gradient(P, axis=0)
-    o = g3(*out) / K
-    R = []
-    for p, t in zip(P, T):
-        t = unit(t)
-        n = unit(o - t * float(o @ t))
-        b = np.cross(t, n)
-        e = .16
-        R.append([p + b * x * w / 2 * K + n * y * d / 2 * K for x, y in ((-1 + e, -1), (1 - e, -1), (1, -1 + e * 2), (1, 1 - e * 2), (1 - e, 1), (-1 + e, 1), (-1, 1 - e * 2), (-1, -1 + e * 2))])
-    grid_tube(M, R, mat, bone)
-
-
 def doors(M, S):
     for b, (s, f0, f1, open_) in DOORS.items():
         rear = "_r" in b

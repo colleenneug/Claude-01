@@ -6554,7 +6554,7 @@ def stroke(d, pts, w, closed=False):
 # ------------------------------------------------------------ soft furnishing ---
 def cushion(M, q, w, l, h, mat, boxy=0.0, pipe=None, seed=1, dent=(), crease=.005, n=36, bone=RT, ears=.055, slump=0.0):
     """Stuffed cushion round the frame q (from place): w across, l deep, h thick. boxy: 0 pillow .. 1 upholstery block with a sewn band.
-    dent: (across, along, radius, depth) in metres, where a head or a knee was."""
+    dent: (across, along, radius, depth) in metres, where a head or a knee was. Returns its surface for drop_cloth."""
     s = np.linspace(-1, 1, n)
     s = s * .62 + np.sin(s * math.pi / 2) * .38
     U, V = np.meshgrid(s, s, indexing="ij")
@@ -6562,8 +6562,12 @@ def cushion(M, q, w, l, h, mat, boxy=0.0, pipe=None, seed=1, dent=(), crease=.00
     hb = h * .5 * (.70 * boxy)
     k, e = 2.3 + 4.5 * boxy, .46 - .20 * boxy
     c = .10 + .06 * boxy
-    X = w / 2 * U * (1 - ears * (1 - boxy) * (1 - V ** 4)) * np.sqrt(1 - c * V ** 6 * (.3 + .7 * boxy))
-    Y = l / 2 * V * (1 - ears * (1 - boxy) * (1 - U ** 4)) * np.sqrt(1 - c * U ** 6 * (.3 + .7 * boxy))
+    if boxy > .5:                                                             # sewn block: true rounded corners
+        R = min(.085, .16 * min(w, l))
+        X, Y = U * (w / 2 - R + np.sqrt(np.maximum(0, R * R - np.maximum(0, np.abs(V) * l / 2 - (l / 2 - R)) ** 2))), V * l / 2
+    else:
+        X = w / 2 * U * (1 - ears * (1 - boxy) * (1 - V ** 4)) * np.sqrt(1 - c * V ** 6 * (.3 + .7 * boxy))
+        Y = l / 2 * V * (1 - ears * (1 - boxy) * (1 - U ** 4)) * np.sqrt(1 - c * U ** 6 * (.3 + .7 * boxy))
     full = ((1 - np.abs(U) ** k) * (1 - np.abs(V) ** k)) ** e
     edge = np.minimum(1 - np.abs(U), 1 - np.abs(V))
     run_ = np.where(np.abs(U) > np.abs(V), V * l, U * w)                     # along the seam: cloth puckers where it is pulled
@@ -6608,6 +6612,7 @@ def cushion(M, q, w, l, h, mat, boxy=0.0, pipe=None, seed=1, dent=(), crease=.00
         for s_ in ((0, 1) if boxy > .3 else (0,)):
             pts = [q(*(verts[s_][a] if boxy > .3 else (verts[0][a] + verts[1][a]) / 2)) for a in ring[::2]]
             run(M, pts + pts[:1], pipe[1], pipe[0], 6, 0.0, bone, ends=(False, False))
+    return [(p[0] / K, -p[1] / K, p[2] / K) for p in P], F                    # what a sheet can land on
 
 
 def as_body(q, w, l, h, n=1):
@@ -7206,6 +7211,60 @@ def egg_crate(M, q, w, l, h, mat, pitch=.024, n=4, bone=RT):
     M.add(V, F, [[U0[v] for v in f] for f in F], mat, bone)
 
 
+class Barrel:
+    """Skin of a cylinder: t = metres along its axis from p, u = degrees round, 0 where `front` looks (Blender directions).
+    On a standing one writing reads as usual; on a lying one turn it by 90."""
+
+    def __init__(self, p, ax, r, front=(0, -1, 0)):
+        self.o, self.a, self.r = np.asarray(g3(*p), float), unit(np.asarray(ax, float)), r
+        f = np.asarray(front, float)
+        self.f = unit(f - self.a * (f @ self.a))
+        self.s = np.cross(self.a, self.f)
+
+    def out(self, u):
+        return self.f * math.cos(rad(u)) + self.s * math.sin(rad(u))
+
+    def rr(self, t):
+        return self.r(t) if callable(self.r) else self.r
+
+    def P(self, t, u):
+        return self.o + (self.a * t + self.out(u) * self.rr(t)) * K
+
+    def C(self, t, u):
+        return self.o + self.a * t * K
+
+    def N(self, t, u):
+        if not callable(self.r):
+            return self.out(u)
+        k = (self.r(t + .001) - self.r(t - .001)) / .002
+        return unit(self.out(u) - self.a * k)
+
+    def at(self, t, u, off=0.0):
+        """Real place coordinates of a point on the skin."""
+        p = self.P(t, u) + self.N(t, u) * off * K
+        return (p[0] / K, -p[1] / K, p[2] / K)
+
+
+def wrap(M, B, t0, t1, u0, u1, mat, art=None, off=0.0, th=.0015, bev=.0006, step=.02, lip=.002, bone=RT, seed=None):
+    """Curved plate on a Barrel, all in real metres."""
+    plate(M, B, (t0, t1), (u0, u1), off * K, th * K, mat, bone, bev=bev * K, step=step * K, lip=lip * K, art=art, seed=seed)
+
+
+def lined(name, base, gleam=.35, glow=None, power=5.0):
+    """Machined metal: fine tool marks, oily patches, a little wear. base: colour."""
+    def make(G):
+        def fn(N):
+            c = _Ch(N)
+            n, f = N.noise(18, 5, .6), N.noise(260, 3)
+            col = N.mix(n, base, tuple(q * .78 for q in base))
+            col = N.mix(N.mul(N.step(.50, .74, N.noise(7, 5, .65)), .35), col, tuple(q * .45 for q in base))
+            col = N.mix(c.decal, col, G["mark"])
+            col = N.mix(N.mul(N.attr("wear"), .6), col, tuple(min(1, q * 1.5 + .08) for q in base))
+            return dict(color=col, rough=N.add(gleam - .08, N.mul(f, .20)), metal=N.sub(1.0, c.decal), height=N.add(c.H, N.mul(f, .00006)), emit=N.mix(c.glow, (0, 0, 0), G["glow"]), power=power, round=.0008)
+        return fn
+    NATURE[name] = make
+
+
 # needs: home
 # ============================================================================
 #  BED AND BEDSIDE TABLE  (id: house_bed)   single bed, 2 m, somebody just jumped out of it
@@ -7247,13 +7306,13 @@ def bedframe(M, S):
 
 def bedding(M, S):
     q = place((BX, 0, TOP - .105))
-    cushion(M, q, BW, BL, .21, "sheet1", 1.0, ("sheet1", .0055), 3, ((.05, -.30, .24, .022), (-.02, .22, .26, .018), (-.30, .10, .12, .010)), .0050, 42)
+    b1 = cushion(M, q, BW, BL, .21, "sheet1", 1.0, ("sheet1", .0055), 3, ((.05, -.30, .24, .022), (-.02, .22, .26, .018), (-.30, .10, .12, .010)), .0050, 42)
     p1 = place((BX - .075, -.735, TOP + .058), 7, 6, -3)
-    cushion(M, p1, .66, .43, .150, "sheet2", 0.0, ("sheet2", .0030), 5, ((.04, -.01, .125, .050),), .0062, 34)
+    b2 = cushion(M, p1, .66, .43, .150, "sheet2", 0.0, ("sheet2", .0030), 5, ((.04, -.01, .125, .050),), .0062, 34)
     # rumpled top sheet: gathered, then dropped on the bed until it settles; half of it goes over the side
-    P, F, flat = crumpled(1.62, 1.95, 76, 92, (BX + .20, .22), (.78, .66), TOP + .16, 4, .070, 24)
-    body = [as_body(q, BW + .02, BL + .02, .205), as_body(p1, .54, .34, .11), solid_box(BX, BL / 2 + .035, .23, BW + .08, .062, .46), solid_box(TX, TF, TH_ / 2, TW + .02, TD + .02, TH_)]
-    P = drop_cloth(P, F, body, 46, stiff=5.0, weight=.40, gap=.007, floor=0.0, seed=4)
+    P, F, flat = crumpled(2.10, 2.10, 84, 84, (BX + .13, .30), (.74, .69), TOP + .13, 4, .085, 14)
+    body = [b1, b2, *[solid_box(BX + e * (BW / 2 + .022), 0, .25, .040, BL + .06, .155) for e in (-1, 1)], solid_box(BX, BL / 2 + .035, .23, BW + .10, .070, .47), solid_box(TX, TF, TH_ / 2, TW + .02, TD + .02, TH_)]
+    P = drop_cloth(P, F, body, 70, stiff=2.4, weight=.40, gap=.007, floor=0.0, seed=4)
     V = P
     cloth_part(M, V, F, flat, "sheet3", .0050)
 
