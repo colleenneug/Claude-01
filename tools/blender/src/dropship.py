@@ -526,10 +526,10 @@ def wings(M, S):
         Q((.86, 1.44), (u0, u1), bl, H(size=.07, hatch=0, vent=0))
     Q((-1.70, -1.24), (1, 179), g, plating(.06, hatch=0, vent=.35, notes=0, wear=1.5, soot=((0, -.9, .07),)))
     Q((-1.70, -1.24), (181, 359), g, plating(.06, hatch=0, vent=.35, notes=0, wear=1.5, soot=((0, -.9, .07),)))
-    rows = [R.P(T0(1.44), 360 * j / 48) for j in range(48)]                   # intake lip
+    rows = [R.P(T0(1.44), -360 * j / 48) for j in range(48)]                  # intake lip
     c = at_(1.44)
     lip = lambda q, a: [c + FW * a * k + (p - c) * q for p in rows]
-    grid_tube(M, [lip(1.00, -.05), lip(1.09, -.02), lip(1.115, .06), lip(1.08, .16), lip(1.0, .20), lip(.93, .16), lip(.90, .04), lip(.87, -.34)], bl, B, (False, False), mirror=True)
+    grid_tube(M, [lip(1.00, -.05), lip(1.09, -.02), lip(1.115, .06), lip(1.08, .16), lip(1.0, .20), lip(.93, .16), lip(.90, .04), lip(.87, -.34)], bl, B, (False, False), mirror=True, drawn=True)
     fan(M, S, at_(1.16, 0, .03), .645 * k, B, 20, sq=1.02, ax=FW)
     for i in range(4):                                                        # guard vanes across the intake
         a = math.pi / 4 + i * math.pi / 2

@@ -90,7 +90,7 @@ def lid(M, S):
     q = lambda a, l, c: q0(a, l + D / 2 + .002, c)
     q.X, q.F, q.Z = q0.X, q0.F, q0.Z
     folded(M, q, W, D, .012, [(.0030, .004), (.0030, .0005), (.0012, 0), (0, .0012), (0, LH - .008), (.0024, LH - .0022), (.008, LH)], "gun", b, floor=("last",))
-    folded(M, q, W - .006, D - .006, .010, [(.0, .0010), (.0, LH - .004)], "gun", b, floor=("last",))
+    folded(M, q, W - .006, D - .006, .010, [(.0, .0010), (.0, LH - .004)], "gun", b, floor=("last",), inner=True)
     e = basis(q(0, 0, .022), (-1, 0, 0), tuple(np.array((q0.F[0], -q0.F[1], q0.F[2]))))
     egg_crate(M, e, W - .012, D - .012, .020, "foam", .0243, 4, b)
     # raised field on top, name plate, sticker, scratches

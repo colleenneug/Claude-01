@@ -34,7 +34,7 @@ def tiles_(M, S):
     wallcut(M, -2, 2, 0, 2.6, 0, TH, "tile", art(1.3), [HX0, HX1, .8], [HZ0, HZ1, .7], lambda x, z: not hole(x, z), "concrete", seed=4)
     wallcut(M, -2, 2, 2.6, H, 0, TH, "tile", art(3.8, (("HALL B", -.35, 3.02, .30),)), [0], [3.8], None, "concrete", seed=9)
     # the bad spot: concrete behind, tiles hanging on, cracked, tilted or gone
-    pan(M, S, (HX0 + HX1) / 2, -.055, (HZ0 + HZ1) / 2, HX1 - HX0, HZ1 - HZ0, "concrete", lambda d: (shutter(d, (), None, 6, 7), [d.groove(np.abs(((d.y + .013 * K * np.sin(d.x * 9)) / (.012 * K)) % 1 - .5) * .012 * K, .003 * K, .0012, .25)], d.stain(.1 * K, .1 * K, .4 * K, .9), weep(d, "run", [(.15, .30)], (.3, .6), (.01, .03), .8)), .02, bev=.002, step=.12, off=-.02)
+    pan(M, S, (HX0 + HX1) / 2, -.055, (HZ0 + HZ1) / 2, HX1 - HX0, HZ1 - HZ0, "concrete", lambda d: (shutter(d, (), None, 6, 7), [d.groove(np.abs(((d.y + .013 * K * np.sin(d.x * 9)) / (.012 * K)) % 1 - .5) * .012 * K, .003 * K, .0012, .25)], d.stain(.1 * K, .1 * K, .4 * K, .9), weep(d, "run", [(.15, .30)], (.3, .6), (.01, .03), .8)), .02, bev=.002, step=.12, off=-.02, rear=("concrete", lambda d: shutter(d, (), None, 1, 2)))
     g = np.random.default_rng(12)
     gone = {(1, 2), (2, 2), (1, 3), (2, 3), (3, 3), (2, 4), (1, 1), (3, 2)}
     half = {(0, 2): 1, (3, 4): 3, (2, 1): 0, (0, 3): 2, (3, 1): 1, (1, 4): 2}

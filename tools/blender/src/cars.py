@@ -81,6 +81,13 @@ class Swing:
         return v[0] / K, -v[1] / K, v[2] / K
 
 
+class Inward:
+    """The same surface seen from inside: liners and door cards."""
+
+    def __init__(self, s):
+        self.P, self.C, self.N = s.P, s.C, lambda t, u: -s.N(t, u)
+
+
 def cutout(M, H, z0, z1, f0, f1, side, mat, art=None, th=.022, off=0.0, bone=RT, step=.16, bev=.010, seed=None, back=False, on=None, ez=(), ef=(), lip=.012):
     """Panel of a shell between two heights and two places along it. z0, z1: numbers or functions of f; f0, f1: numbers or functions of z. on: the swung shell to lay it on."""
     lo, hi = (z0 if callable(z0) else (lambda f: z0)), (z1 if callable(z1) else (lambda f: z1))

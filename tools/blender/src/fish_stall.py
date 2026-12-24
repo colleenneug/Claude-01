@@ -90,7 +90,7 @@ def counter(M, S):
     for i, (x, f, t, p, sp) in enumerate(((-1.18, .10, "COD", "14.50", 4), (-.70, .06, "HAKE", "12", -6), (-.20, .16, "SQUID", "9.80", 8), (.30, .08, "BREAM", "16", -4), (1.20, .12, "CRAB", "7 EACH", 5))):
         z = zt(f) + .10
         run(M, [(x, f, z - .085), (x, f, z + .03)], .0022, "steel", 5)
-        pan(M, S, x, f + .004, z + .085, .155, .105, "slate", lambda d, t=t, p=p: (d.text(t, 0, .024 * K, .028 * K, 0, "decal", .16), d.text(p, 0, -.020 * K, .034 * K, 0, "decal", .16), d.paint("thread", d.rim - .0015 * K, .5)), .004, bev=.001, step=.05, lip=.002, spin=sp, tilt=10)
+        pan(M, S, x, f + .004, z + .085, .155, .105, "slate", lambda d, t=t, p=p: (d.text(t, 0, .024 * K, .028 * K, 0, "decal", .16), d.text(p, 0, -.020 * K, .034 * K, 0, "decal", .16), d.paint("thread", d.rim - .0015 * K, .5)), .004, bev=.001, step=.05, lip=.002, spin=sp, tilt=10, rear=True)
     # apron on its hook, coil of hose under the counter, crab pot
     for x in (-1.36, -1.20, 1.30):
         run(M, [(x, FB - .035, 1.40), (x, FB + .02, 1.385), (x, FB + .035, 1.41)], .0045, "steel", 6, .01)
@@ -180,7 +180,7 @@ def awning(M, S):
     bars.append(solid_box(0, 1.32, 1.965, W + .20, .044, .044))
     pts = drop_cloth(pts, F, bars, 46, pins=pins, stiff=2.2, weight=.6, gap=.008, seed=3, grip=30.0)
     cols = {"awn_a": [], "awn_b": []}
-    for f in F:
+    for f in faced(pts, F):
         u = sum(P[v][0] for v in f) / 4
         cols["awn_a" if int((u + w / 2) / .30) % 2 == 0 else "awn_b"].append(f)
     for m, fs in cols.items():
@@ -240,7 +240,7 @@ def boards(M, S):
             d.paint("tone", d.path([(a[0], a[1]), (a[0] + .1 * K, a[1] + .02 * K)]) - .03 * K, .5, .02 * K)
         d.m["tone"] = noise2(d, .25)
     x = -.88
-    pan(M, S, x, FF + .115, 1.76, .60, .62, "slate", prices, .016, bev=.002, step=.2, spin=2.2, bone="board")
+    pan(M, S, x, FF + .115, 1.76, .60, .62, "slate", prices, .016, bev=.002, step=.2, spin=2.2, bone="board", rear=("wood", None))
     for a, b_ in (((-.315, -.325), (.315, -.325)), ((-.315, .325), (.315, .325)), ((-.315, -.325), (-.315, .325)), ((.315, -.325), (.315, .325))):
         r = rad(2.2)
         p = lambda v: (x + v[0] * math.cos(r) - v[1] * math.sin(r), FF + .125, 1.76 + v[0] * math.sin(r) + v[1] * math.cos(r))

@@ -537,9 +537,9 @@ def rounded(w, l, r, n=5):
     return out
 
 
-def folded(M, q, w, l, r, prof, mat, bone=RT, floor=None, n=5):
+def folded(M, q, w, l, r, prof, mat, bone=RT, floor=None, n=5, inner=False):
     """Pressed steel tray: one rounded rectangle after another. prof: [(how far in from the outline, height)];
-    floor: which ends are closed ("first", "last")."""
+    floor: which ends are closed ("first", "last"); inner: a liner, seen from inside."""
     V, F, U = [], [], []
     acc = 0.0
     for i, (d, z) in enumerate(prof):
@@ -579,6 +579,8 @@ def folded(M, q, w, l, r, prof, mat, bone=RT, floor=None, n=5):
         FF.append(tuple(o))
         UU.append([uv[k] for k in o])
     bm.free()
+    if inner:
+        FF, UU = [f[::-1] for f in FF], [u[::-1] for u in UU]
     M.add(V, FF, UU, mat, bone)
 
 
@@ -635,8 +637,8 @@ def foam(M, q, outer, holes, z, mat, soft=.0022, bone=RT):
                 e = math.dist(P[a], P[b])
                 f = (i * N + a, i * N + b, (i + 1) * N + b, (i + 1) * N + a)
                 uu = [(s * K, 40 + k + rings[i][1] * K), ((s + e) * K, 40 + k + rings[i][1] * K), ((s + e) * K, 40 + k + rings[i + 1][1] * K), (s * K, 40 + k + rings[i + 1][1] * K)]
-                F.append(f if up < 0 else f[::-1])
-                U.append(uu if up < 0 else uu[::-1])
+                F.append(f if up > 0 else f[::-1])
+                U.append(uu if up > 0 else uu[::-1])
                 s += e
         M.add(V, F, U, mat, bone)
         fill([P], z - d, 20)

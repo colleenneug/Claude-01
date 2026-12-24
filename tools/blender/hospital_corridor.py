@@ -242,6 +242,12 @@ class Mesh:
         canvas: (ids for the two sides, per-face corner canvas pixels)."""
         verts = np.asarray(verts, float)
         n = len(verts)
+        turn = looks_inward(verts, faces)
+        if turn.any():                                                        # turn them round: they would bake dark
+            faces = [list(f)[::-1] if t else f for f, t in zip(faces, turn)]
+            uvs = [list(q)[::-1] if t else q for q, t in zip(uvs, turn)]
+            if canvas:
+                canvas = (canvas[0], [list(q)[::-1] if t else q for q, t in zip(canvas[1], turn)])
         wear = [0.0] * n if wear is None else list(wear)
         weights = bone if isinstance(bone, list) else [{bone: 1.0}] * n
         if mat not in self.mats:
@@ -305,6 +311,41 @@ class Mesh:
                     g.add([i], x, "REPLACE")
             out[atlas] = ob
         return out
+
+
+def looks_inward(verts, faces):
+    """Faces of closed loose pieces that were wound the wrong way round (their volume comes out negative)."""
+    if len(faces) < 4:
+        return np.zeros(len(faces), bool)
+    _, ids = np.unique(np.round(verts * 1e6).astype(np.int64), axis=0, return_inverse=True)
+    n = np.array([len(f) for f in faces])
+    end = np.cumsum(n)
+    first = end - n
+    raw = np.concatenate([np.asarray(f, int) for f in faces])
+    c = ids.ravel()[raw]
+    nxt = np.arange(len(c)) + 1
+    nxt[end - 1] = first
+    lab, own = np.arange(int(c.max()) + 1), np.repeat(np.arange(len(faces)), n)
+    while True:                                                               # loose pieces: joined through shared corners
+        low = np.minimum.reduceat(lab[c], first)
+        new = lab.copy()
+        np.minimum.at(new, c, low[own])
+        new = new[new]
+        if (new == lab).all():
+            break
+        lab = new
+    piece = lab[c[first]]
+    a, b = c, c[nxt]
+    k = len(lab)
+    fwd, rev = a * k + b, b * k + a
+    u, cnt = np.unique(fwd, return_counts=True)
+    ok = (a == b) | ((cnt[np.searchsorted(u, fwd)] == 1) & np.isin(rev, u))
+    shut = np.bincount(piece[own], ~ok, k) == 0
+    o = np.zeros((k, 3))
+    o[piece] = verts[raw[first]]
+    o = o[piece][own]
+    vol = np.bincount(piece[own], np.einsum("ij,ij->i", verts[raw[first]][own] - o, np.cross(verts[raw] - o, verts[raw[nxt]] - o)), k)
+    return (shut & (vol < -1e-13))[piece]
 
 
 def unflicker(meshes, tol=3e-5, lift=2.5e-4):
@@ -581,8 +622,8 @@ def inside_out(verts, F):
     return float((np.cross(Q[:, 2] - Q[:, 0], Q[:, 3] - Q[:, 1]) * Q.mean(1)).sum()) < 0
 
 
-def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=False, weights=None):
-    """Skin a list of equal-size closed rings with quads."""
+def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=False, weights=None, drawn=False):
+    """Skin a list of equal-size closed rings with quads. drawn: keep the winding as given (bowls, bells), do not guess the outside."""
     n = len(rings[0])
     verts = [np.asarray(p, float) for r in rings for p in r]
     F, V = [], []
@@ -618,7 +659,7 @@ def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=F
             q = [pt(j), base, pt(j + 2), pt(j + 1)] if end == 0 else [pt(j), pt(j + 1), pt(j + 2), base]
             F.append(f)
             V.append(q)
-    if inside_out(verts, F):
+    if not drawn and inside_out(verts, F):
         F = [list(reversed(f)) for f in F]
         V = [list(reversed(q)) for q in V]
     M.add(verts, F, V, mat, bone if weights is None else ws, wr, mirror)
@@ -657,8 +698,8 @@ def tube(M, pts, r, mat, bone, seg=10, n=None, ribs=0, rib_depth=0.18, mirror=Fa
     grid_tube(M, rings, mat, bone, caps, mirror=mirror, weights=ws)
 
 
-def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), ref=(0, 0, 1), wear=True, caps=(True, True)):
-    """Turned part. prof: [(radius, height), ...] from base to tip."""
+def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), ref=(0, 0, 1), wear=True, caps=(True, True), drawn=False):
+    """Turned part. prof: [(radius, height), ...] from base to tip. drawn: going up the profile the outside is on its right, also for bowls."""
     caps = (caps[0] or 0 < prof[0][0] < .00105, caps[1] or 0 < prof[-1][0] < .00105)       # a pin-prick in the middle is never meant to stay open
     o, ax = np.asarray(origin, float), unit(axis)
     ref = vec(*ref)
@@ -687,7 +728,7 @@ def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), 
             W.append(0.0)
     rings = [[o + ax * h + (x * math.cos(2 * math.pi * j / seg) * scale[0] + y * math.sin(2 * math.pi * j / seg) * scale[1]) * max(r, 1e-4)
               for j in range(seg)] for r, h in P]
-    grid_tube(M, rings, mat, bone, caps, W if wear else None, mirror)
+    grid_tube(M, rings, mat, bone, caps, W if wear else None, mirror, drawn=drawn)
 
 
 def bm_part(M, bm, mat, bone, mirror=False, wear_edges=True):
@@ -3029,6 +3070,9 @@ def cloth_sheet(Ms, P, lengths, W, H, art, holes, weights, mat="cloth"):
         w = len(I)
         F = [[j * w + i, j * w + i + 1, (j + 1) * w + i + 1, (j + 1) * w + i] for j in range(len(J) - 1) for i in range(w - 1)]
         F = [f for f in F if min(gone[k] for k in f) < .004]
+        q = np.array(Q)[np.array(F)]                                          # its outside looks away from the body
+        if (np.cross(q[:, 2] - q[:, 0], q[:, 3] - q[:, 1]) * (q.mean(1) * vec(1, 1, 0))).sum() < 0:
+            F = [f[::-1] for f in F]
         used = sorted({k for f in F for k in f})
         mp = {k: n for n, k in enumerate(used)}
         M.add([Q[k] for k in used], [[mp[k] for k in f] for f in F], [[uv[k] for k in f] for f in F], mat, [ws[k] for k in used], None, False,
@@ -4923,8 +4967,9 @@ def box(M, frame, size, mat, bone, bev=0.004, seg=2, taper=(1, 1), puff=0.0, cut
     _cut_edges(M, bm, mat, bone, bev, seg, mirror, 20)
 
 
-def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=.006, step=.35, lip=.02, bone=RT, off=0.0, seed=None, mirror=False, tilt=0, yaw=0, spin=0):
-    """Flat panel with a picture on it. look: front, back, left, right, up, down; tilt leans it back, yaw turns it."""
+def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=.006, step=.35, lip=.02, bone=RT, off=0.0, seed=None, mirror=False, tilt=0, yaw=0, spin=0, rear=None):
+    """Flat panel with a picture on it. look: front, back, left, right, up, down; tilt leans it back, yaw turns it.
+    rear: closes the back too: True, or (role, picture) for a different one."""
     r, u = dict(front=(X_, Z_), back=(-X_, Z_), right=(BACK, Z_), left=(MUZZLE, Z_), up=(X_, BACK), down=(X_, MUZZLE))[look]
     if yaw:                                                                   # turned about the vertical, like turn()
         a = rad(yaw)
@@ -4936,6 +4981,13 @@ def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=
     if spin:
         a = rad(spin)
         r, u = r * math.cos(a) + u * math.sin(a), u * math.cos(a) - r * math.sin(a)
+    if rear:
+        role2, art2 = (role, None) if rear is True else rear
+        t2, keep = min(.004, th * .4), M.density
+        M.density = keep * .55                                                # seen less often: a smaller share of the picture
+        c2 = tuple(np.array([cut] * 4 if np.isscalar(cut) else cut)[[3, 2, 1, 0]] * K)
+        face(M, S, g3(x, f, z) + n * (off + t2) * K, -r, u, w * K, h * K, role2, art2 or skin(), t2 * K, 0, c2, bone, min(bev * K, t2 * K * .5), step * K, min(lip, .02) * K, mirror, None if seed is None else seed + 500)
+        M.density = keep
     return face(M, S, g3(x, f, z), r, u, w * K, h * K, role, art or skin(), th * K, off * K, tuple(c * K for c in cut) if not np.isscalar(cut) else cut * K, bone, bev * K, step * K, lip * K, mirror, seed)
 
 
@@ -5926,6 +5978,12 @@ def roll_up(M, p, r, L, mat, yaw=0):
 
 
 # ------------------------------------------------------------- real cloth ---
+def faced(P, F, d=(0, 0, 1)):
+    """Faces of an open sheet, turned so that on the whole it looks along d (place axes)."""
+    q = np.array([[P[v] for v in f[:3]] for f in F], float) * (1, -1, 1)
+    return [f[::-1] for f in F] if (np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]) @ (np.array(d, float) * (1, -1, 1))).sum() < 0 else list(F)
+
+
 def drop_cloth(pts, faces, bodies, frames=45, pins=(), stiff=6.0, weight=.35, gap=.006, puff=0.0, floor=None, wind=0.0, seed=1, shrink=0.0, grip=20.0):
     """Let a sheet fall: Blender's own cloth physics. pts: real metres (x, f, z); faces: vertex numbers;
     bodies: [(verts, faces)] in real metres that it lands on. Returns the settled points."""
@@ -6759,9 +6817,9 @@ def chainlink(M, x0, x1, z0, z1, at=None, d=.12, r=.0045, mat="steel", hole=None
             for k in range(len(R) - 1):
                 for c in range(3):
                     e = (c + 1) % 3
-                    F.append([3 * k + c, 3 * k + e, 3 * k + 3 + e, 3 * k + 3 + c])
+                    F.append([3 * k + c, 3 * k + e, 3 * k + 3 + e, 3 * k + 3 + c][::-1])
                     L = 1.42 * h * K * fine
-                    uv.append([(c * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, (k + 1) * L), (c * r * 1.8 * K * fine, (k + 1) * L)])
+                    uv.append([(c * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, (k + 1) * L), (c * r * 1.8 * K * fine, (k + 1) * L)][::-1])
             M.add(V, F, uv, mat, bone)
 
 
@@ -7326,9 +7384,9 @@ def rounded(w, l, r, n=5):
     return out
 
 
-def folded(M, q, w, l, r, prof, mat, bone=RT, floor=None, n=5):
+def folded(M, q, w, l, r, prof, mat, bone=RT, floor=None, n=5, inner=False):
     """Pressed steel tray: one rounded rectangle after another. prof: [(how far in from the outline, height)];
-    floor: which ends are closed ("first", "last")."""
+    floor: which ends are closed ("first", "last"); inner: a liner, seen from inside."""
     V, F, U = [], [], []
     acc = 0.0
     for i, (d, z) in enumerate(prof):
@@ -7368,6 +7426,8 @@ def folded(M, q, w, l, r, prof, mat, bone=RT, floor=None, n=5):
         FF.append(tuple(o))
         UU.append([uv[k] for k in o])
     bm.free()
+    if inner:
+        FF, UU = [f[::-1] for f in FF], [u[::-1] for u in UU]
     M.add(V, FF, UU, mat, bone)
 
 
@@ -7424,8 +7484,8 @@ def foam(M, q, outer, holes, z, mat, soft=.0022, bone=RT):
                 e = math.dist(P[a], P[b])
                 f = (i * N + a, i * N + b, (i + 1) * N + b, (i + 1) * N + a)
                 uu = [(s * K, 40 + k + rings[i][1] * K), ((s + e) * K, 40 + k + rings[i][1] * K), ((s + e) * K, 40 + k + rings[i + 1][1] * K), (s * K, 40 + k + rings[i + 1][1] * K)]
-                F.append(f if up < 0 else f[::-1])
-                U.append(uu if up < 0 else uu[::-1])
+                F.append(f if up > 0 else f[::-1])
+                U.append(uu if up > 0 else uu[::-1])
                 s += e
         M.add(V, F, U, mat, bone)
         fill([P], z - d, 20)
@@ -7637,9 +7697,9 @@ def ceiling(M, S):
             if (i, j) in gone or (i, j) == lamp_at or (i, j) == (1, 2):
                 continue
             wet = min(math.hypot(i - a, j - b) for a, b in gone) < 1.5
-            pan(M, S, x, f, H + .010, w - .008, t - .008, "board", lambda d, wet=wet: (d.stain(d.rng.uniform(-.2, .2) * K, d.rng.uniform(-.2, .2) * K, .30 * K, 1.0) if wet else None, d.stain(.1 * K, 0, .12 * K, .6) if wet else None), .012, "down", bev=.002, step=.3, tilt=g.uniform(-1.2, 1.2), seed=60 + i * 7 + j)
+            pan(M, S, x, f, H + .010, w - .008, t - .008, "board", lambda d, wet=wet: (d.stain(d.rng.uniform(-.2, .2) * K, d.rng.uniform(-.2, .2) * K, .30 * K, 1.0) if wet else None, d.stain(.1 * K, 0, .12 * K, .6) if wet else None), .012, "down", bev=.002, step=.3, tilt=g.uniform(-1.2, 1.2), seed=60 + i * 7 + j, rear=True)
     # one board fell and broke, another hangs by an edge
-    pan(M, S, x0 + 3.5 * t + .02, .10 + 1.5 * t - .02, H - .20, .56, .55, "board", lambda d: d.stain(0, .1 * K, .3 * K, 1.0), .012, "down", bev=.002, step=.2, tilt=48, seed=91)
+    pan(M, S, x0 + 3.5 * t + .02, .10 + 1.5 * t - .02, H - .20, .56, .55, "board", lambda d: d.stain(0, .1 * K, .3 * K, 1.0), .012, "down", bev=.002, step=.2, tilt=48, seed=91, rear=True)
     for k, (x, f, w, l, a) in enumerate(((.92, 1.42, .34, .26, 20), (1.22, 1.20, .22, .20, -35), (.60, 1.60, .16, .12, 60), (.98, 1.72, .10, .14, 10))):
         P = shape2d(g, 9, w, l, .16)
         q = place((x, f, .006 + .004 * (k == 1)), a, 2 * (k == 1), 3 * (k == 0))

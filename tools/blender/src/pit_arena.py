@@ -119,7 +119,8 @@ def wall(M, S):
         x0, x1 = (s * 3.82, s * 1.22)
         xm, w = (x0 + x1) / 2, abs(x0 - x1)
         words = [("SUMP RATS", .30, -.63, .20, 3, "accent")] if s < 0 else [("DECK KINGS", -.18, -.70, .19, -2, "extra")]
-        pan(M, S, xm, 0, H1 / 2, w, H1, "concrete", concrete_bay(words, s < 0), .34, "front", bev=.02, step=.30, seed=40 + s)
+        pan(M, S, xm, 0, H1 / 2, w, H1, "concrete", concrete_bay(words, s < 0), .34, "front", bev=.02, step=.30, seed=40 + s,
+            rear=("concrete", lambda d: (shutter(d, [("y", -.35), ("y", .45), ("x", 0)], (1.2, .6), 2, 3), weep(d, "stain", [(v * d.w, d.t / 2) for v in (-.3, .05, .38)], (.4, 1.2), (.03, .08), .5), d.scuffs(10, (.10 * K, .5 * K)))))
         # steel above it: two ribbed plates in a frame
         for k in range(2):
             x = xm + (k - .5) * w / 2
@@ -143,9 +144,9 @@ def wall(M, S):
 def gate(M, S):
     # tunnel behind
     for s in (-1, 1):
-        pan(M, S, s * 1.0, -1.05, GH / 2, 2.0, GH, "concrete", lambda d: (shutter(d, [("y", .1)], (.9, .7), 2, 1), d.paint("accent", d.box(0, -.35 * K, 3 * K, .10 * K), .8)), .10, "right" if s < 0 else "left", bev=.008)
-    pan(M, S, 0, -1.05, GH, 2.0, 2.0, "concrete", plain(runs=4), .10, "down", bev=.008)
-    pan(M, S, 0, -2.05, GH / 2, 2.0, GH, "gun", skin(.6, tone=.4), .08, "front", bev=.008)
+        pan(M, S, s * 1.0, -1.05, GH / 2, 2.0, GH, "concrete", lambda d: (shutter(d, [("y", .1)], (.9, .7), 2, 1), d.paint("accent", d.box(0, -.35 * K, 3 * K, .10 * K), .8)), .10, "right" if s < 0 else "left", bev=.008, rear=("concrete", plain(runs=3)))
+    pan(M, S, 0, -1.05, GH, 2.0, 2.0, "concrete", plain(runs=4), .10, "down", bev=.008, rear=("concrete", plain(runs=2)))
+    pan(M, S, 0, -2.05, GH / 2, 2.0, GH, "gun", skin(.6, tone=.4), .08, "front", bev=.008, rear=True)
     pan(M, S, 0, -2.0, 1.05, 1.0, 2.05, "red_", boxpaint([("RED CORNER", 0, .45, .10, 0)], .45), .04, "front", bev=.008)
     turnpart(M, [(.05, 0), (.09, .01), (.09, .05), (.06, .07), (0, .072)], (0, -1.95, 2.24), MUZZLE, "red", 18, caps=(False, False))
     for s in (-1, 1):
@@ -214,7 +215,7 @@ def gallery(M, S):
     for x0, w, c, sd in ((-3.45, 1.05, ("flag_r", "flag_k"), 5), (2.62, 1.05, ("flag_y", "flag_k"), 8)):
         draped(M, [(.02, 4.78), (.06, 4.84), (.115, 4.80), (.125, 4.0), (.135, 3.42)], (-.4, 4.2), x0, w, c, .022, sd, bands=((.72, .80), (.84, .87)), fringe=.05)
     for i, (x, t, c) in enumerate(((-1.95, "BLOOD", "yellow_"), (.75, "ONE MORE", "white_"))):                    # crowd boards, wired on
-        pan(M, S, x, .13, 3.95, .92, .50, c, lambda d, t=t: (spray(d, "accent" if t == "BLOOD" else "rubber", d_text(d, t, 0, .0, .22 if t == "BLOOD" else .135, 4), .004, 1, .015, 4, 3, (.04, .14)), d.stain(.2 * K, -.1 * K, .15 * K, .7), d.scuffs(6)), .010, "front", bev=.002, spin=(3, -5)[i])
+        pan(M, S, x, .13, 3.95, .92, .50, c, lambda d, t=t: (spray(d, "accent" if t == "BLOOD" else "rubber", d_text(d, t, 0, .0, .22 if t == "BLOOD" else .135, 4), .004, 1, .015, 4, 3, (.04, .14)), d.stain(.2 * K, -.1 * K, .15 * K, .7), d.scuffs(6)), .010, "front", bev=.002, spin=(3, -5)[i], rear=("wood", None))
 
 
 def lights(M, S):
@@ -253,7 +254,7 @@ def lights(M, S):
     for s in (-1, 1):                                                         # horn loudspeakers
         p = (s * 1.42, f + .25, 5.72)
         ax = unit(vec(s * .35, -1, -.45))
-        turnpart(M, [(0, -.26), (.07, -.26), (.075, -.12), (.045, -.10), (.05, .02), (.10, .14), (.21, .24), (.225, .245), (.215, .23), (.09, .11), (.03, .02), (0, .02)], p, ax, "white_", 28, caps=(False, False))
+        turnpart(M, [(0, -.26), (.07, -.26), (.075, -.12), (.045, -.10), (.05, .02), (.10, .14), (.21, .24), (.225, .245), (.198, .236), (.088, .142), (.036, .02), (0, .02)], p, ax, "white_", 28, caps=(False, False))
         run(M, [(s * 1.42, f + .15, z - .05), (s * 1.42, f + .15, 5.76), p], .016, "gun", 8, .04)
     for i in range(3):                                                        # string of bulbs over the crowd
         a, b = (-3.9 + 2.6 * i, -1.3, 6.2), (-1.3 + 2.6 * i, -1.3, 6.2)

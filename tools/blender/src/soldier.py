@@ -915,6 +915,9 @@ def cloth_sheet(Ms, P, lengths, W, H, art, holes, weights, mat="cloth"):
         w = len(I)
         F = [[j * w + i, j * w + i + 1, (j + 1) * w + i + 1, (j + 1) * w + i] for j in range(len(J) - 1) for i in range(w - 1)]
         F = [f for f in F if min(gone[k] for k in f) < .004]
+        q = np.array(Q)[np.array(F)]                                          # its outside looks away from the body
+        if (np.cross(q[:, 2] - q[:, 0], q[:, 3] - q[:, 1]) * (q.mean(1) * vec(1, 1, 0))).sum() < 0:
+            F = [f[::-1] for f in F]
         used = sorted({k for f in F for k in f})
         mp = {k: n for n, k in enumerate(used)}
         M.add([Q[k] for k in used], [[mp[k] for k in f] for f in F], [[uv[k] for k in f] for f in F], mat, [ws[k] for k in used], None, False,

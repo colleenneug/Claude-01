@@ -242,6 +242,12 @@ class Mesh:
         canvas: (ids for the two sides, per-face corner canvas pixels)."""
         verts = np.asarray(verts, float)
         n = len(verts)
+        turn = looks_inward(verts, faces)
+        if turn.any():                                                        # turn them round: they would bake dark
+            faces = [list(f)[::-1] if t else f for f, t in zip(faces, turn)]
+            uvs = [list(q)[::-1] if t else q for q, t in zip(uvs, turn)]
+            if canvas:
+                canvas = (canvas[0], [list(q)[::-1] if t else q for q, t in zip(canvas[1], turn)])
         wear = [0.0] * n if wear is None else list(wear)
         weights = bone if isinstance(bone, list) else [{bone: 1.0}] * n
         if mat not in self.mats:
@@ -305,6 +311,41 @@ class Mesh:
                     g.add([i], x, "REPLACE")
             out[atlas] = ob
         return out
+
+
+def looks_inward(verts, faces):
+    """Faces of closed loose pieces that were wound the wrong way round (their volume comes out negative)."""
+    if len(faces) < 4:
+        return np.zeros(len(faces), bool)
+    _, ids = np.unique(np.round(verts * 1e6).astype(np.int64), axis=0, return_inverse=True)
+    n = np.array([len(f) for f in faces])
+    end = np.cumsum(n)
+    first = end - n
+    raw = np.concatenate([np.asarray(f, int) for f in faces])
+    c = ids.ravel()[raw]
+    nxt = np.arange(len(c)) + 1
+    nxt[end - 1] = first
+    lab, own = np.arange(int(c.max()) + 1), np.repeat(np.arange(len(faces)), n)
+    while True:                                                               # loose pieces: joined through shared corners
+        low = np.minimum.reduceat(lab[c], first)
+        new = lab.copy()
+        np.minimum.at(new, c, low[own])
+        new = new[new]
+        if (new == lab).all():
+            break
+        lab = new
+    piece = lab[c[first]]
+    a, b = c, c[nxt]
+    k = len(lab)
+    fwd, rev = a * k + b, b * k + a
+    u, cnt = np.unique(fwd, return_counts=True)
+    ok = (a == b) | ((cnt[np.searchsorted(u, fwd)] == 1) & np.isin(rev, u))
+    shut = np.bincount(piece[own], ~ok, k) == 0
+    o = np.zeros((k, 3))
+    o[piece] = verts[raw[first]]
+    o = o[piece][own]
+    vol = np.bincount(piece[own], np.einsum("ij,ij->i", verts[raw[first]][own] - o, np.cross(verts[raw] - o, verts[raw[nxt]] - o)), k)
+    return (shut & (vol < -1e-13))[piece]
 
 
 def unflicker(meshes, tol=3e-5, lift=2.5e-4):
@@ -581,8 +622,8 @@ def inside_out(verts, F):
     return float((np.cross(Q[:, 2] - Q[:, 0], Q[:, 3] - Q[:, 1]) * Q.mean(1)).sum()) < 0
 
 
-def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=False, weights=None):
-    """Skin a list of equal-size closed rings with quads."""
+def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=False, weights=None, drawn=False):
+    """Skin a list of equal-size closed rings with quads. drawn: keep the winding as given (bowls, bells), do not guess the outside."""
     n = len(rings[0])
     verts = [np.asarray(p, float) for r in rings for p in r]
     F, V = [], []
@@ -618,7 +659,7 @@ def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=F
             q = [pt(j), base, pt(j + 2), pt(j + 1)] if end == 0 else [pt(j), pt(j + 1), pt(j + 2), base]
             F.append(f)
             V.append(q)
-    if inside_out(verts, F):
+    if not drawn and inside_out(verts, F):
         F = [list(reversed(f)) for f in F]
         V = [list(reversed(q)) for q in V]
     M.add(verts, F, V, mat, bone if weights is None else ws, wr, mirror)
@@ -657,8 +698,8 @@ def tube(M, pts, r, mat, bone, seg=10, n=None, ribs=0, rib_depth=0.18, mirror=Fa
     grid_tube(M, rings, mat, bone, caps, mirror=mirror, weights=ws)
 
 
-def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), ref=(0, 0, 1), wear=True, caps=(True, True)):
-    """Turned part. prof: [(radius, height), ...] from base to tip."""
+def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), ref=(0, 0, 1), wear=True, caps=(True, True), drawn=False):
+    """Turned part. prof: [(radius, height), ...] from base to tip. drawn: going up the profile the outside is on its right, also for bowls."""
     caps = (caps[0] or 0 < prof[0][0] < .00105, caps[1] or 0 < prof[-1][0] < .00105)       # a pin-prick in the middle is never meant to stay open
     o, ax = np.asarray(origin, float), unit(axis)
     ref = vec(*ref)
@@ -687,7 +728,7 @@ def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), 
             W.append(0.0)
     rings = [[o + ax * h + (x * math.cos(2 * math.pi * j / seg) * scale[0] + y * math.sin(2 * math.pi * j / seg) * scale[1]) * max(r, 1e-4)
               for j in range(seg)] for r, h in P]
-    grid_tube(M, rings, mat, bone, caps, W if wear else None, mirror)
+    grid_tube(M, rings, mat, bone, caps, W if wear else None, mirror, drawn=drawn)
 
 
 def bm_part(M, bm, mat, bone, mirror=False, wear_edges=True):
@@ -3029,6 +3070,9 @@ def cloth_sheet(Ms, P, lengths, W, H, art, holes, weights, mat="cloth"):
         w = len(I)
         F = [[j * w + i, j * w + i + 1, (j + 1) * w + i + 1, (j + 1) * w + i] for j in range(len(J) - 1) for i in range(w - 1)]
         F = [f for f in F if min(gone[k] for k in f) < .004]
+        q = np.array(Q)[np.array(F)]                                          # its outside looks away from the body
+        if (np.cross(q[:, 2] - q[:, 0], q[:, 3] - q[:, 1]) * (q.mean(1) * vec(1, 1, 0))).sum() < 0:
+            F = [f[::-1] for f in F]
         used = sorted({k for f in F for k in f})
         mp = {k: n for n, k in enumerate(used)}
         M.add([Q[k] for k in used], [[mp[k] for k in f] for f in F], [[uv[k] for k in f] for f in F], mat, [ws[k] for k in used], None, False,
@@ -4923,8 +4967,9 @@ def box(M, frame, size, mat, bone, bev=0.004, seg=2, taper=(1, 1), puff=0.0, cut
     _cut_edges(M, bm, mat, bone, bev, seg, mirror, 20)
 
 
-def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=.006, step=.35, lip=.02, bone=RT, off=0.0, seed=None, mirror=False, tilt=0, yaw=0, spin=0):
-    """Flat panel with a picture on it. look: front, back, left, right, up, down; tilt leans it back, yaw turns it."""
+def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=.006, step=.35, lip=.02, bone=RT, off=0.0, seed=None, mirror=False, tilt=0, yaw=0, spin=0, rear=None):
+    """Flat panel with a picture on it. look: front, back, left, right, up, down; tilt leans it back, yaw turns it.
+    rear: closes the back too: True, or (role, picture) for a different one."""
     r, u = dict(front=(X_, Z_), back=(-X_, Z_), right=(BACK, Z_), left=(MUZZLE, Z_), up=(X_, BACK), down=(X_, MUZZLE))[look]
     if yaw:                                                                   # turned about the vertical, like turn()
         a = rad(yaw)
@@ -4936,6 +4981,13 @@ def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=
     if spin:
         a = rad(spin)
         r, u = r * math.cos(a) + u * math.sin(a), u * math.cos(a) - r * math.sin(a)
+    if rear:
+        role2, art2 = (role, None) if rear is True else rear
+        t2, keep = min(.004, th * .4), M.density
+        M.density = keep * .55                                                # seen less often: a smaller share of the picture
+        c2 = tuple(np.array([cut] * 4 if np.isscalar(cut) else cut)[[3, 2, 1, 0]] * K)
+        face(M, S, g3(x, f, z) + n * (off + t2) * K, -r, u, w * K, h * K, role2, art2 or skin(), t2 * K, 0, c2, bone, min(bev * K, t2 * K * .5), step * K, min(lip, .02) * K, mirror, None if seed is None else seed + 500)
+        M.density = keep
     return face(M, S, g3(x, f, z), r, u, w * K, h * K, role, art or skin(), th * K, off * K, tuple(c * K for c in cut) if not np.isscalar(cut) else cut * K, bone, bev * K, step * K, lip * K, mirror, seed)
 
 
@@ -5926,6 +5978,12 @@ def roll_up(M, p, r, L, mat, yaw=0):
 
 
 # ------------------------------------------------------------- real cloth ---
+def faced(P, F, d=(0, 0, 1)):
+    """Faces of an open sheet, turned so that on the whole it looks along d (place axes)."""
+    q = np.array([[P[v] for v in f[:3]] for f in F], float) * (1, -1, 1)
+    return [f[::-1] for f in F] if (np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]) @ (np.array(d, float) * (1, -1, 1))).sum() < 0 else list(F)
+
+
 def drop_cloth(pts, faces, bodies, frames=45, pins=(), stiff=6.0, weight=.35, gap=.006, puff=0.0, floor=None, wind=0.0, seed=1, shrink=0.0, grip=20.0):
     """Let a sheet fall: Blender's own cloth physics. pts: real metres (x, f, z); faces: vertex numbers;
     bodies: [(verts, faces)] in real metres that it lands on. Returns the settled points."""
@@ -6759,9 +6817,9 @@ def chainlink(M, x0, x1, z0, z1, at=None, d=.12, r=.0045, mat="steel", hole=None
             for k in range(len(R) - 1):
                 for c in range(3):
                     e = (c + 1) % 3
-                    F.append([3 * k + c, 3 * k + e, 3 * k + 3 + e, 3 * k + 3 + c])
+                    F.append([3 * k + c, 3 * k + e, 3 * k + 3 + e, 3 * k + 3 + c][::-1])
                     L = 1.42 * h * K * fine
-                    uv.append([(c * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, (k + 1) * L), (c * r * 1.8 * K * fine, (k + 1) * L)])
+                    uv.append([(c * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, (k + 1) * L), (c * r * 1.8 * K * fine, (k + 1) * L)][::-1])
             M.add(V, F, uv, mat, bone)
 
 
@@ -6868,6 +6926,13 @@ class Swing:
         """A plain place (x, f, z) after the swing."""
         v = self.o + self.R @ (g3(*p) - self.o)
         return v[0] / K, -v[1] / K, v[2] / K
+
+
+class Inward:
+    """The same surface seen from inside: liners and door cards."""
+
+    def __init__(self, s):
+        self.P, self.C, self.N = s.P, s.C, lambda t, u: -s.N(t, u)
 
 
 def cutout(M, H, z0, z1, f0, f1, side, mat, art=None, th=.022, off=0.0, bone=RT, step=.16, bev=.010, seed=None, back=False, on=None, ez=(), ef=(), lip=.012):
@@ -7315,7 +7380,8 @@ def wall(M, S):
         x0, x1 = (s * 3.82, s * 1.22)
         xm, w = (x0 + x1) / 2, abs(x0 - x1)
         words = [("SUMP RATS", .30, -.63, .20, 3, "accent")] if s < 0 else [("DECK KINGS", -.18, -.70, .19, -2, "extra")]
-        pan(M, S, xm, 0, H1 / 2, w, H1, "concrete", concrete_bay(words, s < 0), .34, "front", bev=.02, step=.30, seed=40 + s)
+        pan(M, S, xm, 0, H1 / 2, w, H1, "concrete", concrete_bay(words, s < 0), .34, "front", bev=.02, step=.30, seed=40 + s,
+            rear=("concrete", lambda d: (shutter(d, [("y", -.35), ("y", .45), ("x", 0)], (1.2, .6), 2, 3), weep(d, "stain", [(v * d.w, d.t / 2) for v in (-.3, .05, .38)], (.4, 1.2), (.03, .08), .5), d.scuffs(10, (.10 * K, .5 * K)))))
         # steel above it: two ribbed plates in a frame
         for k in range(2):
             x = xm + (k - .5) * w / 2
@@ -7339,9 +7405,9 @@ def wall(M, S):
 def gate(M, S):
     # tunnel behind
     for s in (-1, 1):
-        pan(M, S, s * 1.0, -1.05, GH / 2, 2.0, GH, "concrete", lambda d: (shutter(d, [("y", .1)], (.9, .7), 2, 1), d.paint("accent", d.box(0, -.35 * K, 3 * K, .10 * K), .8)), .10, "right" if s < 0 else "left", bev=.008)
-    pan(M, S, 0, -1.05, GH, 2.0, 2.0, "concrete", plain(runs=4), .10, "down", bev=.008)
-    pan(M, S, 0, -2.05, GH / 2, 2.0, GH, "gun", skin(.6, tone=.4), .08, "front", bev=.008)
+        pan(M, S, s * 1.0, -1.05, GH / 2, 2.0, GH, "concrete", lambda d: (shutter(d, [("y", .1)], (.9, .7), 2, 1), d.paint("accent", d.box(0, -.35 * K, 3 * K, .10 * K), .8)), .10, "right" if s < 0 else "left", bev=.008, rear=("concrete", plain(runs=3)))
+    pan(M, S, 0, -1.05, GH, 2.0, 2.0, "concrete", plain(runs=4), .10, "down", bev=.008, rear=("concrete", plain(runs=2)))
+    pan(M, S, 0, -2.05, GH / 2, 2.0, GH, "gun", skin(.6, tone=.4), .08, "front", bev=.008, rear=True)
     pan(M, S, 0, -2.0, 1.05, 1.0, 2.05, "red_", boxpaint([("RED CORNER", 0, .45, .10, 0)], .45), .04, "front", bev=.008)
     turnpart(M, [(.05, 0), (.09, .01), (.09, .05), (.06, .07), (0, .072)], (0, -1.95, 2.24), MUZZLE, "red", 18, caps=(False, False))
     for s in (-1, 1):
@@ -7410,7 +7476,7 @@ def gallery(M, S):
     for x0, w, c, sd in ((-3.45, 1.05, ("flag_r", "flag_k"), 5), (2.62, 1.05, ("flag_y", "flag_k"), 8)):
         draped(M, [(.02, 4.78), (.06, 4.84), (.115, 4.80), (.125, 4.0), (.135, 3.42)], (-.4, 4.2), x0, w, c, .022, sd, bands=((.72, .80), (.84, .87)), fringe=.05)
     for i, (x, t, c) in enumerate(((-1.95, "BLOOD", "yellow_"), (.75, "ONE MORE", "white_"))):                    # crowd boards, wired on
-        pan(M, S, x, .13, 3.95, .92, .50, c, lambda d, t=t: (spray(d, "accent" if t == "BLOOD" else "rubber", d_text(d, t, 0, .0, .22 if t == "BLOOD" else .135, 4), .004, 1, .015, 4, 3, (.04, .14)), d.stain(.2 * K, -.1 * K, .15 * K, .7), d.scuffs(6)), .010, "front", bev=.002, spin=(3, -5)[i])
+        pan(M, S, x, .13, 3.95, .92, .50, c, lambda d, t=t: (spray(d, "accent" if t == "BLOOD" else "rubber", d_text(d, t, 0, .0, .22 if t == "BLOOD" else .135, 4), .004, 1, .015, 4, 3, (.04, .14)), d.stain(.2 * K, -.1 * K, .15 * K, .7), d.scuffs(6)), .010, "front", bev=.002, spin=(3, -5)[i], rear=("wood", None))
 
 
 def lights(M, S):
@@ -7449,7 +7515,7 @@ def lights(M, S):
     for s in (-1, 1):                                                         # horn loudspeakers
         p = (s * 1.42, f + .25, 5.72)
         ax = unit(vec(s * .35, -1, -.45))
-        turnpart(M, [(0, -.26), (.07, -.26), (.075, -.12), (.045, -.10), (.05, .02), (.10, .14), (.21, .24), (.225, .245), (.215, .23), (.09, .11), (.03, .02), (0, .02)], p, ax, "white_", 28, caps=(False, False))
+        turnpart(M, [(0, -.26), (.07, -.26), (.075, -.12), (.045, -.10), (.05, .02), (.10, .14), (.21, .24), (.225, .245), (.198, .236), (.088, .142), (.036, .02), (0, .02)], p, ax, "white_", 28, caps=(False, False))
         run(M, [(s * 1.42, f + .15, z - .05), (s * 1.42, f + .15, 5.76), p], .016, "gun", 8, .04)
     for i in range(3):                                                        # string of bulbs over the crowd
         a, b = (-3.9 + 2.6 * i, -1.3, 6.2), (-1.3 + 2.6 * i, -1.3, 6.2)

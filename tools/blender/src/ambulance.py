@@ -184,7 +184,7 @@ def ribbon(M, P, w, n):
 def liner(M, s, fc, r, xo, xi):
     R = [[(s * x, fc + r * math.cos(a), WR + .03 + r * math.sin(a)) for a in np.linspace(-.12, math.pi + .12, 15)] for x in (xo, xi)]
     V = [g3(*p) for q in R for p in q]
-    M.add(V, [([i, i + 1, 15 + i + 1, 15 + i] if s < 0 else [15 + i, 15 + i + 1, i + 1, i]) for i in range(14)], [[(0, 0), (.02, 0), (.02, .05), (0, .05)]] * 14, "black_", RT)
+    M.add(V, [([i, i + 1, 15 + i + 1, 15 + i] if s > 0 else [15 + i, 15 + i + 1, i + 1, i]) for i in range(14)], [[(0, 0), (.02, 0), (.02, .05), (0, .05)]] * 14, "black_", RT)
     pan(M, S_[0], s * xi, fc, WR + .20, 2 * r, .70, "black_", None, .01, "right" if s > 0 else "left", bev=.003)
 
 
@@ -353,7 +353,7 @@ def inside(M, S):
         run(M, [(s * .42, f0 + .15, z1 - .03), (s * .42, f1 - .3, z1 - .03)], .014, "steel", 9)
         for f in np.linspace(f0 + .2, f1 - .35, 4):
             run(M, [(s * .42, f, z1 + .01), (s * .42, f, z1 - .03)], .010, "steel", 6)
-    pan(M, S, 0, f1, (z0 + z1) / 2, 2 * w, z1 - z0, "cream", lambda d: (d.groove(np.abs(d.box(.35 * K, -.05 * K, .62 * K, 1.6 * K, 0, .05 * K)), .006 * K, .002), d.text("NO SMOKING", -.45 * K, .55 * K, .05 * K, 0, "decal")), .02, "back", bev=.004, step=.4)
+    pan(M, S, 0, f1, (z0 + z1) / 2, 2 * w, z1 - z0, "cream", lambda d: (d.groove(np.abs(d.box(.35 * K, -.05 * K, .62 * K, 1.6 * K, 0, .05 * K)), .006 * K, .002), d.text("NO SMOKING", -.45 * K, .55 * K, .05 * K, 0, "decal")), .02, "back", bev=.004, step=.4, rear=("black_", None))
     for x in (-.16, .16):
         cube(M, x, fm - .1, z1 - .004, .14, L * .72, .012, "tube" if x < 0 else "white_", .004, 2)
     # lockers down the left wall, worktop, monitor, drawers

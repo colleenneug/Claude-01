@@ -47,7 +47,7 @@ def bodywork(M, S):
         for fc in (FA, RA_):
             R = [[(s * x, fc + .375 * math.cos(a), ZC + .02 + .375 * math.sin(a)) for a in np.linspace(-.15, math.pi + .15, 15)] for x in (.80, .50)]
             V = [g3(*p) for r in R for p in r]
-            M.add(V, [([i, i + 1, 15 + i + 1, 15 + i] if s < 0 else [15 + i, 15 + i + 1, i + 1, i]) for i in range(14)], [[(0, 0), (.02, 0), (.02, .05), (0, .05)]] * 14, "soot", RT)
+            M.add(V, [([i, i + 1, 15 + i + 1, 15 + i] if s > 0 else [15 + i, 15 + i + 1, i + 1, i]) for i in range(14)], [[(0, 0), (.02, 0), (.02, .05), (0, .05)]] * 14, "soot", RT)
         # pillars and roof rail of the cabin
         zs = np.linspace(BELT, 1.375, 7)
         rail = lambda f, z, o=0: tuple(CABIN.raw(z, CABIN.u(z, f, s)) + np.array((s * o, 0, 0)))
@@ -106,7 +106,7 @@ def doors(M, S):
         art = worn_panel(extra=lambda d: (d.raise_(np.abs(d.y - .05 * K) - .008 * K, .0018, .003), d.raise_(np.abs(d.y + .24 * K) - .020 * K, .0022, .003)))
         cutout(M, BODY, low, BELT, f0 - .006, f1 + .006, s, "rusty", art, th=.030, bone=b, on=H, seed=60 + len(b) + hash_(b), back=False, ef=[.02, .08, .16, .3] if not rear else [.6, .7, .8, .88, .94, .98])
         # inside: steel frame with holes in it, all the trim burnt away
-        cutout(M, BODY, (lambda f: ar(f, .29)) if rear else .29, BELT - .012, f0 - .02, f1 + .02, s, "soot", lambda d: [d.sink(d.box(x * d.w, y * d.t, .20 * d.w, .26 * d.t, 0, .03 * K), .006, .003) for x in (-.27, .02, .29) for y in (-.18, .20)], th=.012, off=-.062, bone=b, on=H, seed=70 + hash_(b))
+        cutout(M, BODY, (lambda f: ar(f, .29)) if rear else .29, BELT - .012, f0 - .02, f1 + .02, s, "soot", lambda d: [d.sink(d.box(x * d.w, y * d.t, .20 * d.w, .26 * d.t, 0, .03 * K), .006, .003) for x in (-.27, .02, .29) for y in (-.18, .20)], th=.012, off=.050, bone=b, on=Inward(H), seed=70 + hash_(b))
         edge_ = lambda f, z, H=H: tuple(np.array(H.P(z, BODY.u(z, f, s))) / K * np.array((1, -1, 1)))
         for f in (f0 - .012, f1 + .012):
             z0 = low(f) if callable(low) else low

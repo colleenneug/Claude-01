@@ -105,6 +105,7 @@ def rooms(M, S):
         plate(M, s, ((z0 - z1) / 2 * K, (z1 - z0) / 2 * K), (-(DEEP - TH) / 2 * K, (DEEP - TH) / 2 * K), 0, .10 * K, mat, RT, bev=.01 * K, step=.6 * K, art=art, seed=int(z0 * 11))
         s = Flat((g3(-3.9, -(TH + DEEP) / 2, (z0 + z1) / 2), MUZZLE, Z_, X_))
         plate(M, s, ((z0 - z1) / 2 * K, (z1 - z0) / 2 * K), (-(DEEP - TH) / 2 * K, (DEEP - TH) / 2 * K), 0, .06 * K, "wall_c", RT, bev=.01 * K, step=.8 * K, art=lambda d: papered(d, 0), seed=int(z0 * 13))
+        pan(M, S, -3.902, -(TH + DEEP) / 2, (z0 + z1) / 2, DEEP - TH, z1 - z0, "brick", lambda d: brickwork(d), .05, "left", bev=.008, step=.8, seed=int(z0 * 17))
     # first floor: door still in its frame, a picture, a radiator, an armchair at the brink
     f = -DEEP + .13
     for x in (.34, 1.26):
@@ -183,7 +184,7 @@ def bed(M, x, f, z):
 
 def shop(M, S):
     """The shop itself: tiles, bare shelves, a counter; its sign torn in half."""
-    pan(M, S, 0, -DEEP + .1, F1 / 2, 7.9, F1 - .1, "wall_c", lambda d: (papered(d, 0), d.scorch(-1.2 * K, .8 * K, 1.4 * K, .8, 0)), .06, bev=.01, step=1.2)
+    pan(M, S, 0, -DEEP + .1, F1 / 2, 7.9, F1 - .1, "wall_c", lambda d: (papered(d, 0), d.scorch(-1.2 * K, .8 * K, 1.4 * K, .8, 0)), .06, bev=.01, step=1.2, rear=("brick", lambda d: brickwork(d)))
     pan(M, S, 0, -(TH + DEEP) / 2, 0, 7.9, DEEP - TH, "tile", lambda d: tilework(d, .30, .30, .006, .10, .04), .035, "up", bev=.004, step=1.0)
     for x0 in (-3.0, -1.4):
         for s in (-.72, .72):

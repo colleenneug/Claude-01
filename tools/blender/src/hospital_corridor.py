@@ -134,9 +134,9 @@ def ceiling(M, S):
             if (i, j) in gone or (i, j) == lamp_at or (i, j) == (1, 2):
                 continue
             wet = min(math.hypot(i - a, j - b) for a, b in gone) < 1.5
-            pan(M, S, x, f, H + .010, w - .008, t - .008, "board", lambda d, wet=wet: (d.stain(d.rng.uniform(-.2, .2) * K, d.rng.uniform(-.2, .2) * K, .30 * K, 1.0) if wet else None, d.stain(.1 * K, 0, .12 * K, .6) if wet else None), .012, "down", bev=.002, step=.3, tilt=g.uniform(-1.2, 1.2), seed=60 + i * 7 + j)
+            pan(M, S, x, f, H + .010, w - .008, t - .008, "board", lambda d, wet=wet: (d.stain(d.rng.uniform(-.2, .2) * K, d.rng.uniform(-.2, .2) * K, .30 * K, 1.0) if wet else None, d.stain(.1 * K, 0, .12 * K, .6) if wet else None), .012, "down", bev=.002, step=.3, tilt=g.uniform(-1.2, 1.2), seed=60 + i * 7 + j, rear=True)
     # one board fell and broke, another hangs by an edge
-    pan(M, S, x0 + 3.5 * t + .02, .10 + 1.5 * t - .02, H - .20, .56, .55, "board", lambda d: d.stain(0, .1 * K, .3 * K, 1.0), .012, "down", bev=.002, step=.2, tilt=48, seed=91)
+    pan(M, S, x0 + 3.5 * t + .02, .10 + 1.5 * t - .02, H - .20, .56, .55, "board", lambda d: d.stain(0, .1 * K, .3 * K, 1.0), .012, "down", bev=.002, step=.2, tilt=48, seed=91, rear=True)
     for k, (x, f, w, l, a) in enumerate(((.92, 1.42, .34, .26, 20), (1.22, 1.20, .22, .20, -35), (.60, 1.60, .16, .12, 60), (.98, 1.72, .10, .14, 10))):
         P = shape2d(g, 9, w, l, .16)
         q = place((x, f, .006 + .004 * (k == 1)), a, 2 * (k == 1), 3 * (k == 0))

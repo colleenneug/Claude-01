@@ -242,6 +242,12 @@ class Mesh:
         canvas: (ids for the two sides, per-face corner canvas pixels)."""
         verts = np.asarray(verts, float)
         n = len(verts)
+        turn = looks_inward(verts, faces)
+        if turn.any():                                                        # turn them round: they would bake dark
+            faces = [list(f)[::-1] if t else f for f, t in zip(faces, turn)]
+            uvs = [list(q)[::-1] if t else q for q, t in zip(uvs, turn)]
+            if canvas:
+                canvas = (canvas[0], [list(q)[::-1] if t else q for q, t in zip(canvas[1], turn)])
         wear = [0.0] * n if wear is None else list(wear)
         weights = bone if isinstance(bone, list) else [{bone: 1.0}] * n
         if mat not in self.mats:
@@ -305,6 +311,41 @@ class Mesh:
                     g.add([i], x, "REPLACE")
             out[atlas] = ob
         return out
+
+
+def looks_inward(verts, faces):
+    """Faces of closed loose pieces that were wound the wrong way round (their volume comes out negative)."""
+    if len(faces) < 4:
+        return np.zeros(len(faces), bool)
+    _, ids = np.unique(np.round(verts * 1e6).astype(np.int64), axis=0, return_inverse=True)
+    n = np.array([len(f) for f in faces])
+    end = np.cumsum(n)
+    first = end - n
+    raw = np.concatenate([np.asarray(f, int) for f in faces])
+    c = ids.ravel()[raw]
+    nxt = np.arange(len(c)) + 1
+    nxt[end - 1] = first
+    lab, own = np.arange(int(c.max()) + 1), np.repeat(np.arange(len(faces)), n)
+    while True:                                                               # loose pieces: joined through shared corners
+        low = np.minimum.reduceat(lab[c], first)
+        new = lab.copy()
+        np.minimum.at(new, c, low[own])
+        new = new[new]
+        if (new == lab).all():
+            break
+        lab = new
+    piece = lab[c[first]]
+    a, b = c, c[nxt]
+    k = len(lab)
+    fwd, rev = a * k + b, b * k + a
+    u, cnt = np.unique(fwd, return_counts=True)
+    ok = (a == b) | ((cnt[np.searchsorted(u, fwd)] == 1) & np.isin(rev, u))
+    shut = np.bincount(piece[own], ~ok, k) == 0
+    o = np.zeros((k, 3))
+    o[piece] = verts[raw[first]]
+    o = o[piece][own]
+    vol = np.bincount(piece[own], np.einsum("ij,ij->i", verts[raw[first]][own] - o, np.cross(verts[raw] - o, verts[raw[nxt]] - o)), k)
+    return (shut & (vol < -1e-13))[piece]
 
 
 def unflicker(meshes, tol=3e-5, lift=2.5e-4):
@@ -581,8 +622,8 @@ def inside_out(verts, F):
     return float((np.cross(Q[:, 2] - Q[:, 0], Q[:, 3] - Q[:, 1]) * Q.mean(1)).sum()) < 0
 
 
-def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=False, weights=None):
-    """Skin a list of equal-size closed rings with quads."""
+def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=False, weights=None, drawn=False):
+    """Skin a list of equal-size closed rings with quads. drawn: keep the winding as given (bowls, bells), do not guess the outside."""
     n = len(rings[0])
     verts = [np.asarray(p, float) for r in rings for p in r]
     F, V = [], []
@@ -618,7 +659,7 @@ def grid_tube(M, rings, mat, bone, closed_ends=(True, True), wear=None, mirror=F
             q = [pt(j), base, pt(j + 2), pt(j + 1)] if end == 0 else [pt(j), pt(j + 1), pt(j + 2), base]
             F.append(f)
             V.append(q)
-    if inside_out(verts, F):
+    if not drawn and inside_out(verts, F):
         F = [list(reversed(f)) for f in F]
         V = [list(reversed(q)) for q in V]
     M.add(verts, F, V, mat, bone if weights is None else ws, wr, mirror)
@@ -657,8 +698,8 @@ def tube(M, pts, r, mat, bone, seg=10, n=None, ribs=0, rib_depth=0.18, mirror=Fa
     grid_tube(M, rings, mat, bone, caps, mirror=mirror, weights=ws)
 
 
-def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), ref=(0, 0, 1), wear=True, caps=(True, True)):
-    """Turned part. prof: [(radius, height), ...] from base to tip."""
+def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), ref=(0, 0, 1), wear=True, caps=(True, True), drawn=False):
+    """Turned part. prof: [(radius, height), ...] from base to tip. drawn: going up the profile the outside is on its right, also for bowls."""
     caps = (caps[0] or 0 < prof[0][0] < .00105, caps[1] or 0 < prof[-1][0] < .00105)       # a pin-prick in the middle is never meant to stay open
     o, ax = np.asarray(origin, float), unit(axis)
     ref = vec(*ref)
@@ -687,7 +728,7 @@ def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), 
             W.append(0.0)
     rings = [[o + ax * h + (x * math.cos(2 * math.pi * j / seg) * scale[0] + y * math.sin(2 * math.pi * j / seg) * scale[1]) * max(r, 1e-4)
               for j in range(seg)] for r, h in P]
-    grid_tube(M, rings, mat, bone, caps, W if wear else None, mirror)
+    grid_tube(M, rings, mat, bone, caps, W if wear else None, mirror, drawn=drawn)
 
 
 def bm_part(M, bm, mat, bone, mirror=False, wear_edges=True):

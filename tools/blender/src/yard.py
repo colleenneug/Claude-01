@@ -58,8 +58,9 @@ def box(M, frame, size, mat, bone, bev=0.004, seg=2, taper=(1, 1), puff=0.0, cut
     _cut_edges(M, bm, mat, bone, bev, seg, mirror, 20)
 
 
-def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=.006, step=.35, lip=.02, bone=RT, off=0.0, seed=None, mirror=False, tilt=0, yaw=0, spin=0):
-    """Flat panel with a picture on it. look: front, back, left, right, up, down; tilt leans it back, yaw turns it."""
+def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=.006, step=.35, lip=.02, bone=RT, off=0.0, seed=None, mirror=False, tilt=0, yaw=0, spin=0, rear=None):
+    """Flat panel with a picture on it. look: front, back, left, right, up, down; tilt leans it back, yaw turns it.
+    rear: closes the back too: True, or (role, picture) for a different one."""
     r, u = dict(front=(X_, Z_), back=(-X_, Z_), right=(BACK, Z_), left=(MUZZLE, Z_), up=(X_, BACK), down=(X_, MUZZLE))[look]
     if yaw:                                                                   # turned about the vertical, like turn()
         a = rad(yaw)
@@ -71,6 +72,13 @@ def pan(M, S, x, f, z, w, h, role, art=None, th=.02, look="front", cut=0.0, bev=
     if spin:
         a = rad(spin)
         r, u = r * math.cos(a) + u * math.sin(a), u * math.cos(a) - r * math.sin(a)
+    if rear:
+        role2, art2 = (role, None) if rear is True else rear
+        t2, keep = min(.004, th * .4), M.density
+        M.density = keep * .55                                                # seen less often: a smaller share of the picture
+        c2 = tuple(np.array([cut] * 4 if np.isscalar(cut) else cut)[[3, 2, 1, 0]] * K)
+        face(M, S, g3(x, f, z) + n * (off + t2) * K, -r, u, w * K, h * K, role2, art2 or skin(), t2 * K, 0, c2, bone, min(bev * K, t2 * K * .5), step * K, min(lip, .02) * K, mirror, None if seed is None else seed + 500)
+        M.density = keep
     return face(M, S, g3(x, f, z), r, u, w * K, h * K, role, art or skin(), th * K, off * K, tuple(c * K for c in cut) if not np.isscalar(cut) else cut * K, bone, bev * K, step * K, lip * K, mirror, seed)
 
 
@@ -1061,6 +1069,12 @@ def roll_up(M, p, r, L, mat, yaw=0):
 
 
 # ------------------------------------------------------------- real cloth ---
+def faced(P, F, d=(0, 0, 1)):
+    """Faces of an open sheet, turned so that on the whole it looks along d (place axes)."""
+    q = np.array([[P[v] for v in f[:3]] for f in F], float) * (1, -1, 1)
+    return [f[::-1] for f in F] if (np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]) @ (np.array(d, float) * (1, -1, 1))).sum() < 0 else list(F)
+
+
 def drop_cloth(pts, faces, bodies, frames=45, pins=(), stiff=6.0, weight=.35, gap=.006, puff=0.0, floor=None, wind=0.0, seed=1, shrink=0.0, grip=20.0):
     """Let a sheet fall: Blender's own cloth physics. pts: real metres (x, f, z); faces: vertex numbers;
     bodies: [(verts, faces)] in real metres that it lands on. Returns the settled points."""
@@ -1894,9 +1908,9 @@ def chainlink(M, x0, x1, z0, z1, at=None, d=.12, r=.0045, mat="steel", hole=None
             for k in range(len(R) - 1):
                 for c in range(3):
                     e = (c + 1) % 3
-                    F.append([3 * k + c, 3 * k + e, 3 * k + 3 + e, 3 * k + 3 + c])
+                    F.append([3 * k + c, 3 * k + e, 3 * k + 3 + e, 3 * k + 3 + c][::-1])
                     L = 1.42 * h * K * fine
-                    uv.append([(c * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, (k + 1) * L), (c * r * 1.8 * K * fine, (k + 1) * L)])
+                    uv.append([(c * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, (k + 1) * L), (c * r * 1.8 * K * fine, (k + 1) * L)][::-1])
             M.add(V, F, uv, mat, bone)
 
 

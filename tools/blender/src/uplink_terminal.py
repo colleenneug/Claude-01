@@ -180,7 +180,7 @@ def dish(M, S):
     back = [(q, z - .0030) for q, z in prof][::-1]
     turnpart(M, back[:-1] + [(.0, -.0030)], tuple(c), vv(d), "enamel", 40, b, caps=(False, False))
     zr = prof[-1][1]
-    turnpart(M, prof + [], tuple(c), vv(d), "white_", 40, b, caps=(False, False))
+    turnpart(M, prof[::-1], tuple(c), vv(d), "white_", 40, b, caps=(False, False), drawn=True)
     turnpart(M, [(R - .0006, zr - .0036), (R + .0030, zr - .0030), (R + .0036, zr), (R + .0022, zr + .0022), (R - .0020, zr + .0006)], tuple(c), vv(d), "gun", 40, b, caps=(False, False))
     for i in range(6):                                                        # ribs behind
         a = rad(60 * i + 30)

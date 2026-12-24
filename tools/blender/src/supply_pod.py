@@ -109,6 +109,10 @@ def capsule(M, S):
             turnpart(M, [(.016, 0), (.016, .010), (.011, .016), (.008, .016), (.007, .006), (0, .006)], p, unit(n), "burntm", 14)
     # back wall stays shut
     plate(M, s, (Z0 + .012, Z1 + .012), (141.8, 218.2), 0, .020 * K, "enamel", RT, bev=.007 * K, step=.045 * K, lip=.012 * K, art=door_art(("DIVISION", "SUPPLY"), "7", [(.0, .40, .22), (-.2, -.3, .10)]), seed=31)
+    i = Shell(-.004)                                                          # its ribbed liner, seen through the open bay
+    n0 = i.N
+    i.N = lambda t, w: -n0(t, w)
+    plate(M, i, (Z0 + .016, Z1 + .008), (217.6, 142.4), 0, .010 * K, "gun", RT, bev=.004 * K, step=.07 * K, lip=.008 * K, seed=391, art=lambda d: ([d.raise_(np.abs(d.y - y * K) - .012 * K, .007, .006) for y in (-.30, -.10, .10, .30)], d.scuffs(6, (.05 * K, .20 * K))))
     # shoulder: armoured collar, then the empty parachute well with its torn rim
     col = Shell()
     col.rr = lambda t: .398 - .165 * float(smooth(1.12, 1.33, t)) ** 1.3
@@ -116,7 +120,7 @@ def capsule(M, S):
         plate(M, col, (1.135, 1.300), (60 * i + 1.2, 60 * i + 58.8), 0, .024 * K, "enamel", RT, bev=.007 * K, step=.045 * K, lip=.012 * K, art=lambda d, i=i: (d.groove(np.abs(d.rim - .022 * K), .003 * K, .0014), d.paint("accent", d.box(0, 0, .034 * K, .09 * K)) if i % 2 else (d.text("TOP", 0, 0, .040 * K, 0, "decal", .18) if i == 0 else d.sink(d.box(0, 0, .12 * K, .012 * K, 0, .006 * K), .006, .002)), d.bolts(.013 * K, .006 * K), d.paint("stain", d.box(0, d.t / 2, d.w, .10 * K), .8, .06 * K), d.scuffs(8, (.03 * K, .12 * K)), flake(d, .3, .08, "trim", streaks=0)), seed=60 + i)
         a = rad(60 * i)
         run(M, [q(r * math.sin(a), r * math.cos(a), z) for r, z in ((.402, 1.140), (.385, 1.19), (.33, 1.255), (.268, 1.31))], .013, "gun", 8)
-    turnpart(M, [(.30, 1.275), (.292, 1.312), (.284, 1.318), (.262, 1.316), (.255, 1.300), (.255, 1.17), (0, 1.17)], o(0), up, "steel", 36)
+    turnpart(M, [(.30, 1.275), (.292, 1.312), (.284, 1.318), (.262, 1.316), (.255, 1.300), (.255, 1.17), (0, 1.17)], o(0), up, "steel", 36, caps=(False, False), drawn=True)
     # beacon on its mast out of the well
     turnpart(M, [(.085, 1.17), (.085, 1.20), (.060, 1.215), (.034, 1.225), (.030, 1.36), (.052, 1.372), (.056, 1.380), (.056, 1.392), (0, 1.394)], o(0), up, "gun", 24)
     for i in range(3):
@@ -269,7 +273,7 @@ def chute(M, S):
     P = drop_cloth(P, F, bodies, 66, stiff=1.4, weight=.3, gap=.010, floor=.002, seed=4, grip=30.0)
     P, F, flat = finer(P, F, flat)
     cols = {"chute_a": [], "chute_b": []}
-    for f in F:
+    for f in faced(P, F):
         u = sum(flat[v][0] for v in f) / len(f)
         cols["chute_b" if int((u + w) / .34) % 3 == 0 else "chute_a"].append(f)
     for mat, fs in cols.items():
