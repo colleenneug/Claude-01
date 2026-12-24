@@ -15,6 +15,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <span>
+#include <string>
 #include <vector>
 
 #include <glm/ext/matrix_transform.hpp>
@@ -325,4 +327,46 @@ TEST_CASE("a frame starts with no joint palettes: last frame's do not pile up") 
   frame.clear();
   CHECK(frame.joints.empty());
   CHECK(frame.meshes.empty());
+}
+
+TEST_CASE("every character the game ships loads: its light body, and each clip moves that body's bones") {
+  // The models from the Blender sessions (app/assets/models/characters): a
+  // file the loader cannot read, or a clip whose bones have other names,
+  // would leave that character as boxes, or crash a player's game.
+  namespace fs = std::filesystem;
+  const fs::path root = PLAYGROUND_CHARACTERS;
+  REQUIRE(fs::is_directory(root));
+  int characters = 0;
+  for (const fs::directory_entry& folder : fs::directory_iterator(root)) {
+    if (!folder.is_directory()) continue;
+    const std::string id = folder.path().filename().string();
+    CAPTURE(id);
+    REQUIRE(fs::is_regular_file(folder.path() / "body.glb"));
+    // The light body is the one slow PCs load; its textures are already 1024.
+    const fs::path lightPath = folder.path() / "body_light.glb";
+    REQUIRE(fs::is_regular_file(lightPath));
+    std::ifstream in(lightPath, std::ios::binary);
+    std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto body = engine::decodeGltf(std::as_bytes(std::span(raw)), lightPath);
+    REQUIRE_MESSAGE(body.has_value(), (body ? std::string() : body.error().message));
+    CHECK_FALSE(body->draws.empty());
+    CHECK(body->skins.size() == 1);
+    for (const char* clipName : {"idle", "walk", "run", "attack", "down", "talk"}) {
+      const fs::path clipPath = folder.path() / (std::string(clipName) + ".glb");
+      if (!fs::is_regular_file(clipPath)) continue;
+      CAPTURE(clipName);
+      std::ifstream clipIn(clipPath, std::ios::binary);
+      std::vector<char> clipRaw((std::istreambuf_iterator<char>(clipIn)), std::istreambuf_iterator<char>());
+      auto clip = engine::decodeGltf(std::as_bytes(std::span(clipRaw)), clipPath);
+      REQUIRE_MESSAGE(clip.has_value(), (clip ? std::string() : clip.error().message));
+      REQUIRE(clip->animations.size() == 1);
+      const engine::BoundClip bound = engine::bindClip(clip->animations[0], body->skeleton, true);
+      for (usize c = 0; c < bound.targets.size(); ++c) {
+        CAPTURE(clip->animations[0].channels[c].node);
+        CHECK(bound.targets[c] >= 0);  // every bone the clip moves is in the body
+      }
+    }
+    ++characters;
+  }
+  CHECK(characters >= 18);
 }

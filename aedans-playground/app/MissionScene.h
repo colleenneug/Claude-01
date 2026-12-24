@@ -53,6 +53,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace playground {
@@ -81,6 +82,11 @@ struct MissionSceneDesc {
   // Must outlive the scene.
   CharacterModels* characters = nullptr;
 };
+
+// Which Strider model another player is drawn as: their doctrine's, known by
+// its ability (PHASE STEP the Wraith, SYSTEMS BREACH the Oracle, AEGIS
+// BARRIER the Bulwark, who wears the standard plate).
+[[nodiscard]] std::string_view striderFor(game::erebus::AbilityKind ability) noexcept;
 
 class MissionScene final : public Scene {
  public:

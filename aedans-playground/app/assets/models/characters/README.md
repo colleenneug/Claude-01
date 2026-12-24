@@ -9,7 +9,8 @@ One folder per character; anyone without a folder is drawn with boxes as before.
     <id>/walk.glb       idle, walk, run, down, talk, attack
     <id>/run.glb
 
-Ids: `strider` (every player), crew by their content id (`marcheva`, `ondo`, ...)
+Ids: the players by doctrine, `strider` (the Bulwark, the standard plate),
+`oracle` and `wraith`; crew by their content id (`marcheva`, `ondo`, ...)
 or `crew` for anyone without their own, and Cybers by kind (`marauder`,
 `thrall`, `warden`, `colossus`, ...: the file names in `cpp/content/enemies`).
 
@@ -22,6 +23,11 @@ Preview any model, playing its first animation:
 
     playground_app --model assets/models/characters/strider/body.glb
 
-Made so far (Blender, animated by `tools/characters`): `strider`, `marauder`,
-`thrall`, `warden`, `drone`, `scarab`. See `tools/characters/README.md` for
+Made so far (Blender, animated by `tools/characters`): the Striders
+`strider`, `oracle`, `wraith`; the Cybers `marauder`, `thrall`, `warden`,
+`drone`, `scarab`; the bosses `conductor`, `executor_1`, `colossus`; `shaw`
+and `crew`. Ready for later (in the game files, not shown yet):
+`oracle_unmasked`, `wraith_unmasked`, `bulwark_unmasked` (the Striders with
+the mask or helmet off, for scenes where they talk) and the armour sets
+`field_plate`, `heavy_plate`. See `tools/characters/README.md` for
 how a new one is made ready.

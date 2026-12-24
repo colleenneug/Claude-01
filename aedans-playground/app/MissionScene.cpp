@@ -605,19 +605,31 @@ const Character* crewCharacter(CharacterModels& characters, const StationCrew::P
 
 }  // namespace
 
+std::string_view striderFor(erebus::AbilityKind ability) noexcept {
+  switch (ability) {
+    case erebus::AbilityKind::Phase: return "wraith";
+    case erebus::AbilityKind::Breach: return "oracle";
+    case erebus::AbilityKind::Barrier:
+    default: return "strider";
+  }
+}
+
 void MissionScene::updateCharacters(f32 dt) {
   if (characters_ == nullptr) return;
-  // The other players: every one a Strider.
+  // The other players, each as their doctrine's Strider (the Oracle's robes,
+  // the Wraith's hood, the Bulwark the standard plate), known by the ability
+  // their loadout brought.
   const usize players = world_->operatives().size();
   operativeRigs_.resize(players);
   operativeSpeed_.resize(players, 0.0f);
-  const Character* strider = characters_->get("strider");
   for (usize i = 0; i < players; ++i) {
     const erebus::Operative& op = world_->operative(i);
     const glm::vec3 moved = op.feet - op.previousFeet;
     const f32 speed = glm::length(glm::vec2(moved.x, moved.z)) * 120.0f;  // a world step is 1/120 s
     operativeSpeed_[i] += (speed - operativeSpeed_[i]) * std::min(1.0f, dt * 8.0f);  // steadier between steps
-    if (strider == nullptr || i == local_) continue;
+    if (i == local_) continue;
+    const Character* strider = characters_->get(striderFor(op.ability));
+    if (strider == nullptr) continue;
     operativeRigs_[i].attach(*strider);
     operativeRigs_[i].update(dt, motionFor(operativeSpeed_[i], op.downed()), operativeSpeed_[i]);
   }

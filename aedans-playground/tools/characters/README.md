@@ -23,9 +23,10 @@ ImageMagick (`convert`) and gltfpack (`npm install gltfpack@0.21.0`).
 
        venv/bin/python anim.py marauder body.glb ../../app/assets/models/characters/marauder
 
-   The first argument is the rig: `strider`, `marauder`, `thrall`, `warden`
-   (one humanoid rig, each standing and moving its own way), `drone` or
-   `scarab`. Bones turn about the character's own axes from the rest pose
+   The first argument is the rig: `strider`, `marauder`, `thrall`, `warden`,
+   `person` (crew and the unmasked Striders: it adds a `talk` clip), or a
+   boss, `conductor`, `executor` or `colossus` (one humanoid rig, each
+   standing and moving its own way), `drone` or `scarab`. Bones turn about the character's own axes from the rest pose
    (`rig.py`), so a new Blender humanoid with the same Rigify bone names
    works as it is.
 

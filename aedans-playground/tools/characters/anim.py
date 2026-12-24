@@ -1,5 +1,5 @@
-# anim.py RIG body.glb out_dir [height]: writes idle/walk/run/attack/down .glb clips for a body.
-# RIG: humanoid | drone | scarab. Bones turn about the character's own axes (x its left,
+# anim.py RIG body.glb out_dir: writes idle/walk/run/attack/down .glb clips for a body (and talk, for a person).
+# RIG: strider | marauder | thrall | warden | person | conductor | executor | colossus (humanoids), drone | scarab. Bones turn about the character's own axes (x its left,
 # y up, z its front) from the rest pose; each clip file is the body's node tree with the
 # animation and no mesh (CharacterModels.h).
 import sys, json, struct, math, os
@@ -86,12 +86,27 @@ def wave(phase, offset=0.0):
 
 # --------------------------------------------------------------------------- humanoids
 
+def rest_arm_angle(rig):
+    """How far below horizontal the upper arm points at rest (the A-pose), in degrees."""
+    d = rig.pos('DEF-forearm.L') - rig.pos('DEF-upper_arm.L')
+    return math.degrees(math.atan2(-d[1], abs(d[0])))
+
+
 def humanoid(rig, kind):
-    """kind: 'strider' | 'marauder' | 'thrall' | 'warden' : how each one stands and moves."""
+    """kind: 'strider' | 'marauder' | 'thrall' | 'warden' (the first enemies), 'person' (crew, the
+    unmasked Striders, anyone who only stands, walks and talks), or a boss: 'conductor',
+    'executor', 'colossus'. Each stands and moves its own way."""
     L, R = '.L', '.R'
-    heavy = kind == 'warden'
-    hunch = 14.0 if kind == 'thrall' else 4.0 if heavy else 2.0
-    arms_down = 32.0 if heavy else 40.0  # from the A-pose to the sides (the warden's plates stay out)
+    bosses = ('conductor', 'executor', 'colossus')
+    heavy = kind in ('warden', 'executor', 'colossus')
+    hunch = 14.0 if kind == 'thrall' else 8.0 if kind == 'colossus' else 4.0 if heavy else 0.0 if kind == 'person' else 2.0
+    # From the A-pose to the sides. The first four were tuned by eye; the rest
+    # bring the arms to about 85 degrees below horizontal from wherever their
+    # A-pose leaves them (a boss's plates and drills stay a little out).
+    if kind in ('strider', 'marauder', 'thrall', 'warden'):
+        arms_down = 32.0 if heavy else 40.0
+    else:
+        arms_down = max(0.0, (78.0 if kind in bosses else 84.0) - rest_arm_angle(rig))
 
     def arm_rest(side, extra_out=0.0, forward=0.0, elbow=10.0):
         sgn = 1 if side == L else -1  # +x is the character's left
@@ -121,8 +136,19 @@ def humanoid(rig, kind):
         p.update(arm_rest(L, extra_out=1.5 * b)); p.update(arm_rest(R, extra_out=1.5 * b))
         if kind == 'marauder':  # its forearm gun held ready, half raised
             p.update(arm_rest(R, forward=35.0, elbow=55.0))
-        if kind == 'warden':
+        if kind in ('warden', 'executor'):
             p.update(arm_rest(R, forward=25.0, elbow=40.0)); p.update(arm_rest(L, forward=20.0, elbow=35.0))
+        if kind == 'colossus':  # the drills held low and ready, turning a little
+            for side, off in ((L, 0.0), (R, 0.5)):
+                p.update(arm_rest(side, forward=30.0 + 4 * wave(ph, off), elbow=45.0, extra_out=6.0))
+        if kind == 'conductor':  # arms lifted from the sides, as if about to lead an orchestra
+            for side, off in ((L, 0.0), (R, 0.5)):
+                p.update(arm_rest(side, forward=18.0 + 6 * wave(ph, off), elbow=35.0 + 8 * wave(ph, off + 0.2), extra_out=25.0))
+            p['DEF-spine.005'] = turn((X, -4 + 3 * wave(ph, 0.1)))
+        if kind == 'person':  # weight on one leg, then the other, hands loose
+            shift = wave(ph * 0.5)
+            p['DEF-spine.001'] = turn((Z, 2.0 * shift), (X, 0.6 * b))
+            p['DEF-thigh.L'] = turn((Z, 1.5 * shift)); p['DEF-thigh.R'] = turn((Z, 1.5 * shift))
         p['DEF-spine'] = ('move', (0.0, -0.006 * (1 + b), 0.0))
         return p
 
@@ -148,10 +174,24 @@ def humanoid(rig, kind):
             for side in (L, R):
                 p.update(arm_rest(side, forward=-30 + 150 * k, elbow=60 - 40 * k, extra_out=10))
             p.update(stance(spine_lean=6 + 22 * k))
+        elif kind == 'colossus':  # a drill driven forward, right then left
+            for side, off in ((R, 0.0), (L, 0.5)):
+                k = math.exp(-((((ph - off) % 1.0) - 0.3) / 0.12) ** 2)
+                p.update(arm_rest(side, forward=35 + 55 * k, elbow=60 - 55 * k, extra_out=4))
+            p['DEF-spine.003'] = turn((X, hunch * 0.6 + 6), (Y, 14 * wave(ph, 0.05)))
+        elif kind == 'conductor':  # both arms sweep up, hold, and cut down: the song strikes
+            k = math.sin(math.pi * min(1.0, ph * 1.25))
+            for side in (L, R):
+                p.update(arm_rest(side, forward=20 + 130 * k, elbow=40 - 30 * k, extra_out=30 - 10 * k))
+            p.update(stance(spine_lean=-10 * k))
+        elif kind == 'person':  # nobody here fights: a startled step back
+            k = math.sin(math.pi * ph)
+            p.update(stance(spine_lean=-8 * k))
+            for side in (L, R): p.update(arm_rest(side, forward=40 * k, elbow=70 * k))
         else:  # aim the gun arm and fire: a kick at a third of the way in
             kick = math.exp(-((ph - 0.33) / 0.06) ** 2)
             p.update(arm_rest(R, forward=88 - 10 * kick, elbow=5 + 12 * kick, extra_out=-10))
-            if kind == 'warden': p.update(arm_rest(L, forward=60, elbow=40, extra_out=-5))
+            if kind in ('warden', 'executor'): p.update(arm_rest(L, forward=60, elbow=40, extra_out=-5))
             p['DEF-spine.003'] = turn((X, hunch * 0.6 - 4 * kick), (Y, -8))
         return p
 
@@ -165,8 +205,19 @@ def humanoid(rig, kind):
         p['DEF-thigh.L'] = turn((X, -12)); p['DEF-shin.L'] = turn((X, 20)); p['DEF-thigh.R'] = turn((X, -4))
         return p, ('move', (0.0, 0.16, 0.0)), root
 
-    return {'idle': (3.0, idle), 'walk': (1.0, lambda ph: gait(ph, False)), 'run': (0.66, lambda ph: gait(ph, True)),
-            'attack': (1.2, attack), 'down': (1.0, None, down)}
+    def talk(ph):  # a person explaining: one hand, then both, the head nodding along
+        p = idle(ph)
+        r = 0.5 + 0.5 * wave(ph * 2)
+        p.update(arm_rest(R, forward=35 + 15 * r, elbow=75 + 15 * wave(ph * 3), extra_out=-5))
+        both = max(0.0, wave(ph, 0.6))
+        p.update(arm_rest(L, forward=10 + 35 * both, elbow=20 + 60 * both, extra_out=-3 * both))
+        p['DEF-spine.005'] = turn((X, 3 * wave(ph * 4)), (Y, 5 * wave(ph, 0.3)))
+        return p
+
+    clips = {'idle': (3.0, idle), 'walk': (1.0, lambda ph: gait(ph, False)), 'run': (0.66, lambda ph: gait(ph, True)),
+             'attack': (1.2 if kind not in bosses else 1.6, attack), 'down': (1.0, None, down)}
+    if kind == 'person': clips['talk'] = (4.0, talk)
+    return clips
 
 
 # --------------------------------------------------------------------------- the drone
