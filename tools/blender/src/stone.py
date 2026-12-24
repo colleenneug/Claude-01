@@ -40,13 +40,13 @@ def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, bl
                 chip = max(0, 1 - (q - a0) / k0) * k0 * .8 * (ch[2] > .45) + max(0, 1 - (a1 - q) / k1) * k1 * .8 * (ch[3] > .45)
                 cols.append((q, o + t * (q - (a0 + a1) / 2) - chip - .045 * (1 - min(1, edge / max(e, 1e-6))), tz * (q - (a0 + a1) / 2), edge < e * .5))
         nr = max(1, int(round(h / cell)))
-        c = min(round_ * h, .07)
+        c = min(round_ * h, .035)
         rows = [(0, 0.0), (1, 0.0), (2, 0.0)] + [(3, c + (h - 2 * c) * i / nr) for i in range(nr + 1)] + [(2, h), (1, h), (0, h)]
         V, wear = [], []
         for kind, dz in rows:
             for a, o, tz, joint in cols:
                 z = z0 + dz
-                s = out(a, z0 + h / 2) + (out(a, z) - out(a, z0 + h / 2)) * .75 + o + swing * h * math.sin(math.pi * min(1, max(0, dz / h))) * .5
+                s = out(a, z0 + h / 2) + (out(a, z) - out(a, z0 + h / 2)) * .75 + o + .4 * swing * h * math.sin(math.pi * min(1, max(0, dz / h))) * .5
                 q = (min(s - .02, s * 0 - depth) if kind == 0 else s - depth * .45 if kind == 1 else s - c * .8 if kind == 2 else s)
                 V.append((a, q, z + warp(a) + float(np.clip(tz, -.3 * h, .3 * h)) * (kind > 1)))
                 wear.append(1.0 if kind == 2 or (kind == 3 and (dz <= c * 1.01 or dz >= h - c * 1.01)) else .6 if joint and kind == 3 else 0.0)
@@ -444,3 +444,77 @@ def serac(M, poly, z0, z1, seed=1, mat="ice", spire=0.0, lean=(0, 0), bone=RT, g
         splinter(M, [r0, rm, r1], mat, .030, int(g.integers(1e6)), bone, .045)
         k, off, ring = s1 if g.uniform() < .6 else k * .98, o, r1
     return np.array([p[:2] for p in ring]), float(np.mean([p[2] for p in ring]))
+
+
+class Cleft:
+    """Relief of a wall that breaks along flat planes: every piece stands at its own depth and leans its own way."""
+
+    def __init__(self, x0, x1, z0, z1, w, h, step, tilt, seed, wob=.25):
+        g = np.random.default_rng(seed)
+        n = max(3, int((x1 - x0 + 2 * w) * (z1 - z0 + 2 * h) / (w * h)))
+        self.P = np.stack([g.uniform(x0 - w, x1 + w, n), g.uniform(z0 - h, z1 + h, n)], 1)
+        for _ in range(6):                                                    # spread them out a little
+            for i in range(n):
+                d = (self.P - self.P[i]) / (w, h)
+                q = np.hypot(d[:, 0], d[:, 1])
+                k = (q > 0) & (q < .9)
+                self.P[i] -= (d[k] / q[k][:, None] * (.9 - q[k])[:, None]).sum(0) * (w, h) * .25
+        self.o, self.t = g.normal(0, step, n), g.normal(0, tilt, (n, 2)) * (1, .5)
+        self.s, self.wob, self.seed = np.array((w, h)), wob, seed
+
+    def __call__(self, p):
+        """p: (n, 2) places on the wall -> how far each stands out."""
+        q3 = np.concatenate([p / self.s.mean() * 1.3, np.full((len(p), 1), self.seed * .7)], 1)
+        q = p + np.stack([fbm(q3, 3, self.seed), fbm(q3 + 30, 3, self.seed + 1)], 1) * self.wob * self.s * 2
+        out = np.empty(len(p))
+        for a in range(0, len(p), 4000):
+            d = q[a:a + 4000, None] - self.P[None]
+            k = ((d / self.s) ** 2).sum(2).argmin(1)
+            out[a:a + 4000] = self.o[k] + (d[np.arange(len(k)), k] * self.t[k]).sum(1)
+        return out
+
+
+def face_wall(M, x0, x1, top, disp, back, cell, mat, bone=RT, z0=0.0, over=5):
+    """A whole cliff in one skin: front from z0 up to top(x), over the crest and down the back. disp(P) for P = [(x, z), ...] gives the front."""
+    nx = int(round((x1 - x0) / cell))
+    X = np.linspace(x0, x1, nx + 1)
+    T = np.array([top(x) for x in X])
+    nz = int(round(T.mean() / cell))
+    W = nx + 1
+    V = []
+    P = np.array([(x, z0 + (t - z0) * i / nz) for i in range(nz + 1) for x, t in zip(X, T)])
+    D = disp(P)
+    V += [(p[0], d, p[1]) for p, d in zip(P, D)]
+    crest = D[-W:]
+    for k in range(1, over + 1):
+        q = k / over
+        V += [(x, d + (back - d) * q, t + .06 * math.sin(3 * x + 5 * q)) for x, d, t in zip(X, crest, T)]
+    rows = nz + 1 + over
+    for q in (.66, .33, 0):
+        V += [(x, back, z0 + (t - z0) * q) for x, t in zip(X, T)]
+    rows += 3
+    V = np.array(V)
+    G_ = [g3(*v) for v in V]
+    run_ = np.r_[0, np.cumsum([np.linalg.norm(V[(i + 1) * W + W // 2] - V[i * W + W // 2]) for i in range(rows - 1)])]
+    F, uv = [], []
+    for i in range(rows - 1):
+        for j in range(nx):
+            F.append([i * W + j, i * W + j + 1, (i + 1) * W + j + 1, (i + 1) * W + j])
+            uv.append([(X[j + a] * K, run_[i + b] * K) for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))])
+    M.add(G_, F, uv, mat, bone)
+    for j, s in ((0, -1), (nx, 1)):                                           # its two ends
+        f = [V[i * W + j] for i in range(nz + 1)]
+        E, EF, EU = [], [], []
+        m = 6
+        for p in f:
+            for k in range(m + 1):
+                E.append((p[0] + s * .10 * math.sin(k * 1.9 + p[2] * 1.3) * (0 < k < m), p[1] + (back - p[1]) * k / m, p[2]))
+        for i in range(nz):
+            for k in range(m):
+                q = [i * (m + 1) + k, (i + 1) * (m + 1) + k, (i + 1) * (m + 1) + k + 1, i * (m + 1) + k + 1]
+                EF.append(q if s < 0 else q[::-1])
+                EU.append([(E[v][1] * K, E[v][2] * K) for v in EF[-1]])
+        a, b, c = (g3(*E[EF[0][k]]) for k in (0, 1, 2))
+        if np.cross(b - a, c - a)[0] * s < 0:
+            EF, EU = [q[::-1] for q in EF], [u[::-1] for u in EU]
+        M.add([g3(*e) for e in E], EF, EU, mat, bone)

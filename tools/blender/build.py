@@ -16,10 +16,14 @@ OUTFITS = ("kit_drifter", "kit_scrapper", "kit_nomad")                        # 
 wrap = lambda t: t.split("\n", 1)[0] + "\n" + "\n".join(t.split("\n", 1)[1][i:i + 160] for i in range(0, len(t.split("\n", 1)[1]), 160))
 person = lambda n: "\n\n".join('%s = r"""%s"""' % (k, wrap((here / "people" / (f + ".b85")).read_text())) for k, f in (("HUMAN_BASE", "base"), ("HUMAN_MASKS", "masks"), ("HUMAN_SHAPE", n)))
 for f in sorted((here / "src").glob("*.py")):
-    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py", "machine.py", "human.py", "outfit.py", "sets.py", "unmasked.py", "parts.py", "guns.py", "makers.py", "ships.py", "yard.py", "cars.py", "alien.py", "stone.py"):
+    if f.name not in ("kit.py", "canvas.py", "soldier.py", "cyber.py", "machine.py", "human.py", "outfit.py", "sets.py", "unmasked.py", "parts.py", "guns.py", "makers.py", "ships.py", "yard.py", "cars.py", "alien.py", "stone.py", "ground.py", "sky.py"):
         shared = kit + ("\n\n" + read("cyber.py") if f.stem in CYBERS else "") + ("\n\n" + read("machine.py") if f.stem in MACHINES + GUNS + ITEMS + SHIPS else "") + ("\n\n" + read("guns.py") if f.stem in GUNS + ITEMS + SHIPS else "") + ("\n\n" + read("ships.py") if f.stem in SHIPS else "")
         if "build_place(" in f.read_text():                                   # walls, buildings, furniture; the alien ones also need the machines' metals
             shared = kit + "\n\n" + "\n\n".join(read(n) for n in (("cyber.py",) if "# needs: cyber" in f.read_text() else ()) + ("machine.py", "guns.py", "ships.py", "yard.py") + (("stone.py",) if "# needs: stone" in f.read_text() else ()) + (("alien.py",) if "# needs: cyber" in f.read_text() else ()) + (("cars.py",) if "# needs: cars" in f.read_text() else ()))
+        if "build_ground(" in f.read_text():                                  # floors: pictures, not models
+            shared = read("kit.py") + "\n\n" + read("ground.py")
+        if "Dome(WIDTH)" in f.read_text():
+            shared = read("kit.py") + "\n\n" + read("sky.py")
         if f.stem in PEOPLE or f.stem in HEADS:
             shared += "\n\n" + read("human.py") + "\n\n" + read("outfit.py") + ("\n\n" + read("sets.py") if f.stem in HEADS else "") + "\n\n" + person(f.stem)
         if f.stem in UNMASKED:

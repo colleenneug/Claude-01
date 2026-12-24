@@ -195,7 +195,7 @@ def build_dig_wall():
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), ("belt_foot", RT, tuple(A), tuple(A + (0, 0, .3))), ("belt_top", RT, tuple(B), tuple(B + (0, 0, .3))), ("barrow", RT, (1.25, 2.55, .1), (1.25, 2.55, .6))]
     return build_place("Excavation Wall", 4.6, {"dig_rock": lambda M, S: (cut_rock(M, S), relic(M, S)), "dig_gear": lambda M, S: (conveyor(M, S), gear(M, S))}, bones, res=720, use=("rock", "sand", "wood", "wood_z", "rusty"),
                        paints={"yellow_": ((.50, .32, .060), (.39, .24, .040)), "red_": ((.36, .070, .040), (.27, .048, .030))}, settle=(.80, (.46, .345, .215)), dusty=.80, dustcol=(.46, .345, .215), dirt=(.26, .185, .110),
-                       alien=dict(scale=.8, dusty=.75, dust=(.40, .30, .19)), rock=((.255, .175, .105), (.400, .295, .185), (.120, .078, .046)), strata=.80, cap=(.47, .36, .23), sandc=((.37, .27, .165), (.48, .365, .235), (.19, .130, .078)), paint=((.110, .150, .095), (.080, .112, .070)))
+                       alien=dict(scale=.8, dusty=.75, dust=(.40, .30, .19)), rock=((.190, .112, .058), (.330, .215, .118), (.078, .044, .024)), strata=.85, cap=(.44, .325, .20), sandc=((.34, .235, .135), (.44, .32, .195), (.16, .105, .060)), paint=((.110, .150, .095), (.080, .112, .070)))
 
 
 if __name__ == "__main__":

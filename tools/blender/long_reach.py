@@ -4934,7 +4934,7 @@ def engines(M, S):
     for a, b, m in ((-.700, -.5225, en), (-.9585, -.7035, en)):
         P((a, b), (.6, 40), m if a > -.8 else bl, heavy(size=.11, vent=.2))
         P((a, b), (41, 67), g, heavy(size=.09, hatch=0, vent=.4, notes=0))
-        P((a, b), (68, 112), en, heavy(size=.11, words=[("LR-01", 0, .2, .0500, -90, "decal", .20)] if a > -.8 else (), stripe=[("accent", "x", -.80, .16), ("accent", "x", .80, .16)]))
+        P((a, b), (68, 112), en, heavy(size=.11, words=[("LR-01", 0, .2, .0335, -90, "decal", .20)] if a > -.8 else (), stripe=[("accent", "x", -.80, .16), ("accent", "x", .80, .16)]))
         P((a, b), (113, 139), g, heavy(size=.09, hatch=0, vent=.4, notes=0))
         P((a, b), (140, 179.4), en, heavy(size=.11, vent=.2))
     P((-.519, -.458), (.6, 89), g, plating(.07, wear=.8, vent=.3, hatch=0, notes=0))

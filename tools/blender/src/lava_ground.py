@@ -142,7 +142,7 @@ def rocks_(M, S):
 def build_lava_ground():
     bones = [(RT, None, (0, 0, 0), (0, 0, .5)), ("melt", RT, (0, 0, 0), (0, 0, .3))]
     return build_place("Lava Ground", 4.2, {"lava_crust": lambda M, S: (crust_(M, S), vent(M, S)), "lava_rocks": lambda M, S: (rocks_(M, S), melt(M, S))}, bones, res=850, use=("rock", "lava", "sand"),
-                       rock=((.0115, .0105, .0110), (.030, .0265, .026), (.0050, .0045, .0050)), strata=0.0, sandc=((.044, .041, .040), (.078, .073, .070), (.018, .0165, .016)))
+                       rock=((.0070, .0064, .0068), (.019, .0168, .0165), (.0030, .0027, .0030)), strata=0.0, sandc=((.030, .028, .027), (.056, .052, .050), (.012, .011, .0105)))
 
 
 if __name__ == "__main__":

@@ -6560,7 +6560,7 @@ class _Ch:
 YARD = dict(SHIP_PAINT, dust=0.0, dirt=(.070, .058, .045), dustcol=(.30, .26, .21), dusty=0.0,
             concrete=((.235, .228, .212), (.330, .320, .298), (.120, .112, .098)), brickc=((.235, .070, .036), (.390, .155, .085), (.115, .042, .028)), mortar=(.36, .34, .30),
             plaster=((.60, .58, .53), (.50, .48, .43)), woodc=((.155, .078, .034), (.310, .175, .085), (.070, .034, .016)), rustc=((.075, .030, .014), (.230, .085, .026), (.360, .160, .055)), rustpaint=None,
-            rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, varnish=None, algae=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
+            facet=.42, rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, varnish=None, algae=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
             leaf=((.030, .065, .014), (.085, .130, .030)), paper=((.62, .59, .50), (.50, .46, .37)), tilec=((.50, .53, .50), (.62, .64, .60)), grout=(.16, .15, .13), cloths={}, walls={}, waterc=(.010, .018, .020), snowc=((.70, .77, .84), (.88, .91, .94), (.36, .50, .64)), sandc=((.42, .22, .105), (.56, .32, .165), (.24, .110, .050)), screen=((.02, .60, .85), (1.0, .42, .08)))
 
 
@@ -6591,6 +6591,8 @@ def _painted(N, c, col, G):
     fl = N.step(.34, .50, N.noise(26, 7, .72))
     col = N.mix(N.mul(c.accent, fl), col, N.mix(N.noise(9, 4), *G["accent"]))
     col = N.mix(N.mul(c.decal, fl), col, G["mark"])
+    if G.get("mark2"):
+        col = N.mix(N.mul(c.extra, fl), col, G["mark2"])
     return N.mix(N.mul(c.rubber, N.mul(fl, .95)), col, (.020, .020, .021))
 
 
@@ -6722,6 +6724,38 @@ def _rusty(G):
     return fn
 
 
+def cleave(N, size, slope=.25, wob=.35):
+    """Height of a broken face: flat facets about `size` metres across, each tilted its own way."""
+    s = size * K
+    q = N.n("ShaderNodeVectorMath", operation="ADD")
+    N.put(q.inputs[0], N.pos)
+    m = N.n("ShaderNodeVectorMath", operation="MULTIPLY_ADD")
+    t = N.n("ShaderNodeTexNoise")
+    N.put(t.inputs["Vector"], N.pos)
+    t.inputs["Scale"].default_value = 1.1 / s
+    t.inputs["Detail"].default_value = 3
+    N.put(m.inputs[0], t.outputs["Color"])
+    m.inputs[1].default_value, m.inputs[2].default_value = (2 * wob * s,) * 3, (-wob * s,) * 3
+    N.put(q.inputs[1], m.outputs[0])
+    v = N.n("ShaderNodeTexVoronoi", feature="F1")
+    N.put(v.inputs["Vector"], q.outputs[0])
+    v.inputs["Scale"].default_value = 1 / s
+    d = N.n("ShaderNodeVectorMath", operation="SUBTRACT")
+    N.put(d.inputs[0], q.outputs[0])
+    N.put(d.inputs[1], v.outputs["Position"])
+    c = N.n("ShaderNodeVectorMath", operation="SUBTRACT")
+    N.put(c.inputs[0], v.outputs["Color"])
+    c.inputs[1].default_value = (.5, .5, .5)
+    o = N.n("ShaderNodeVectorMath", operation="DOT_PRODUCT")
+    N.put(o.inputs[0], d.outputs[0])
+    N.put(o.inputs[1], c.outputs[0])
+    e = N.n("ShaderNodeTexVoronoi", feature="DISTANCE_TO_EDGE")               # faces meet in a soft crease, not in a step
+    N.put(e.inputs["Vector"], q.outputs[0])
+    e.inputs["Scale"].default_value = 1 / s
+    some = N.mul(N.step(.0, .26, e.outputs["Distance"]), N.step(.40, .60, N.noise(.55 / s, 3)))
+    return N.mul(N.mul(o.outputs["Value"], 2 * slope), some), N.split(v.outputs["Color"])[0]
+
+
 def _rock(G):
     def fn(N):
         c = _Ch(N)
@@ -6744,7 +6778,10 @@ def _rock(G):
         r = N.add(.72, N.mul(n2, .25))
         col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
         col, r = weather(N, c, col, r, G, .8)
-        h = N.add(N.mul(c.H, .001), N.add(N.mul(n1, .0060), N.add(N.mul(n2, .0042), N.add(N.mul(n3, .0009), N.mul(crack, -.0050)))))
+        (f1, t1), (f2, t2) = cleave(N, G["facet"], .44), cleave(N, G["facet"] * .31, .36)
+        h = N.add(N.add(f1, N.mul(f2, .8)), N.add(N.mul(c.H, .001), N.add(N.mul(n1, .0040), N.add(N.mul(n2, .0034), N.add(N.mul(n3, .0009), N.mul(crack, -.0050))))))
+        col = N.mix(N.mul(N.step(.25, 1.0, t1), .16), col, k)                    # every face took the weather differently
+        col = N.mix(N.mul(N.step(.55, 1.0, t2), .10), col, tuple(min(1, q * 1.45) for q in b))
         if G["cap"]:                                                          # snow, sand or ash lying on every ledge
             up = N.xyz(N.geo.outputs["Normal"])[2]
             q = N.step(.36, .52, N.add(N.mul(up, .62), N.mul(N.sub(n1, .5), .55)))
@@ -6769,13 +6806,15 @@ def _ice(G):
         frac = N.mul(N.step(.010, .002, N.math("ABSOLUTE", N.sub(N.noise(4.5, 5, .55, dist=.7), .5))), N.step(.45, .58, N.noise(4, 3)))
         col = N.mix(N.mul(frac, .55), col, (.84, .92, .96))
         edge = N.mx(N.attr("wear"), N.step(.52, .62, N.geo.outputs["Pointiness"]))
-        frost = N.math("ADD", N.mul(edge, N.step(.30, .55, n2)), N.mul(N.step(.50, .66, N.noise(9, 6, .7)), .55), clamp=True)
+        (f1, t1), (f2, t2) = cleave(N, .75, .26), cleave(N, .22, .26)
+        col = N.mix(N.mul(N.step(.45, 1.0, t1), .45), col, tuple(q * .62 for q in a))        # clear faces and milky ones
+        frost = N.math("ADD", N.mul(N.mul(edge, .55), N.step(.36, .58, n2)), N.mul(N.step(.54, .68, N.noise(9, 6, .7)), .40), clamp=True)
         col = N.mix(N.mul(frost, .75), col, (.80, .88, .93))
         up = N.xyz(N.geo.outputs["Normal"])[2]
         q = N.step(.42, .56, N.add(N.mul(up, .62), N.mul(N.sub(N.noise(9, 6, .65), .5), .60)))
         col = N.mix(q, col, N.mix(n2, (.74, .79, .85), (.90, .93, .96)))
         r = N.lerp(q, N.add(N.lerp(frost, .07, .48), N.mul(n2, .16)), .84)
-        h = N.lerp(q, N.add(N.mul(n1, .0070), N.add(N.mul(n2, .0026), N.add(N.mul(frac, -.0022), N.mul(n3, .0004)))), N.add(.0070, N.add(N.mul(n2, .0020), N.mul(n3, .0004))))
+        h = N.lerp(q, N.add(N.add(f1, N.add(N.mul(f2, .7), N.mul(n1, .0050))), N.add(N.mul(n2, .0020), N.add(N.mul(frac, -.0022), N.mul(n3, .0004)))), N.add(.0070, N.add(N.mul(n2, .0020), N.mul(n3, .0004))))
         return dict(color=N.mix(N.mul(c.cut, .8), col, k), rough=r, metal=0.0, height=N.add(h, N.mul(c.H, .001)), emit=N.mix(N.mul(N.mul(N.inv(q), N.step(.92, .40, near)), .030), (0, 0, 0), (.06, .42, .80)), power=5.0, round=.0018)
     return fn
 
@@ -6983,6 +7022,61 @@ def pane(S, corners, bone=RT):
     """Clear glass between four corners (real metres): bottom left, bottom right, top right, top left."""
     a, b, c, d = [g3(*p) for p in corners]
     S.panes.append(([[a + (b - a) * u + ((d - a) + ((c - b) - (d - a)) * u) * v for u in (0, .5, 1)] for v in (0, .5, 1)], bone))
+
+
+# --------------------------------------------------------- fences and paint cans ---
+def chainlink(M, x0, x1, z0, z1, at=None, d=.12, r=.0045, mat="steel", hole=None, bone=RT, fine=.35):
+    """Woven wire fence. at(x, z) -> real (x, f, z); hole(x, z) True: no wire there; d: height of a diamond."""
+    at = at or (lambda x, z: (x, 0, z))
+    n, m = max(2, int(round((x1 - x0) / (d / 2)))), max(2, int(round((z1 - z0) / (d / 2))))
+    s, h = (x1 - x0) / n, (z1 - z0) / m
+    for i in range(n):
+        x = x0 + (i + .5) * s
+        runs_, cur = [], []
+        for j in range(m + 1):
+            q = (x + (s / 2 if (i + j) % 2 else -s / 2), z0 + j * h)
+            if hole and hole(*q):
+                if len(cur) > 1:
+                    runs_.append(cur)
+                cur = []
+            else:
+                cur.append((*q, j))
+        if len(cur) > 1:
+            runs_.append(cur)
+        for R in runs_:
+            V, F, uv = [], [], []
+            for a, b, j in R:
+                p = g3(*at(a, b)) + MUZZLE * r * K * (1 if (i + j) % 2 else -1)
+                V += [p - X_ * r * .95 * K - MUZZLE * r * .5 * K, p + X_ * r * .95 * K - MUZZLE * r * .5 * K, p + MUZZLE * r * K]
+            for k in range(len(R) - 1):
+                for c in range(3):
+                    e = (c + 1) % 3
+                    F.append([3 * k + c, 3 * k + e, 3 * k + 3 + e, 3 * k + 3 + c])
+                    L = 1.42 * h * K * fine
+                    uv.append([(c * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, (k + 1) * L), (c * r * 1.8 * K * fine, (k + 1) * L)])
+            M.add(V, F, uv, mat, bone)
+
+
+def spray(d, kind, sd, soft=.010, v=1.0, mist=.05, drips=5, seed=0, length=(.10, .55)):
+    """Paint from a can: soft edge, a haze round it, and runs where the hand was slow. sd: the shape, like any other paint."""
+    d.paint(kind, sd, v, soft * K)
+    if mist:
+        n = noise2(d, .06, 7 + seed)
+        d.paint(kind, sd - mist * K * (.4 + .4 * n), v * .28, mist * .7 * K)
+    if drips:
+        g = np.random.default_rng(seed + 1)
+        edge = np.argwhere((sd < 0) & (np.roll(sd, 1, 0) >= 0))
+        if len(edge):
+            for i, j in edge[g.integers(0, len(edge), drips)]:
+                x, y, L = float(d.x[i, j]), float(d.y[i, j]), g.uniform(*length) * K
+                w = g.uniform(.006, .011) * K
+                q = np.maximum(np.abs(d.x - x) - w * np.clip(1 - (y - d.y) / L * .5, .3, 1), np.maximum(d.y - y - .02 * K, y - L - d.y))
+                d.paint(kind, np.minimum(q, np.hypot(d.x - x, d.y - (y - L)) - w * 1.25), v, .002 * K)
+
+
+def stroke(d, pts, w, closed=False):
+    """A line drawn by hand, in real metres."""
+    return d.path([(x * K, y * K) for x, y in pts], closed) - w / 2 * K
 
 
 # ============================================================================

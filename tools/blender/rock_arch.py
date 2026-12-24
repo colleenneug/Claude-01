@@ -6031,7 +6031,7 @@ class _Ch:
 YARD = dict(SHIP_PAINT, dust=0.0, dirt=(.070, .058, .045), dustcol=(.30, .26, .21), dusty=0.0,
             concrete=((.235, .228, .212), (.330, .320, .298), (.120, .112, .098)), brickc=((.235, .070, .036), (.390, .155, .085), (.115, .042, .028)), mortar=(.36, .34, .30),
             plaster=((.60, .58, .53), (.50, .48, .43)), woodc=((.155, .078, .034), (.310, .175, .085), (.070, .034, .016)), rustc=((.075, .030, .014), (.230, .085, .026), (.360, .160, .055)), rustpaint=None,
-            rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, varnish=None, algae=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
+            facet=.42, rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, varnish=None, algae=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
             leaf=((.030, .065, .014), (.085, .130, .030)), paper=((.62, .59, .50), (.50, .46, .37)), tilec=((.50, .53, .50), (.62, .64, .60)), grout=(.16, .15, .13), cloths={}, walls={}, waterc=(.010, .018, .020), snowc=((.70, .77, .84), (.88, .91, .94), (.36, .50, .64)), sandc=((.42, .22, .105), (.56, .32, .165), (.24, .110, .050)), screen=((.02, .60, .85), (1.0, .42, .08)))
 
 
@@ -6062,6 +6062,8 @@ def _painted(N, c, col, G):
     fl = N.step(.34, .50, N.noise(26, 7, .72))
     col = N.mix(N.mul(c.accent, fl), col, N.mix(N.noise(9, 4), *G["accent"]))
     col = N.mix(N.mul(c.decal, fl), col, G["mark"])
+    if G.get("mark2"):
+        col = N.mix(N.mul(c.extra, fl), col, G["mark2"])
     return N.mix(N.mul(c.rubber, N.mul(fl, .95)), col, (.020, .020, .021))
 
 
@@ -6193,6 +6195,38 @@ def _rusty(G):
     return fn
 
 
+def cleave(N, size, slope=.25, wob=.35):
+    """Height of a broken face: flat facets about `size` metres across, each tilted its own way."""
+    s = size * K
+    q = N.n("ShaderNodeVectorMath", operation="ADD")
+    N.put(q.inputs[0], N.pos)
+    m = N.n("ShaderNodeVectorMath", operation="MULTIPLY_ADD")
+    t = N.n("ShaderNodeTexNoise")
+    N.put(t.inputs["Vector"], N.pos)
+    t.inputs["Scale"].default_value = 1.1 / s
+    t.inputs["Detail"].default_value = 3
+    N.put(m.inputs[0], t.outputs["Color"])
+    m.inputs[1].default_value, m.inputs[2].default_value = (2 * wob * s,) * 3, (-wob * s,) * 3
+    N.put(q.inputs[1], m.outputs[0])
+    v = N.n("ShaderNodeTexVoronoi", feature="F1")
+    N.put(v.inputs["Vector"], q.outputs[0])
+    v.inputs["Scale"].default_value = 1 / s
+    d = N.n("ShaderNodeVectorMath", operation="SUBTRACT")
+    N.put(d.inputs[0], q.outputs[0])
+    N.put(d.inputs[1], v.outputs["Position"])
+    c = N.n("ShaderNodeVectorMath", operation="SUBTRACT")
+    N.put(c.inputs[0], v.outputs["Color"])
+    c.inputs[1].default_value = (.5, .5, .5)
+    o = N.n("ShaderNodeVectorMath", operation="DOT_PRODUCT")
+    N.put(o.inputs[0], d.outputs[0])
+    N.put(o.inputs[1], c.outputs[0])
+    e = N.n("ShaderNodeTexVoronoi", feature="DISTANCE_TO_EDGE")               # faces meet in a soft crease, not in a step
+    N.put(e.inputs["Vector"], q.outputs[0])
+    e.inputs["Scale"].default_value = 1 / s
+    some = N.mul(N.step(.0, .26, e.outputs["Distance"]), N.step(.40, .60, N.noise(.55 / s, 3)))
+    return N.mul(N.mul(o.outputs["Value"], 2 * slope), some), N.split(v.outputs["Color"])[0]
+
+
 def _rock(G):
     def fn(N):
         c = _Ch(N)
@@ -6215,7 +6249,10 @@ def _rock(G):
         r = N.add(.72, N.mul(n2, .25))
         col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
         col, r = weather(N, c, col, r, G, .8)
-        h = N.add(N.mul(c.H, .001), N.add(N.mul(n1, .0060), N.add(N.mul(n2, .0042), N.add(N.mul(n3, .0009), N.mul(crack, -.0050)))))
+        (f1, t1), (f2, t2) = cleave(N, G["facet"], .44), cleave(N, G["facet"] * .31, .36)
+        h = N.add(N.add(f1, N.mul(f2, .8)), N.add(N.mul(c.H, .001), N.add(N.mul(n1, .0040), N.add(N.mul(n2, .0034), N.add(N.mul(n3, .0009), N.mul(crack, -.0050))))))
+        col = N.mix(N.mul(N.step(.25, 1.0, t1), .16), col, k)                    # every face took the weather differently
+        col = N.mix(N.mul(N.step(.55, 1.0, t2), .10), col, tuple(min(1, q * 1.45) for q in b))
         if G["cap"]:                                                          # snow, sand or ash lying on every ledge
             up = N.xyz(N.geo.outputs["Normal"])[2]
             q = N.step(.36, .52, N.add(N.mul(up, .62), N.mul(N.sub(n1, .5), .55)))
@@ -6240,13 +6277,15 @@ def _ice(G):
         frac = N.mul(N.step(.010, .002, N.math("ABSOLUTE", N.sub(N.noise(4.5, 5, .55, dist=.7), .5))), N.step(.45, .58, N.noise(4, 3)))
         col = N.mix(N.mul(frac, .55), col, (.84, .92, .96))
         edge = N.mx(N.attr("wear"), N.step(.52, .62, N.geo.outputs["Pointiness"]))
-        frost = N.math("ADD", N.mul(edge, N.step(.30, .55, n2)), N.mul(N.step(.50, .66, N.noise(9, 6, .7)), .55), clamp=True)
+        (f1, t1), (f2, t2) = cleave(N, .75, .26), cleave(N, .22, .26)
+        col = N.mix(N.mul(N.step(.45, 1.0, t1), .45), col, tuple(q * .62 for q in a))        # clear faces and milky ones
+        frost = N.math("ADD", N.mul(N.mul(edge, .55), N.step(.36, .58, n2)), N.mul(N.step(.54, .68, N.noise(9, 6, .7)), .40), clamp=True)
         col = N.mix(N.mul(frost, .75), col, (.80, .88, .93))
         up = N.xyz(N.geo.outputs["Normal"])[2]
         q = N.step(.42, .56, N.add(N.mul(up, .62), N.mul(N.sub(N.noise(9, 6, .65), .5), .60)))
         col = N.mix(q, col, N.mix(n2, (.74, .79, .85), (.90, .93, .96)))
         r = N.lerp(q, N.add(N.lerp(frost, .07, .48), N.mul(n2, .16)), .84)
-        h = N.lerp(q, N.add(N.mul(n1, .0070), N.add(N.mul(n2, .0026), N.add(N.mul(frac, -.0022), N.mul(n3, .0004)))), N.add(.0070, N.add(N.mul(n2, .0020), N.mul(n3, .0004))))
+        h = N.lerp(q, N.add(N.add(f1, N.add(N.mul(f2, .7), N.mul(n1, .0050))), N.add(N.mul(n2, .0020), N.add(N.mul(frac, -.0022), N.mul(n3, .0004)))), N.add(.0070, N.add(N.mul(n2, .0020), N.mul(n3, .0004))))
         return dict(color=N.mix(N.mul(c.cut, .8), col, k), rough=r, metal=0.0, height=N.add(h, N.mul(c.H, .001)), emit=N.mix(N.mul(N.mul(N.inv(q), N.step(.92, .40, near)), .030), (0, 0, 0), (.06, .42, .80)), power=5.0, round=.0018)
     return fn
 
@@ -6456,6 +6495,61 @@ def pane(S, corners, bone=RT):
     S.panes.append(([[a + (b - a) * u + ((d - a) + ((c - b) - (d - a)) * u) * v for u in (0, .5, 1)] for v in (0, .5, 1)], bone))
 
 
+# --------------------------------------------------------- fences and paint cans ---
+def chainlink(M, x0, x1, z0, z1, at=None, d=.12, r=.0045, mat="steel", hole=None, bone=RT, fine=.35):
+    """Woven wire fence. at(x, z) -> real (x, f, z); hole(x, z) True: no wire there; d: height of a diamond."""
+    at = at or (lambda x, z: (x, 0, z))
+    n, m = max(2, int(round((x1 - x0) / (d / 2)))), max(2, int(round((z1 - z0) / (d / 2))))
+    s, h = (x1 - x0) / n, (z1 - z0) / m
+    for i in range(n):
+        x = x0 + (i + .5) * s
+        runs_, cur = [], []
+        for j in range(m + 1):
+            q = (x + (s / 2 if (i + j) % 2 else -s / 2), z0 + j * h)
+            if hole and hole(*q):
+                if len(cur) > 1:
+                    runs_.append(cur)
+                cur = []
+            else:
+                cur.append((*q, j))
+        if len(cur) > 1:
+            runs_.append(cur)
+        for R in runs_:
+            V, F, uv = [], [], []
+            for a, b, j in R:
+                p = g3(*at(a, b)) + MUZZLE * r * K * (1 if (i + j) % 2 else -1)
+                V += [p - X_ * r * .95 * K - MUZZLE * r * .5 * K, p + X_ * r * .95 * K - MUZZLE * r * .5 * K, p + MUZZLE * r * K]
+            for k in range(len(R) - 1):
+                for c in range(3):
+                    e = (c + 1) % 3
+                    F.append([3 * k + c, 3 * k + e, 3 * k + 3 + e, 3 * k + 3 + c])
+                    L = 1.42 * h * K * fine
+                    uv.append([(c * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, k * L), ((c + 1) * r * 1.8 * K * fine, (k + 1) * L), (c * r * 1.8 * K * fine, (k + 1) * L)])
+            M.add(V, F, uv, mat, bone)
+
+
+def spray(d, kind, sd, soft=.010, v=1.0, mist=.05, drips=5, seed=0, length=(.10, .55)):
+    """Paint from a can: soft edge, a haze round it, and runs where the hand was slow. sd: the shape, like any other paint."""
+    d.paint(kind, sd, v, soft * K)
+    if mist:
+        n = noise2(d, .06, 7 + seed)
+        d.paint(kind, sd - mist * K * (.4 + .4 * n), v * .28, mist * .7 * K)
+    if drips:
+        g = np.random.default_rng(seed + 1)
+        edge = np.argwhere((sd < 0) & (np.roll(sd, 1, 0) >= 0))
+        if len(edge):
+            for i, j in edge[g.integers(0, len(edge), drips)]:
+                x, y, L = float(d.x[i, j]), float(d.y[i, j]), g.uniform(*length) * K
+                w = g.uniform(.006, .011) * K
+                q = np.maximum(np.abs(d.x - x) - w * np.clip(1 - (y - d.y) / L * .5, .3, 1), np.maximum(d.y - y - .02 * K, y - L - d.y))
+                d.paint(kind, np.minimum(q, np.hypot(d.x - x, d.y - (y - L)) - w * 1.25), v, .002 * K)
+
+
+def stroke(d, pts, w, closed=False):
+    """A line drawn by hand, in real metres."""
+    return d.path([(x * K, y * K) for x, y in pts], closed) - w / 2 * K
+
+
 # ============================================================================
 #  STONE - cliffs, caves and quarries: beds of rock that break into blocks,
 #  hanging stone, fallen boulders. Places are given in real metres.
@@ -6498,13 +6592,13 @@ def strata(M, place, length, zs, mat="rock", out=lambda a, z: 0.0, depth=1.0, bl
                 chip = max(0, 1 - (q - a0) / k0) * k0 * .8 * (ch[2] > .45) + max(0, 1 - (a1 - q) / k1) * k1 * .8 * (ch[3] > .45)
                 cols.append((q, o + t * (q - (a0 + a1) / 2) - chip - .045 * (1 - min(1, edge / max(e, 1e-6))), tz * (q - (a0 + a1) / 2), edge < e * .5))
         nr = max(1, int(round(h / cell)))
-        c = min(round_ * h, .07)
+        c = min(round_ * h, .035)
         rows = [(0, 0.0), (1, 0.0), (2, 0.0)] + [(3, c + (h - 2 * c) * i / nr) for i in range(nr + 1)] + [(2, h), (1, h), (0, h)]
         V, wear = [], []
         for kind, dz in rows:
             for a, o, tz, joint in cols:
                 z = z0 + dz
-                s = out(a, z0 + h / 2) + (out(a, z) - out(a, z0 + h / 2)) * .75 + o + swing * h * math.sin(math.pi * min(1, max(0, dz / h))) * .5
+                s = out(a, z0 + h / 2) + (out(a, z) - out(a, z0 + h / 2)) * .75 + o + .4 * swing * h * math.sin(math.pi * min(1, max(0, dz / h))) * .5
                 q = (min(s - .02, s * 0 - depth) if kind == 0 else s - depth * .45 if kind == 1 else s - c * .8 if kind == 2 else s)
                 V.append((a, q, z + warp(a) + float(np.clip(tz, -.3 * h, .3 * h)) * (kind > 1)))
                 wear.append(1.0 if kind == 2 or (kind == 3 and (dz <= c * 1.01 or dz >= h - c * 1.01)) else .6 if joint and kind == 3 else 0.0)
@@ -6902,6 +6996,80 @@ def serac(M, poly, z0, z1, seed=1, mat="ice", spire=0.0, lean=(0, 0), bone=RT, g
         splinter(M, [r0, rm, r1], mat, .030, int(g.integers(1e6)), bone, .045)
         k, off, ring = s1 if g.uniform() < .6 else k * .98, o, r1
     return np.array([p[:2] for p in ring]), float(np.mean([p[2] for p in ring]))
+
+
+class Cleft:
+    """Relief of a wall that breaks along flat planes: every piece stands at its own depth and leans its own way."""
+
+    def __init__(self, x0, x1, z0, z1, w, h, step, tilt, seed, wob=.25):
+        g = np.random.default_rng(seed)
+        n = max(3, int((x1 - x0 + 2 * w) * (z1 - z0 + 2 * h) / (w * h)))
+        self.P = np.stack([g.uniform(x0 - w, x1 + w, n), g.uniform(z0 - h, z1 + h, n)], 1)
+        for _ in range(6):                                                    # spread them out a little
+            for i in range(n):
+                d = (self.P - self.P[i]) / (w, h)
+                q = np.hypot(d[:, 0], d[:, 1])
+                k = (q > 0) & (q < .9)
+                self.P[i] -= (d[k] / q[k][:, None] * (.9 - q[k])[:, None]).sum(0) * (w, h) * .25
+        self.o, self.t = g.normal(0, step, n), g.normal(0, tilt, (n, 2)) * (1, .5)
+        self.s, self.wob, self.seed = np.array((w, h)), wob, seed
+
+    def __call__(self, p):
+        """p: (n, 2) places on the wall -> how far each stands out."""
+        q3 = np.concatenate([p / self.s.mean() * 1.3, np.full((len(p), 1), self.seed * .7)], 1)
+        q = p + np.stack([fbm(q3, 3, self.seed), fbm(q3 + 30, 3, self.seed + 1)], 1) * self.wob * self.s * 2
+        out = np.empty(len(p))
+        for a in range(0, len(p), 4000):
+            d = q[a:a + 4000, None] - self.P[None]
+            k = ((d / self.s) ** 2).sum(2).argmin(1)
+            out[a:a + 4000] = self.o[k] + (d[np.arange(len(k)), k] * self.t[k]).sum(1)
+        return out
+
+
+def face_wall(M, x0, x1, top, disp, back, cell, mat, bone=RT, z0=0.0, over=5):
+    """A whole cliff in one skin: front from z0 up to top(x), over the crest and down the back. disp(P) for P = [(x, z), ...] gives the front."""
+    nx = int(round((x1 - x0) / cell))
+    X = np.linspace(x0, x1, nx + 1)
+    T = np.array([top(x) for x in X])
+    nz = int(round(T.mean() / cell))
+    W = nx + 1
+    V = []
+    P = np.array([(x, z0 + (t - z0) * i / nz) for i in range(nz + 1) for x, t in zip(X, T)])
+    D = disp(P)
+    V += [(p[0], d, p[1]) for p, d in zip(P, D)]
+    crest = D[-W:]
+    for k in range(1, over + 1):
+        q = k / over
+        V += [(x, d + (back - d) * q, t + .06 * math.sin(3 * x + 5 * q)) for x, d, t in zip(X, crest, T)]
+    rows = nz + 1 + over
+    for q in (.66, .33, 0):
+        V += [(x, back, z0 + (t - z0) * q) for x, t in zip(X, T)]
+    rows += 3
+    V = np.array(V)
+    G_ = [g3(*v) for v in V]
+    run_ = np.r_[0, np.cumsum([np.linalg.norm(V[(i + 1) * W + W // 2] - V[i * W + W // 2]) for i in range(rows - 1)])]
+    F, uv = [], []
+    for i in range(rows - 1):
+        for j in range(nx):
+            F.append([i * W + j, i * W + j + 1, (i + 1) * W + j + 1, (i + 1) * W + j])
+            uv.append([(X[j + a] * K, run_[i + b] * K) for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))])
+    M.add(G_, F, uv, mat, bone)
+    for j, s in ((0, -1), (nx, 1)):                                           # its two ends
+        f = [V[i * W + j] for i in range(nz + 1)]
+        E, EF, EU = [], [], []
+        m = 6
+        for p in f:
+            for k in range(m + 1):
+                E.append((p[0] + s * .10 * math.sin(k * 1.9 + p[2] * 1.3) * (0 < k < m), p[1] + (back - p[1]) * k / m, p[2]))
+        for i in range(nz):
+            for k in range(m):
+                q = [i * (m + 1) + k, (i + 1) * (m + 1) + k, (i + 1) * (m + 1) + k + 1, i * (m + 1) + k + 1]
+                EF.append(q if s < 0 else q[::-1])
+                EU.append([(E[v][1] * K, E[v][2] * K) for v in EF[-1]])
+        a, b, c = (g3(*E[EF[0][k]]) for k in (0, 1, 2))
+        if np.cross(b - a, c - a)[0] * s < 0:
+            EF, EU = [q[::-1] for q in EF], [u[::-1] for u in EU]
+        M.add([g3(*e) for e in E], EF, EU, mat, bone)
 
 
 # ============================================================================
