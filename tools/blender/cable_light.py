@@ -1236,8 +1236,98 @@ def _bake_node(m, im):
     t.nodes.active = n
 
 
+def _uv_parts(me):
+    """Every loop's texture position, the connected part each face belongs to, and the faces' loops."""
+    n, m = len(me.loops), len(me.polygons)
+    uv, vert, lo, lt = np.empty(n * 2), np.empty(n, int), np.empty(m, int), np.empty(m, int)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    me.loops.foreach_get("vertex_index", vert)
+    me.polygons.foreach_get("loop_start", lo)
+    me.polygons.foreach_get("loop_total", lt)
+    uv = uv.reshape(-1, 2)
+    face = np.repeat(np.arange(m), lt)
+    _, k = np.unique(np.stack([vert, np.round(uv[:, 0] * 1e5).astype(np.int64), np.round(uv[:, 1] * 1e5).astype(np.int64)], 1), axis=0, return_inverse=True)
+    k, part = k.ravel(), np.arange(m)
+    while True:
+        low = np.full(k.max() + 1, m)
+        np.minimum.at(low, k, part[face])
+        new = part.copy()
+        np.minimum.at(new, face, low[k])
+        new = new[new]
+        if (new == part).all():
+            return uv, part, face, lo, lt
+        part = new
+
+
+def cut_long(obs, longest=.70, piece=.45):
+    """A strip longer than the picture (a pipe, a hem, a crossbar) would make everything else tiny: lay it down in shorter pieces."""
+    area = 0.0
+    for o in obs:
+        uv, _, _, lo, lt = _uv_parts(o.data)
+        nx = np.arange(len(uv)) + 1
+        nx[lo + lt - 1] = lo
+        area += float(np.abs(np.add.reduceat(uv[:, 0] * uv[nx, 1] - uv[nx, 0] * uv[:, 1], lo)).sum()) / 2
+    side = math.sqrt(area / .65)                                             # the picture's side once everything is packed well
+    pieces = 0
+    for o in obs:
+        me = o.data
+        # single faces that long get cut across first
+        ed = bmesh.new()
+        ed.from_mesh(me)
+        lay = ed.loops.layers.uv.active
+        far = {}
+        for f in ed.faces:
+            for l in f.loops:
+                d = (l[lay].uv - l.link_loop_next[lay].uv).length
+                if d > longest * side:
+                    far[l.edge] = max(far.get(l.edge, 0), int(math.ceil(d / (piece * side))) - 1)
+        if far:
+            kept = None
+            if me.has_custom_normals:
+                ns = [tuple(c.vector) for c in me.corner_normals]
+                kept = ed.loops.layers.float_vector.new("kept")
+                for f in ed.faces:
+                    for l in f.loops:
+                        l[kept] = ns[l.index]
+            for n in sorted(set(far.values())):
+                bmesh.ops.subdivide_edges(ed, edges=[e for e, k in far.items() if k == n and e.is_valid], cuts=n, use_grid_fill=False, quad_corner_type="STRAIGHT_CUT")
+            ns = [tuple(l[kept]) for f in ed.faces for l in f.loops] if kept else None
+            if kept:
+                ed.loops.layers.float_vector.remove(kept)
+            ed.to_mesh(me)
+            if ns:
+                me.normals_split_custom_set([tuple(unit(vec(*q))) if any(q) else (0, 0, 0) for q in ns])
+        ed.free()
+        uv, part, face, lo, lt = _uv_parts(me)
+        order = np.argsort(part[face], kind="stable")
+        ids, first = np.unique(part[face][order], return_index=True)
+        moved = False
+        for a, b in zip(first, list(first[1:]) + [len(order)]):
+            k = order[a:b]
+            q = uv[k] - uv[k].mean(0)
+            if np.hypot(*np.ptp(q, 0)) < longest * side:
+                continue
+            axis = np.linalg.eigh(q.T @ q)[1][:, 1]
+            t = q @ axis
+            L = float(np.ptp(t))
+            if L < longest * side:
+                continue
+            n = int(math.ceil(L / (piece * side)))
+            fs, back = np.unique(face[k], return_inverse=True)
+            mid = np.bincount(back.ravel(), t) / np.bincount(back.ravel())
+            step = np.clip(((mid - t.min()) / L * n).astype(int), 0, n - 1)
+            uv[k] += (step[back.ravel()] * 3.7 * side)[:, None]
+            moved, pieces = True, pieces + n
+        if moved:
+            me.uv_layers.active.data.foreach_set("uv", uv.astype(np.float32).ravel())
+            me.update()
+    if pieces:
+        print("long strips laid down in %d pieces" % pieces)
+
+
 def pack_uvs(obs, margin):
     """Pack several objects into one shared texture square, keeping true scale."""
+    cut_long(obs)
     # Blender stretches the layout to the active image's shape, so make that image square
     im = bpy.data.images.get("square") or bpy.data.images.new("square", 8, 8)
     for m in {m for o in obs for m in o.data.materials}:
@@ -1246,8 +1336,47 @@ def pack_uvs(obs, margin):
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
-    bpy.ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=margin)
     bpy.ops.object.mode_set(mode="OBJECT")
+
+    def get():
+        out = []
+        for o in obs:
+            q = np.empty(len(o.data.loops) * 2, np.float32)
+            o.data.uv_layers.active.data.foreach_get("uv", q)
+            out.append(q)
+        return out
+
+    def put(uvs):
+        for o, q in zip(obs, uvs):
+            o.data.uv_layers.active.data.foreach_set("uv", q)
+            o.data.update()
+
+    def used(uvs):
+        """Share of the square that the parts fill: the tighter they lie, the sharper the picture."""
+        a = 0.0
+        for o, q in zip(obs, uvs):
+            n = len(o.data.polygons)
+            lo, lt = np.empty(n, int), np.empty(n, int)
+            o.data.polygons.foreach_get("loop_start", lo)
+            o.data.polygons.foreach_get("loop_total", lt)
+            q = q.reshape(-1, 2).astype(float)
+            nx = np.arange(len(q)) + 1
+            nx[lo + lt - 1] = lo
+            a += float(np.abs(np.add.reduceat(q[:, 0] * q[nx, 1] - q[nx, 0] * q[:, 1], lo)).sum()) / 2
+        return a
+
+    before, best = get(), (0.0, None, "")
+    for how in ("ANY", "CARDINAL", "AXIS_ALIGNED"):                       # no single way of turning the parts is best for every model
+        put(before)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.pack_islands(rotate=True, rotate_method=how, margin_method="FRACTION", margin=margin)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        now = get()
+        best = max(best, (used(now), now, how), key=lambda t: t[0])
+    put(best[1])
+    print("packed %s: %.0f%% of the picture used" % (best[2], 100 * best[0]))
 
 
 def metric_uvs(ob, density=1.0):
@@ -5443,7 +5572,7 @@ def bricks_loose(M, n, where, seed=1, mat="brick", size=(.215, .102, .065), bone
         cube(M, x, f, z, size[0] * k, size[1], size[2], mat, .006, 1, g.uniform(0, 360), g.uniform(-30, 30), g.uniform(-30, 30), bone)
 
 
-def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge=None):
+def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge=None, cut=None):
     """Ground: height(x, f) in real metres on a grid; base: how far down the sides go; edge(u, v) -> (x, f) bends the outline."""
     V, F, uv = [], [], []
     xs, fs = np.linspace(0, 1, nx + 1), np.linspace(0, 1, nf + 1)
@@ -5456,6 +5585,8 @@ def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge
     for j in range(nf):
         for i in range(nx):
             q = quad(i, j)[::-1]                                              # front is -Y: turn it over so that it faces up
+            if cut is not None and max(V[k][2] for k in q) <= cut * K:        # nothing lies here
+                continue
             F.append(q)
             uv.append([(V[k][0], V[k][1]) for k in q])
     if base is not None:
@@ -6928,28 +7059,28 @@ def ceiling(M, S):
 
 def bundle(M, S):
     g = np.random.default_rng(12)
-    ends = [np.array((-.72 * .88 + .05, 0, TOPZ - .20)), np.array((.72 * .88 - .05, 0, TOPZ - .20))]
+    ends = [np.array((-.72 * .88 + .028, 0, TOPZ - .180)), np.array((.72 * .88 - .028, 0, TOPZ - .180))]              # inside the glands
     mats = ("hose", "hose", "red_", "hose", "blue", "yellow_", "hose", "hose", "steel", "hose", "red_")
     for i, m in enumerate(mats):
         a, r = i * 2.4, .0
         o = np.array((0, .030 * math.sqrt(i / len(mats)) * math.cos(a), .030 * math.sqrt(i / len(mats)) * math.sin(a)))
         drop, ph = g.uniform(.50, .62) if i < 9 else g.uniform(.74, .92), g.uniform(0, 6.28)
         P = []
-        for k in np.linspace(0, 1, 26):
+        for k in np.linspace(0, 1, 28 if i < 9 else 48):
             p = ends[0] + (ends[1] - ends[0]) * k
             w = 4 * k * (1 - k)
             tight = 1.0 if i < 9 else 1 + 1.5 * w
             tw = 5.5 * k
             q = np.array((0, o[1] * math.cos(tw) - o[2] * math.sin(tw), o[1] * math.sin(tw) + o[2] * math.cos(tw))) * tight
-            P.append(tuple(p + q + np.array((.008 * math.sin(9 * k + ph), .012 * w * math.sin(5 * k + ph), -.56 * w if i < 9 else -drop * w))))
+            P.append(tuple(p + q + np.array((.008 * math.sin(9 * k + ph), .012 * w * math.sin(5 * k + ph), -.58 * w if i < 9 else -drop * w))))
         run(M, P, (.0125, .011, .010, .013, .009, .0105, .0085, .012, .0105, .009, .008)[i], m, 9)
-    at_ = lambda k: tuple(ends[0] + (ends[1] - ends[0]) * k + np.array((0, 0, -.56 * 4 * k * (1 - k))))
+    at_ = lambda k: tuple(ends[0] + (ends[1] - ends[0]) * k + np.array((0, 0, -.58 * 4 * k * (1 - k))))
     for k in (.06, .20, .34, .5, .66, .80, .94):                              # ties
         c, d = np.array(at_(k)), np.array(at_(k + .01)) - np.array(at_(k - .01))
         turnpart(M, [(.044, -.011), (.050, -.008), (.050, .008), (.044, .011)], tuple(c), at(*d), "strap_" if k != .5 else "steel", 16, caps=(False, False))
         cube(M, c[0], c[1] + .050, c[2], .018, .020, .014, "strap_" if k != .5 else "steel", .003)
     # a cut cable with bare copper ends
-    P = [(ends[1][0] - .06, .02, TOPZ - .19), (.44, .055, 1.55), (.40, .06, 1.22), (.42, .07, 1.05)]
+    P = [(ends[1][0], .014, TOPZ - .178), (.560, .040, 1.80), (.455, .058, 1.55), (.405, .062, 1.24), (.42, .07, 1.05)]
     run(M, P, .0095, "red_", 9, .12)
     for a in range(5):
         run(M, [P[-1], (P[-1][0] + .012 * math.cos(a * 1.257), P[-1][1] + .012 * math.sin(a * 1.257), 1.012), (P[-1][0] + .026 * math.cos(a * 1.257), P[-1][1] + .026 * math.sin(a * 1.257), .992)], .0016, "copper", 5)
@@ -6963,9 +7094,10 @@ def lamp_unit(M, S):
         z = zc - .090 - .034 * i
         ring_ = [((.011 * math.cos(a) if i % 2 else 0), (0 if i % 2 else .011 * math.cos(a)), z + .021 * math.sin(a)) for a in np.linspace(0, 6.2832, 13)]
         run(M, ring_, .0036, "steel", 6, 0, b, ends=(False, False))
-    run(M, [(.045 + .024 * math.cos(t * 2 * math.pi * 7), .0 + .024 * math.sin(t * 2 * math.pi * 7), zc - .06 - .20 * t) for t in np.linspace(0, 1, 100)], .0052, "yellow_", 6, 0, b)
     zt = zc - .30
-    turnpart(M, [(0, .030), (.018, .030), (.024, .018), (.046, .012), (.060, 0), (.066, -.05), (.060, -.10), (.070, -.108), (.190, -.176), (.198, -.190), (.194, -.194), (.066, -.118), (0, -.112)], (0, 0, zt), Z_, "enamel", 36, b)
+    coil = [(.045 + .024 * math.cos(t * 2 * math.pi * 7), .024 * math.sin(t * 2 * math.pi * 7), zc - .075 - .165 * t) for t in np.linspace(0, 1, 140)]
+    run(M, [(.018, -.006, zc - .020), (.040, -.016, zc - .046), (.060, -.012, zc - .066)] + coil + [(.066, .014, zt + .052), (.050, .020, zt + .046), (.030, .012, zt + .040), (.012, .004, zt + .026)], .0052, "yellow_", 7, 0, b)      # from the bundle into the lamp's cap
+    turnpart(M, [(0, .030), (.018, .030), (.024, .018), (.046, .012), (.060, 0), (.066, -.05), (.060, -.10), (.070, -.108), (.190, -.176), (.198, -.190), (.194, -.194), (.066, -.118), (0, -.112)], (0, 0, zt), Z_, "enamel", 56, b)
     for i in range(10):                                                       # cooling fins
         a = i * math.pi / 5
         cube(M, .070 * math.sin(a), .070 * math.cos(a), zt - .05, .006, .026, .080, "steel", .002, yaw=-math.degrees(a), bone=b)

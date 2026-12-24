@@ -1233,8 +1233,98 @@ def _bake_node(m, im):
     t.nodes.active = n
 
 
+def _uv_parts(me):
+    """Every loop's texture position, the connected part each face belongs to, and the faces' loops."""
+    n, m = len(me.loops), len(me.polygons)
+    uv, vert, lo, lt = np.empty(n * 2), np.empty(n, int), np.empty(m, int), np.empty(m, int)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    me.loops.foreach_get("vertex_index", vert)
+    me.polygons.foreach_get("loop_start", lo)
+    me.polygons.foreach_get("loop_total", lt)
+    uv = uv.reshape(-1, 2)
+    face = np.repeat(np.arange(m), lt)
+    _, k = np.unique(np.stack([vert, np.round(uv[:, 0] * 1e5).astype(np.int64), np.round(uv[:, 1] * 1e5).astype(np.int64)], 1), axis=0, return_inverse=True)
+    k, part = k.ravel(), np.arange(m)
+    while True:
+        low = np.full(k.max() + 1, m)
+        np.minimum.at(low, k, part[face])
+        new = part.copy()
+        np.minimum.at(new, face, low[k])
+        new = new[new]
+        if (new == part).all():
+            return uv, part, face, lo, lt
+        part = new
+
+
+def cut_long(obs, longest=.70, piece=.45):
+    """A strip longer than the picture (a pipe, a hem, a crossbar) would make everything else tiny: lay it down in shorter pieces."""
+    area = 0.0
+    for o in obs:
+        uv, _, _, lo, lt = _uv_parts(o.data)
+        nx = np.arange(len(uv)) + 1
+        nx[lo + lt - 1] = lo
+        area += float(np.abs(np.add.reduceat(uv[:, 0] * uv[nx, 1] - uv[nx, 0] * uv[:, 1], lo)).sum()) / 2
+    side = math.sqrt(area / .65)                                             # the picture's side once everything is packed well
+    pieces = 0
+    for o in obs:
+        me = o.data
+        # single faces that long get cut across first
+        ed = bmesh.new()
+        ed.from_mesh(me)
+        lay = ed.loops.layers.uv.active
+        far = {}
+        for f in ed.faces:
+            for l in f.loops:
+                d = (l[lay].uv - l.link_loop_next[lay].uv).length
+                if d > longest * side:
+                    far[l.edge] = max(far.get(l.edge, 0), int(math.ceil(d / (piece * side))) - 1)
+        if far:
+            kept = None
+            if me.has_custom_normals:
+                ns = [tuple(c.vector) for c in me.corner_normals]
+                kept = ed.loops.layers.float_vector.new("kept")
+                for f in ed.faces:
+                    for l in f.loops:
+                        l[kept] = ns[l.index]
+            for n in sorted(set(far.values())):
+                bmesh.ops.subdivide_edges(ed, edges=[e for e, k in far.items() if k == n and e.is_valid], cuts=n, use_grid_fill=False, quad_corner_type="STRAIGHT_CUT")
+            ns = [tuple(l[kept]) for f in ed.faces for l in f.loops] if kept else None
+            if kept:
+                ed.loops.layers.float_vector.remove(kept)
+            ed.to_mesh(me)
+            if ns:
+                me.normals_split_custom_set([tuple(unit(vec(*q))) if any(q) else (0, 0, 0) for q in ns])
+        ed.free()
+        uv, part, face, lo, lt = _uv_parts(me)
+        order = np.argsort(part[face], kind="stable")
+        ids, first = np.unique(part[face][order], return_index=True)
+        moved = False
+        for a, b in zip(first, list(first[1:]) + [len(order)]):
+            k = order[a:b]
+            q = uv[k] - uv[k].mean(0)
+            if np.hypot(*np.ptp(q, 0)) < longest * side:
+                continue
+            axis = np.linalg.eigh(q.T @ q)[1][:, 1]
+            t = q @ axis
+            L = float(np.ptp(t))
+            if L < longest * side:
+                continue
+            n = int(math.ceil(L / (piece * side)))
+            fs, back = np.unique(face[k], return_inverse=True)
+            mid = np.bincount(back.ravel(), t) / np.bincount(back.ravel())
+            step = np.clip(((mid - t.min()) / L * n).astype(int), 0, n - 1)
+            uv[k] += (step[back.ravel()] * 3.7 * side)[:, None]
+            moved, pieces = True, pieces + n
+        if moved:
+            me.uv_layers.active.data.foreach_set("uv", uv.astype(np.float32).ravel())
+            me.update()
+    if pieces:
+        print("long strips laid down in %d pieces" % pieces)
+
+
 def pack_uvs(obs, margin):
     """Pack several objects into one shared texture square, keeping true scale."""
+    cut_long(obs)
     # Blender stretches the layout to the active image's shape, so make that image square
     im = bpy.data.images.get("square") or bpy.data.images.new("square", 8, 8)
     for m in {m for o in obs for m in o.data.materials}:
@@ -1243,8 +1333,47 @@ def pack_uvs(obs, margin):
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
-    bpy.ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=margin)
     bpy.ops.object.mode_set(mode="OBJECT")
+
+    def get():
+        out = []
+        for o in obs:
+            q = np.empty(len(o.data.loops) * 2, np.float32)
+            o.data.uv_layers.active.data.foreach_get("uv", q)
+            out.append(q)
+        return out
+
+    def put(uvs):
+        for o, q in zip(obs, uvs):
+            o.data.uv_layers.active.data.foreach_set("uv", q)
+            o.data.update()
+
+    def used(uvs):
+        """Share of the square that the parts fill: the tighter they lie, the sharper the picture."""
+        a = 0.0
+        for o, q in zip(obs, uvs):
+            n = len(o.data.polygons)
+            lo, lt = np.empty(n, int), np.empty(n, int)
+            o.data.polygons.foreach_get("loop_start", lo)
+            o.data.polygons.foreach_get("loop_total", lt)
+            q = q.reshape(-1, 2).astype(float)
+            nx = np.arange(len(q)) + 1
+            nx[lo + lt - 1] = lo
+            a += float(np.abs(np.add.reduceat(q[:, 0] * q[nx, 1] - q[nx, 0] * q[:, 1], lo)).sum()) / 2
+        return a
+
+    before, best = get(), (0.0, None, "")
+    for how in ("ANY", "CARDINAL", "AXIS_ALIGNED"):                       # no single way of turning the parts is best for every model
+        put(before)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.pack_islands(rotate=True, rotate_method=how, margin_method="FRACTION", margin=margin)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        now = get()
+        best = max(best, (used(now), now, how), key=lambda t: t[0])
+    put(best[1])
+    print("packed %s: %.0f%% of the picture used" % (best[2], 100 * best[0]))
 
 
 def metric_uvs(ob, density=1.0):

@@ -1236,8 +1236,98 @@ def _bake_node(m, im):
     t.nodes.active = n
 
 
+def _uv_parts(me):
+    """Every loop's texture position, the connected part each face belongs to, and the faces' loops."""
+    n, m = len(me.loops), len(me.polygons)
+    uv, vert, lo, lt = np.empty(n * 2), np.empty(n, int), np.empty(m, int), np.empty(m, int)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    me.loops.foreach_get("vertex_index", vert)
+    me.polygons.foreach_get("loop_start", lo)
+    me.polygons.foreach_get("loop_total", lt)
+    uv = uv.reshape(-1, 2)
+    face = np.repeat(np.arange(m), lt)
+    _, k = np.unique(np.stack([vert, np.round(uv[:, 0] * 1e5).astype(np.int64), np.round(uv[:, 1] * 1e5).astype(np.int64)], 1), axis=0, return_inverse=True)
+    k, part = k.ravel(), np.arange(m)
+    while True:
+        low = np.full(k.max() + 1, m)
+        np.minimum.at(low, k, part[face])
+        new = part.copy()
+        np.minimum.at(new, face, low[k])
+        new = new[new]
+        if (new == part).all():
+            return uv, part, face, lo, lt
+        part = new
+
+
+def cut_long(obs, longest=.70, piece=.45):
+    """A strip longer than the picture (a pipe, a hem, a crossbar) would make everything else tiny: lay it down in shorter pieces."""
+    area = 0.0
+    for o in obs:
+        uv, _, _, lo, lt = _uv_parts(o.data)
+        nx = np.arange(len(uv)) + 1
+        nx[lo + lt - 1] = lo
+        area += float(np.abs(np.add.reduceat(uv[:, 0] * uv[nx, 1] - uv[nx, 0] * uv[:, 1], lo)).sum()) / 2
+    side = math.sqrt(area / .65)                                             # the picture's side once everything is packed well
+    pieces = 0
+    for o in obs:
+        me = o.data
+        # single faces that long get cut across first
+        ed = bmesh.new()
+        ed.from_mesh(me)
+        lay = ed.loops.layers.uv.active
+        far = {}
+        for f in ed.faces:
+            for l in f.loops:
+                d = (l[lay].uv - l.link_loop_next[lay].uv).length
+                if d > longest * side:
+                    far[l.edge] = max(far.get(l.edge, 0), int(math.ceil(d / (piece * side))) - 1)
+        if far:
+            kept = None
+            if me.has_custom_normals:
+                ns = [tuple(c.vector) for c in me.corner_normals]
+                kept = ed.loops.layers.float_vector.new("kept")
+                for f in ed.faces:
+                    for l in f.loops:
+                        l[kept] = ns[l.index]
+            for n in sorted(set(far.values())):
+                bmesh.ops.subdivide_edges(ed, edges=[e for e, k in far.items() if k == n and e.is_valid], cuts=n, use_grid_fill=False, quad_corner_type="STRAIGHT_CUT")
+            ns = [tuple(l[kept]) for f in ed.faces for l in f.loops] if kept else None
+            if kept:
+                ed.loops.layers.float_vector.remove(kept)
+            ed.to_mesh(me)
+            if ns:
+                me.normals_split_custom_set([tuple(unit(vec(*q))) if any(q) else (0, 0, 0) for q in ns])
+        ed.free()
+        uv, part, face, lo, lt = _uv_parts(me)
+        order = np.argsort(part[face], kind="stable")
+        ids, first = np.unique(part[face][order], return_index=True)
+        moved = False
+        for a, b in zip(first, list(first[1:]) + [len(order)]):
+            k = order[a:b]
+            q = uv[k] - uv[k].mean(0)
+            if np.hypot(*np.ptp(q, 0)) < longest * side:
+                continue
+            axis = np.linalg.eigh(q.T @ q)[1][:, 1]
+            t = q @ axis
+            L = float(np.ptp(t))
+            if L < longest * side:
+                continue
+            n = int(math.ceil(L / (piece * side)))
+            fs, back = np.unique(face[k], return_inverse=True)
+            mid = np.bincount(back.ravel(), t) / np.bincount(back.ravel())
+            step = np.clip(((mid - t.min()) / L * n).astype(int), 0, n - 1)
+            uv[k] += (step[back.ravel()] * 3.7 * side)[:, None]
+            moved, pieces = True, pieces + n
+        if moved:
+            me.uv_layers.active.data.foreach_set("uv", uv.astype(np.float32).ravel())
+            me.update()
+    if pieces:
+        print("long strips laid down in %d pieces" % pieces)
+
+
 def pack_uvs(obs, margin):
     """Pack several objects into one shared texture square, keeping true scale."""
+    cut_long(obs)
     # Blender stretches the layout to the active image's shape, so make that image square
     im = bpy.data.images.get("square") or bpy.data.images.new("square", 8, 8)
     for m in {m for o in obs for m in o.data.materials}:
@@ -1246,8 +1336,47 @@ def pack_uvs(obs, margin):
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
-    bpy.ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=margin)
     bpy.ops.object.mode_set(mode="OBJECT")
+
+    def get():
+        out = []
+        for o in obs:
+            q = np.empty(len(o.data.loops) * 2, np.float32)
+            o.data.uv_layers.active.data.foreach_get("uv", q)
+            out.append(q)
+        return out
+
+    def put(uvs):
+        for o, q in zip(obs, uvs):
+            o.data.uv_layers.active.data.foreach_set("uv", q)
+            o.data.update()
+
+    def used(uvs):
+        """Share of the square that the parts fill: the tighter they lie, the sharper the picture."""
+        a = 0.0
+        for o, q in zip(obs, uvs):
+            n = len(o.data.polygons)
+            lo, lt = np.empty(n, int), np.empty(n, int)
+            o.data.polygons.foreach_get("loop_start", lo)
+            o.data.polygons.foreach_get("loop_total", lt)
+            q = q.reshape(-1, 2).astype(float)
+            nx = np.arange(len(q)) + 1
+            nx[lo + lt - 1] = lo
+            a += float(np.abs(np.add.reduceat(q[:, 0] * q[nx, 1] - q[nx, 0] * q[:, 1], lo)).sum()) / 2
+        return a
+
+    before, best = get(), (0.0, None, "")
+    for how in ("ANY", "CARDINAL", "AXIS_ALIGNED"):                       # no single way of turning the parts is best for every model
+        put(before)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.pack_islands(rotate=True, rotate_method=how, margin_method="FRACTION", margin=margin)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        now = get()
+        best = max(best, (used(now), now, how), key=lambda t: t[0])
+    put(best[1])
+    print("packed %s: %.0f%% of the picture used" % (best[2], 100 * best[0]))
 
 
 def metric_uvs(ob, density=1.0):
@@ -5443,7 +5572,7 @@ def bricks_loose(M, n, where, seed=1, mat="brick", size=(.215, .102, .065), bone
         cube(M, x, f, z, size[0] * k, size[1], size[2], mat, .006, 1, g.uniform(0, 360), g.uniform(-30, 30), g.uniform(-30, 30), bone)
 
 
-def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge=None):
+def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge=None, cut=None):
     """Ground: height(x, f) in real metres on a grid; base: how far down the sides go; edge(u, v) -> (x, f) bends the outline."""
     V, F, uv = [], [], []
     xs, fs = np.linspace(0, 1, nx + 1), np.linspace(0, 1, nf + 1)
@@ -5456,6 +5585,8 @@ def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge
     for j in range(nf):
         for i in range(nx):
             q = quad(i, j)[::-1]                                              # front is -Y: turn it over so that it faces up
+            if cut is not None and max(V[k][2] for k in q) <= cut * K:        # nothing lies here
+                continue
             F.append(q)
             uv.append([(V[k][0], V[k][1]) for k in q])
     if base is not None:
@@ -7495,6 +7626,28 @@ def inside(M, S):
     turnpart(M, [(.08, -.26), (.09, -.24), (.09, .24), (.08, .26)], (.43, -1.68, .23), MUZZLE, "rustbare", 14)
 
 
+def crazed(M, q, seed, n=6):
+    """The net of fine white cracks that holds a laminated screen together, on both faces of the sheet."""
+    g = np.random.default_rng(seed)
+    at = lambda a, b: (q[0] * (1 - a) + q[1] * a) * (1 - b) + (q[3] * (1 - a) + q[2] * a) * b
+    out = unit(np.cross(q[1] - q[0], q[3] - q[0]))
+    P = [[at((i + (g.uniform(-.38, .38) if 0 < i < n else 0)) / n, (j + (g.uniform(-.38, .38) if 0 < j < n else 0)) / n) for i in range(n + 1)] for j in range(n + 1)]
+    V, F, uv = [], [], []
+    for j in range(n + 1):
+        for i in range(n + 1):
+            for a, b in ((1, 0), (0, 1), (1, 1) if (i + j) % 2 else (-1, 1)):
+                if not (0 <= i + a <= n and j + b <= n) or g.uniform() < .16:
+                    continue
+                p, r = P[j][i], P[j + b][i + a]
+                s_ = unit(np.cross(r - p, out)) * g.uniform(.0005, .0013)
+                k = len(V)
+                V += [g3(*(c + out * .0016)) for c in (p - s_, p + s_, r + s_, r - s_)]
+                F.append([k, k + 1, k + 2, k + 3])
+                L = float(np.linalg.norm(r - p)) * K
+                uv.append([(0, 0), (.004 * K, 0), (.004 * K, L), (0, L)])
+    M.add(V, F, uv, "crack_", RT)
+
+
 def glass_and_floor(M, S):
     # windscreen: laminated, so it sagged in one crazed sheet and tore
     row = lambda z, u: tuple(CABIN.raw(z, u))
@@ -7506,6 +7659,7 @@ def glass_and_floor(M, S):
             if (j, i) in ((2, 3), (2, 4), (1, 4), (2, 5), (1, 1)):
                 continue
             pane(S, [tuple(grid[j][i]), tuple(grid[j][i + 1]), tuple(grid[j + 1][i + 1]), tuple(grid[j + 1][i])])
+            crazed(M, [np.array(grid[j][i]), np.array(grid[j][i + 1]), np.array(grid[j + 1][i + 1]), np.array(grid[j + 1][i])], 100 * j + i)
     for a in (0, 1):
         strip(M, [tuple(np.array(row((BELT + .015, 1.375)[a], u)) + np.array((0, .012, 0))) for u in np.linspace(-41, 41, 13)], .055, .035, "rustbare", (0, .7, .7))
     g = np.random.default_rng(3)
@@ -7523,15 +7677,36 @@ def glass_and_floor(M, S):
     for s in (-1, 1):                                                         # wipers
         run(M, [(s * .1 - .25, .93, .985), (s * .1 + .20, .80, 1.05)], .007, "rustbare", 5)
     for k, (x, f, w, l, h) in enumerate(((.80, FA, .26, .34, .06), (-.74, FA, .22, .32, .035), (.15, 1.35, .55, .40, .045), (.76, RA_, .20, .30, .03), (-.76, RA_, .20, .30, .03), (.1, -1.75, .60, .30, .035), (.98, .35, .20, .42, .025), (-1.0, -.75, .24, .40, .022))):       # ash where something burned longest
-        field(M, x - w, x + w, f - l, f + l, lambda a, b, x=x, f=f, w=w, l=l, h=h, k=k: h * max(0, 1 - math.hypot((a - x) / w, (b - f) / l) ** 1.6) * (1 + .7 * float(vnoise(np.array([[a * 17, b * 17, k]]))[0])) - .004, "ash", 14, 14, edge=lambda u, v, x=x, f=f, w=w, l=l, k=k: (x + w * (2 * u - 1) * math.sqrt(1 - (2 * v - 1) ** 2 * .5) * (1 + .10 * math.sin(v * 19 + k)), f + l * (2 * v - 1) * math.sqrt(1 - (2 * u - 1) ** 2 * .5) * (1 + .10 * math.sin(u * 17 + k * 2))))
+        def high(a, b):
+            n = [.5 + .5 * float(vnoise(np.array([[a * q, b * q, k * 3.1]]))[0]) for q in (5.0, 13.0, 34.0)]
+            r = math.hypot((a - x) / w, (b - f) / l) + .34 * (n[0] - .5) + .20 * (n[1] - .5) + .13 * (n[2] - .5)          # the edge frays where it meets the road
+            return max(0, 1 - r * r) ** .8 * (.55 + .9 * n[1]) - .10 if r < 1 else -.10
+        V, F, uv, ns, nr = [g3(x, f, .004 + h * max(.1, high(x, f)))], [], [], 56, 7
+        for i in range(ns):
+            c, s_ = w * math.cos(2 * math.pi * i / ns), l * math.sin(2 * math.pi * i / ns)
+            R = next((q for q in np.arange(.25, 1.6, .02) if high(x + c * q, f + s_ * q) <= 0), 1.0)
+            for j in range(1, nr + 1):
+                q = R * (j / nr) ** .8
+                V.append(g3(x + c * q, f + s_ * q, .003 + h * max(0, high(x + c * q, f + s_ * q)) if j < nr else -.002))
+        at = lambda i, j: 0 if j == 0 else 1 + (i % ns) * nr + j - 1
+        for i in range(ns):
+            for j in range(nr):
+                q = [at(i, j), at(i, j + 1), at(i + 1, j + 1)] + ([at(i + 1, j)] if j else [])
+                F.append(q[::-1])
+                uv.append([(V[a][0], V[a][1]) for a in q[::-1]])
+        M.add(V, F, uv, "ash", RT)
+        for _ in range(16):                                                   # flakes the wind took a little further
+            a, r, c = g.uniform(0, 6.283), g.uniform(1.0, 1.6), g.uniform(.008, .026)
+            q = place((x + w * r * math.cos(a), f + l * r * math.sin(a), .004), g.uniform(0, 360), g.uniform(-8, 8))
+            prism(M, shape2d(g, 6, c, c * g.uniform(.5, 1), .3), q.X, q.F, .0015, q(0, 0, .0015), "ash", 0)
     for (x, s, fc), (flat, bare, steer) in {(.745, 1, FA): (1, True, -14), (-.745, -1, FA): (1.0, False, -14), (.745, 1, RA_): (1.0, False, 0), (-.745, -1, RA_): (1.0, False, 0)}.items():
         tyre(M, (x, fc, WR * (1 - .16 * flat) if not bare else WR * .955), WR, .20, s, flat, ("hose", "rustbare"), 5, RT, bare, steer)
 
 
 def build_wrecked_car():
-    paints = {"soot": ((.030, .027, .025), (.018, .016, .015)), "plastic": ((.052, .050, .048), (.030, .029, .028)), "lamp_": ((.240, .018, .012), (.140, .010, .008)), "spare_": ((.3, .3, .3), (.2, .2, .2))}
+    paints = {"soot": ((.030, .027, .025), (.018, .016, .015)), "plastic": ((.052, .050, .048), (.030, .029, .028)), "lamp_": ((.240, .018, .012), (.140, .010, .008)), "crack_": ((.50, .54, .52), (.36, .39, .38))}
     bones = [(RT, None, (0, 0, 0), (0, .5, 0))] + [(b, RT, (s * .83, f0, .30), (s * .83, f0, .90)) for b, (s, f0, f1, o) in DOORS.items()] + [("bonnet", RT, (0, .88, .97), (0, 1.4, .95)), ("tailgate", RT, (0, -1.60, 1.36), (0, -1.85, 1.0))]
-    return build_place("Wrecked Car", 2.05, {"wreck_body": lambda M, S: (bodywork(M, S), doors(M, S)), "wreck_rest": lambda M, S: (inside(M, S), glass_and_floor(M, S))}, bones, res=1200, use=("rusty", "rustbare"), paints=paints, glass=((.62, .72, .70), .34),
+    return build_place("Wrecked Car", 2.05, {"wreck_body": lambda M, S: (bodywork(M, S), doors(M, S)), "wreck_rest": lambda M, S: (inside(M, S), glass_and_floor(M, S))}, bones, res=1200, use=("rusty", "rustbare"), paints=paints, glass=((.100, .125, .118), .50),
                        cloths=dict(ash=((.110, .105, .098), (.190, .182, .170))), rustpaint=((.200, .196, .188), (.115, .112, .108)), rustc=((.085, .036, .019), (.235, .092, .036), (.330, .165, .080)), mark=(.03, .03, .03), dusty=.42, dustcol=(.34, .32, .29), wear=.005)
 
 

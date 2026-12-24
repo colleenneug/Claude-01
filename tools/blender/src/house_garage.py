@@ -34,6 +34,7 @@ def shell_(M, S):
     for s, look in ((-1, "right"), (1, "left")):
         pan(M, S, s * W2, DEEP / 2, H / 2, DEEP, H, "wall_a", blocks, T_ * .5, look, bev=.004, step=.4, off=-T_ * .5)
         cube(M, s * (W2 + T_ * .55), DEEP / 2 - T_ / 2, H / 2, T_ * .9, DEEP + T_, H, "wall_a", .008)
+        cube(M, s * (W2 + T_ * .05), -T_ / 2, H / 2, T_ * .2, T_ - .006, H - .006, "wall_a", .002)                 # closes the corner behind
         pan(M, S, s * (W2 + T_ - .004), DEEP / 2 - T_ / 2, H / 2, DEEP + T_ - .01, H - .01, "wall_a", lambda d: blocks(d, dado=False), .014, "right" if s > 0 else "left", bev=.003, step=.6)      # its outside
     # floor: poured slab with a saw cut, tyre marks and the oil
     def slab(d):

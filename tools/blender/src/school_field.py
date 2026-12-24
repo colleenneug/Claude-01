@@ -65,7 +65,9 @@ def turf(d):
 
 def ground(M, S):
     plate(M, Lawn(), (6.0, 0.0), (-5, 5), -.004 * K, .004 * K, "turf", RT, bev=.002 * K, step=.34 * K, lip=.01 * K, art=turf, seed=3)
+    keep, M.density = M.density, M.density * .3                                # only its edge shows under the lawn
     field(M, -5, 5, 0, 6, lambda x, f: hump(x, f) - .012, "soil", 12, 8, base=-.18)
+    M.density = keep
     g = np.random.default_rng(5)
     V, F, uv = [], [], []
     n = 0
@@ -88,8 +90,8 @@ def ground(M, S):
                 V += [g3(o[0] - s * w * ww, o[1] + c * w * ww, o[2]), g3(o[0] + s * w * ww, o[1] - c * w * ww, o[2])]
             u0 = g.uniform(0, 9)
             for j in range(2):
-                F.append([i + 2 * j, i + 2 * j + 1, i + 2 * j + 3, i + 2 * j + 2])
-                uv.append([(u0, j * h / 2 * K), (u0 + 8 * w * K, j * h / 2 * K), (u0 + 8 * w * K, (j + 1) * h / 2 * K), (u0, (j + 1) * h / 2 * K)])   # four times wider on the picture than it is: a blade needs a few pixels
+                F.append([i + 2 * j + 2, i + 2 * j + 3, i + 2 * j + 1, i + 2 * j])   # faces the sky, so its shade is that of a leaf and not of its underside
+                uv.append([(u0, (j + 1) * h / 2 * K), (u0 + 8 * w * K, (j + 1) * h / 2 * K), (u0 + 8 * w * K, j * h / 2 * K), (u0, j * h / 2 * K)])   # four times wider on the picture than it is: a blade needs a few pixels
     M.add(V, F, uv, "blade", RT)
     # dandelions gone to seed, leaves blown in
     for i in range(16):
@@ -373,7 +375,7 @@ def build_school_field():
             return dict(color=col, rough=.95, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(N.mul(n3, N.sub(1.0, N.mul(m, .7))), .0085), N.add(N.mul(st, .0030), N.mul(n2, .0030)))), round=0)
         return fn
     NATURE["turf"] = turfm
-    NATURE["blade"] = lambda G: lambda N: dict(color=N.mix(N.step(.62, .72, N.noise(3.5, 3)), N.mix(N.step(.3, .7, N.noise(9, 3)), (.055, .095, .018), (.130, .165, .045)), (.260, .220, .090)), rough=.7, metal=0.0, height=0.0, round=0)
+    NATURE["blade"] = lambda G: lambda N: dict(color=N.mix(N.step(.62, .72, N.noise(3.5, 3)), N.mix(N.step(.3, .7, N.noise(9, 3)), (.100, .165, .034), (.200, .255, .075)), (.360, .310, .130)), rough=.7, metal=0.0, height=0.0, round=0)
     NATURE["deadleaf"] = lambda G: lambda N: dict(color=N.mix(N.step(.3, .7, N.noise(11, 4)), (.160, .075, .024), (.290, .165, .050)), rough=.75, metal=0.0, height=N.mul(N.noise(80, 3), .0008), round=0)
     NATURE["fluff"] = lambda G: lambda N: dict(color=(.62, .62, .58), rough=.95, metal=0.0, height=N.mul(N.noise(260, 3), .003), round=0)
     NATURE["flower"] = lambda G: lambda N: dict(color=(.75, .48, .02), rough=.8, metal=0.0, height=N.mul(N.noise(260, 3), .003), round=0)

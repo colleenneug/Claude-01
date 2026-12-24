@@ -512,7 +512,7 @@ def bricks_loose(M, n, where, seed=1, mat="brick", size=(.215, .102, .065), bone
         cube(M, x, f, z, size[0] * k, size[1], size[2], mat, .006, 1, g.uniform(0, 360), g.uniform(-30, 30), g.uniform(-30, 30), bone)
 
 
-def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge=None):
+def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge=None, cut=None):
     """Ground: height(x, f) in real metres on a grid; base: how far down the sides go; edge(u, v) -> (x, f) bends the outline."""
     V, F, uv = [], [], []
     xs, fs = np.linspace(0, 1, nx + 1), np.linspace(0, 1, nf + 1)
@@ -525,6 +525,8 @@ def field(M, x0, x1, f0, f1, height, mat, nx=24, nf=24, bone=RT, base=None, edge
     for j in range(nf):
         for i in range(nx):
             q = quad(i, j)[::-1]                                              # front is -Y: turn it over so that it faces up
+            if cut is not None and max(V[k][2] for k in q) <= cut * K:        # nothing lies here
+                continue
             F.append(q)
             uv.append([(V[k][0], V[k][1]) for k in q])
     if base is not None:

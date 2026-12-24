@@ -22,28 +22,28 @@ def ceiling(M, S):
 
 def bundle(M, S):
     g = np.random.default_rng(12)
-    ends = [np.array((-.72 * .88 + .05, 0, TOPZ - .20)), np.array((.72 * .88 - .05, 0, TOPZ - .20))]
+    ends = [np.array((-.72 * .88 + .028, 0, TOPZ - .180)), np.array((.72 * .88 - .028, 0, TOPZ - .180))]              # inside the glands
     mats = ("hose", "hose", "red_", "hose", "blue", "yellow_", "hose", "hose", "steel", "hose", "red_")
     for i, m in enumerate(mats):
         a, r = i * 2.4, .0
         o = np.array((0, .030 * math.sqrt(i / len(mats)) * math.cos(a), .030 * math.sqrt(i / len(mats)) * math.sin(a)))
         drop, ph = g.uniform(.50, .62) if i < 9 else g.uniform(.74, .92), g.uniform(0, 6.28)
         P = []
-        for k in np.linspace(0, 1, 26):
+        for k in np.linspace(0, 1, 28 if i < 9 else 48):
             p = ends[0] + (ends[1] - ends[0]) * k
             w = 4 * k * (1 - k)
             tight = 1.0 if i < 9 else 1 + 1.5 * w
             tw = 5.5 * k
             q = np.array((0, o[1] * math.cos(tw) - o[2] * math.sin(tw), o[1] * math.sin(tw) + o[2] * math.cos(tw))) * tight
-            P.append(tuple(p + q + np.array((.008 * math.sin(9 * k + ph), .012 * w * math.sin(5 * k + ph), -.56 * w if i < 9 else -drop * w))))
+            P.append(tuple(p + q + np.array((.008 * math.sin(9 * k + ph), .012 * w * math.sin(5 * k + ph), -.58 * w if i < 9 else -drop * w))))
         run(M, P, (.0125, .011, .010, .013, .009, .0105, .0085, .012, .0105, .009, .008)[i], m, 9)
-    at_ = lambda k: tuple(ends[0] + (ends[1] - ends[0]) * k + np.array((0, 0, -.56 * 4 * k * (1 - k))))
+    at_ = lambda k: tuple(ends[0] + (ends[1] - ends[0]) * k + np.array((0, 0, -.58 * 4 * k * (1 - k))))
     for k in (.06, .20, .34, .5, .66, .80, .94):                              # ties
         c, d = np.array(at_(k)), np.array(at_(k + .01)) - np.array(at_(k - .01))
         turnpart(M, [(.044, -.011), (.050, -.008), (.050, .008), (.044, .011)], tuple(c), at(*d), "strap_" if k != .5 else "steel", 16, caps=(False, False))
         cube(M, c[0], c[1] + .050, c[2], .018, .020, .014, "strap_" if k != .5 else "steel", .003)
     # a cut cable with bare copper ends
-    P = [(ends[1][0] - .06, .02, TOPZ - .19), (.44, .055, 1.55), (.40, .06, 1.22), (.42, .07, 1.05)]
+    P = [(ends[1][0], .014, TOPZ - .178), (.560, .040, 1.80), (.455, .058, 1.55), (.405, .062, 1.24), (.42, .07, 1.05)]
     run(M, P, .0095, "red_", 9, .12)
     for a in range(5):
         run(M, [P[-1], (P[-1][0] + .012 * math.cos(a * 1.257), P[-1][1] + .012 * math.sin(a * 1.257), 1.012), (P[-1][0] + .026 * math.cos(a * 1.257), P[-1][1] + .026 * math.sin(a * 1.257), .992)], .0016, "copper", 5)
@@ -57,9 +57,10 @@ def lamp_unit(M, S):
         z = zc - .090 - .034 * i
         ring_ = [((.011 * math.cos(a) if i % 2 else 0), (0 if i % 2 else .011 * math.cos(a)), z + .021 * math.sin(a)) for a in np.linspace(0, 6.2832, 13)]
         run(M, ring_, .0036, "steel", 6, 0, b, ends=(False, False))
-    run(M, [(.045 + .024 * math.cos(t * 2 * math.pi * 7), .0 + .024 * math.sin(t * 2 * math.pi * 7), zc - .06 - .20 * t) for t in np.linspace(0, 1, 100)], .0052, "yellow_", 6, 0, b)
     zt = zc - .30
-    turnpart(M, [(0, .030), (.018, .030), (.024, .018), (.046, .012), (.060, 0), (.066, -.05), (.060, -.10), (.070, -.108), (.190, -.176), (.198, -.190), (.194, -.194), (.066, -.118), (0, -.112)], (0, 0, zt), Z_, "enamel", 36, b)
+    coil = [(.045 + .024 * math.cos(t * 2 * math.pi * 7), .024 * math.sin(t * 2 * math.pi * 7), zc - .075 - .165 * t) for t in np.linspace(0, 1, 140)]
+    run(M, [(.018, -.006, zc - .020), (.040, -.016, zc - .046), (.060, -.012, zc - .066)] + coil + [(.066, .014, zt + .052), (.050, .020, zt + .046), (.030, .012, zt + .040), (.012, .004, zt + .026)], .0052, "yellow_", 7, 0, b)      # from the bundle into the lamp's cap
+    turnpart(M, [(0, .030), (.018, .030), (.024, .018), (.046, .012), (.060, 0), (.066, -.05), (.060, -.10), (.070, -.108), (.190, -.176), (.198, -.190), (.194, -.194), (.066, -.118), (0, -.112)], (0, 0, zt), Z_, "enamel", 56, b)
     for i in range(10):                                                       # cooling fins
         a = i * math.pi / 5
         cube(M, .070 * math.sin(a), .070 * math.cos(a), zt - .05, .006, .026, .080, "steel", .002, yaw=-math.degrees(a), bone=b)
