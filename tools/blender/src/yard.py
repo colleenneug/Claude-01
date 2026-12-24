@@ -605,7 +605,8 @@ def sign(d, words, kind="decal", border=None, back=None):
 def warn(d, x, y, r, kind="accent"):
     """Warning triangle."""
     q = np.maximum(-(d.y - y * K) - r * K * .5, (np.abs(d.x - x * K) * .866 + (d.y - y * K) * .5) - r * K * .5)
-    d.paint(kind, q, 1.0)
+    if kind:                                                                  # None: the sign itself is the yellow
+        d.paint(kind, q, 1.0)
     d.clear("rubber", q)
     d.paint("rubber", np.abs(q + r * K * .10) - r * K * .055, 1.0)
     d.paint("rubber", d.box(x * K, (y + r * .10) * K, r * K * .16, r * K * .50), 1.0)
@@ -724,7 +725,7 @@ def weep(d, name, spots, length=(.4, 2.0), width=(.02, .09), v=.8):
     for x, y in spots:
         L, w = g(*length) * K, g(*width) * K
         t = (y * K - d.y) / L
-        q = np.maximum(np.abs(d.x - x * K + wob) - w * np.clip(1.05 - t, 0, 1) ** .7, -t * L)
+        q = np.maximum(np.abs(d.x - x * K + wob) - w * np.clip(1.05 - t, 0, 1) ** .7 * np.clip(.25 + t * L / (.10 * K), .25, 1), -t * L)
         d.paint(name, np.where(t < 1.05, q, 1.0), v * g(.6, 1.0), w * .55)
 
 
@@ -1381,7 +1382,7 @@ def _plaster(G):
         col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
         col = N.mix(c.decal, col, G["mark"])
         col = N.mix(N.mul(c.rubber, .95), col, (.020, .020, .021))
-        bare = N.mx(c.thread, N.mul(N.attr("wear"), N.step(.46, .60, n2)))
+        bare = N.mx(c.thread, N.mul(N.math("POWER", N.attr("wear"), 9.0), N.step(.46, .60, n2)))      # chips only right at the edges
         col = N.mix(N.mul(bare, .9), col, N.mix(n2, (.30, .27, .22), (.46, .43, .37)))
         col, r = weather(N, c, col, N.add(.62, N.mul(n2, .2)), G)
         return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(n2, .00035), N.mul(bare, -.0011))), round=.0014)
@@ -1724,11 +1725,15 @@ def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), pain
     mats = yard_materials(S, use, paints, lamps_, **colours)
     if alien:
         mats.update(alien_mats(alien))
-    S.panes, parts, out = [], [], {}
+    S.panes, parts, out, built = [], [], {}, {}
     for key, fn in sets.items():
         M = Mesh()
         M.fine = 1.0
         fn(M, S)
+        M.apart = True
+        built[key] = M
+    unflicker(list(built.values()))
+    for key, M in built.items():
         obs = M.build(key.title().replace("_", ""), mats)
         out[key] = [(o, None) for o in obs.values()]
         parts += list(obs.values())

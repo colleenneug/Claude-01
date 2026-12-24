@@ -9,6 +9,7 @@ import bpy, bmesh, math, os, sys, time
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
+from mathutils.geometry import tessellate_polygon, normal
 
 rad = math.radians
 T_START = time.time()
@@ -269,6 +270,8 @@ class Mesh:
     def build(self, name, materials):
         """One object per texture set: {atlas: object}."""
         out = {}
+        if not getattr(self, "apart", False):
+            unflicker([self])
         for atlas in sorted({materials[m]["atlas"] for m in self.mats}):
             mats = [m for m in self.mats if materials[m]["atlas"] == atlas]
             remap = {self.mats.index(m): i for i, m in enumerate(mats)}
@@ -302,6 +305,113 @@ class Mesh:
                     g.add([i], x, "REPLACE")
             out[atlas] = ob
         return out
+
+
+def unflicker(meshes, tol=3e-5, lift=2.5e-4):
+    """Two parts whose faces lie in exactly the same plane fight for the same pixels (they flicker in a game and bake
+    black). Finds every such overlap between loose parts and lifts the smaller face by a hair."""
+    P, base, tri, grp, own = [], 0, [], [], []
+    for n, M in enumerate(meshes):
+        if not M.v:
+            continue
+        up = list(range(len(M.v)))                                            # loose parts: joined through shared corners
+        def root(i):
+            while up[i] != i:
+                up[i] = up[up[i]]
+                i = up[i]
+            return i
+        for f in M.f:
+            r = root(f[0])
+            for i in f[1:]:
+                q = root(i)
+                if q != r:
+                    up[q] = r
+        for f in M.f:
+            r = base + root(f[0])
+            if len(f) <= 4:
+                t = [(f[0], f[1], f[2])] + ([(f[0], f[2], f[3])] if len(f) == 4 else [])
+            else:
+                pts = [Vector(M.v[i]) for i in f]
+                t = [tuple(f[i] for i in q) for q in tessellate_polygon([pts])]
+                nn = normal(pts)
+                t = [q if (Vector(M.v[q[1]]) - Vector(M.v[q[0]])).cross(Vector(M.v[q[2]]) - Vector(M.v[q[0]])).dot(nn) >= 0 else q[::-1] for q in t]
+            for q in t:
+                tri.append([base + i for i in q])
+                own.append(r)
+        P.append(np.array(M.v, float))
+        base += len(M.v)
+    if not tri:
+        return 0
+    P, T, own = np.concatenate(P), np.array(tri), np.array(own)
+    size = float(np.max(P.max(0) - P.min(0)))
+    tol, lift = tol * size, lift * size
+    A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    N = np.cross(B - A, C - A)
+    L = np.linalg.norm(N, axis=1)
+    ok = L > (4 * tol) ** 2
+    T, own, A, B, C, N, L = T[ok], own[ok], A[ok], B[ok], C[ok], N[ok] / L[ok][:, None], L[ok]
+    D = np.einsum("ij,ij->i", N, (A + B + C) / 3)
+    key = np.round(N * 400).astype(np.int64)
+    key = (key[:, 0] + 500) * 1000003 + (key[:, 1] + 500) * 1009 + key[:, 2] + 500
+    order = np.lexsort((D, key))
+    cut = np.flatnonzero((np.diff(key[order]) != 0) | (np.diff(D[order]) > tol)) + 1
+    move, found = {}, 0
+    for c in np.split(order, cut):
+        if len(c) < 2 or (own[c] == own[c[0]]).all():
+            continue
+        n = N[c[0]]
+        u = np.cross(n, (0, 0, 1.0) if abs(n[2]) < .9 else (1.0, 0, 0))
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        Q = np.stack([np.stack([X[c] @ u, X[c] @ v], 1) for X in (A, B, C)], 1)                   # triangles in the plane
+        ids, g = np.unique(own[c], return_inverse=True)
+        lo, hi = np.full((len(ids), 2), 1e9), np.full((len(ids), 2), -1e9)
+        np.minimum.at(lo, g, Q.min(1)), np.maximum.at(hi, g, Q.max(1))
+        area = np.bincount(g, L[c])
+        gap, hits = 8 * tol, {}
+        by = np.argsort(lo[:, 0])
+        for k, a in enumerate(by):
+            m = by[k + 1:][: np.searchsorted(lo[by[k + 1:], 0], hi[a, 0] - gap)]
+            m = m[(lo[m, 1] < hi[a, 1] - gap) & (hi[m, 1] > lo[a, 1] + gap)]
+            for b in m:
+                ia, ib = np.flatnonzero(g == a), np.flatnonzero(g == b)
+                ia = ia[((Q[ia].min(1) < hi[b] - gap) & (Q[ia].max(1) > lo[b] + gap)).all(1)]
+                ib = ib[((Q[ib].min(1) < hi[a] - gap) & (Q[ib].max(1) > lo[a] + gap)).all(1)]
+                if not len(ia) or not len(ib):
+                    continue
+                ia, ib = (x.ravel() for x in np.meshgrid(ia[:600], ib[:600], indexing="ij"))
+                X, Y = Q[ia], Q[ib]
+                both = np.abs(D[c][ia] - D[c][ib]) < 2 * tol
+                for Z in (X, Y):                                              # no line keeps them apart: they overlap
+                    for e in range(3):
+                        d = Z[:, (e + 1) % 3] - Z[:, e]
+                        w = np.stack([-d[:, 1], d[:, 0]], 1) / np.maximum(np.linalg.norm(d, axis=1), 1e-12)[:, None]
+                        x, y = np.einsum("nij,nj->ni", X, w), np.einsum("nij,nj->ni", Y, w)
+                        both &= (x.max(1) > y.min(1) + gap) & (y.max(1) > x.min(1) + gap)
+                if both.any():
+                    s, t = (a, b) if (area[a], a) < (area[b], b) else (b, a)
+                    hits.setdefault(s, []).append(t)                          # s, the smaller one, goes above t
+                    found += 1
+        level = {}
+        for s in sorted({*hits, *(t for q in hits.values() for t in q)}, key=lambda q: (-area[q], -q)):
+            level[s] = min(5, 1 + max((level.get(t, 0) for t in hits.get(s, ())), default=-1))
+            if level[s]:
+                for i in np.unique(T[c[g == s]]):
+                    move.setdefault(int(i), []).append(n * lift * level[s])
+    base = 0
+    for M in meshes:
+        for i in range(len(M.v)):
+            q = move.get(base + i)
+            if q:                                                             # a corner in two lifted planes moves along both
+                done = []
+                for d in q:
+                    if all(float(d @ e) < .9 * float(np.linalg.norm(d) * np.linalg.norm(e)) for e in done):
+                        done.append(d)
+                M.v[i] = tuple(np.array(M.v[i]) + sum(done))
+        base += len(M.v)
+    if found:
+        log("  %d pairs of faces in the same plane pulled apart" % found)
+    return found
 
 
 def _flip(b):
@@ -5348,7 +5458,8 @@ def sign(d, words, kind="decal", border=None, back=None):
 def warn(d, x, y, r, kind="accent"):
     """Warning triangle."""
     q = np.maximum(-(d.y - y * K) - r * K * .5, (np.abs(d.x - x * K) * .866 + (d.y - y * K) * .5) - r * K * .5)
-    d.paint(kind, q, 1.0)
+    if kind:                                                                  # None: the sign itself is the yellow
+        d.paint(kind, q, 1.0)
     d.clear("rubber", q)
     d.paint("rubber", np.abs(q + r * K * .10) - r * K * .055, 1.0)
     d.paint("rubber", d.box(x * K, (y + r * .10) * K, r * K * .16, r * K * .50), 1.0)
@@ -5467,7 +5578,7 @@ def weep(d, name, spots, length=(.4, 2.0), width=(.02, .09), v=.8):
     for x, y in spots:
         L, w = g(*length) * K, g(*width) * K
         t = (y * K - d.y) / L
-        q = np.maximum(np.abs(d.x - x * K + wob) - w * np.clip(1.05 - t, 0, 1) ** .7, -t * L)
+        q = np.maximum(np.abs(d.x - x * K + wob) - w * np.clip(1.05 - t, 0, 1) ** .7 * np.clip(.25 + t * L / (.10 * K), .25, 1), -t * L)
         d.paint(name, np.where(t < 1.05, q, 1.0), v * g(.6, 1.0), w * .55)
 
 
@@ -6124,7 +6235,7 @@ def _plaster(G):
         col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
         col = N.mix(c.decal, col, G["mark"])
         col = N.mix(N.mul(c.rubber, .95), col, (.020, .020, .021))
-        bare = N.mx(c.thread, N.mul(N.attr("wear"), N.step(.46, .60, n2)))
+        bare = N.mx(c.thread, N.mul(N.math("POWER", N.attr("wear"), 9.0), N.step(.46, .60, n2)))      # chips only right at the edges
         col = N.mix(N.mul(bare, .9), col, N.mix(n2, (.30, .27, .22), (.46, .43, .37)))
         col, r = weather(N, c, col, N.add(.62, N.mul(n2, .2)), G)
         return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(n2, .00035), N.mul(bare, -.0011))), round=.0014)
@@ -6467,11 +6578,15 @@ def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), pain
     mats = yard_materials(S, use, paints, lamps_, **colours)
     if alien:
         mats.update(alien_mats(alien))
-    S.panes, parts, out = [], [], {}
+    S.panes, parts, out, built = [], [], {}, {}
     for key, fn in sets.items():
         M = Mesh()
         M.fine = 1.0
         fn(M, S)
+        M.apart = True
+        built[key] = M
+    unflicker(list(built.values()))
+    for key, M in built.items():
         obs = M.build(key.title().replace("_", ""), mats)
         out[key] = [(o, None) for o in obs.values()]
         parts += list(obs.values())
@@ -7289,11 +7404,11 @@ def plate_(M, S):
         plate(M, Disc(side, f0), (-1, 1), (-1, 1), 0, .0012 * K, mat, b, art=front if side > 0 else rear, bev=.0003 * K, step=.022 * K, lip=.002 * K, seed=5)
     turnpart(M, [(R - .0012, -TH / 2), (R, -TH / 2 + .0012), (R, TH / 2 - .0012), (R - .0012, TH / 2)], (0, 0, TZ), MUZZLE, "steel", 64, b, caps=(False, False))
     # arm bolted to the back, runs down to the hinge
-    prism(M, [(-.030, -.165), (.030, -.165), (.042, .02), (.036, .12), (.0, .135), (-.036, .12), (-.042, .02)], X_, Z_, .010, (0, -TH / 2 - .0002, TZ), "steel", .0015, 1, b)
-    prism(M, [(-.030, HZ - .005), (.030, HZ - .005), (.030, TZ - R - .010), (.030, TZ - .16), (-.030, TZ - .16)], X_, Z_, .012, (0, -TH / 2 - .0002, 0), "steel", .0015, 1, b)
+    prism(M, [(-.030, -.165), (.030, -.165), (.042, .02), (.036, .12), (.0, .135), (-.036, .12), (-.042, .02)], X_, Z_, .010, (0, -TH / 2 - .0102, TZ), "steel", .0015, 1, b)
+    prism(M, [(-.030, HZ - .005), (.030, HZ - .005), (.030, TZ - R - .010), (.030, TZ - .16), (-.030, TZ - .16)], X_, Z_, .012, (0, -TH / 2 - .0122, 0), "steel", .0015, 1, b)
     for s in (-1, 1):
         prism(M, [(-.030, 0), (.004, 0), (-.004, .22), (-.012, .22)], MUZZLE, Z_, .008, (s * .020 + .004, -TH / 2 - .006, HZ + .02), "steel", .001, 1, b)
-    bolts_on(M, [(a, -TH / 2 - .010, TZ + z) for a, z in ((0, .09), (-.018, .02), (.018, .02), (0, -.06), (-.015, -.135), (.015, -.135))], BACK, .0095, .009, bone=b)
+    bolts_on(M, [(a, -TH / 2 - .0118, TZ + z) for a, z in ((0, .09), (-.018, .02), (.018, .02), (0, -.06), (-.015, -.135), (.015, -.135))], BACK, .0095, .009, bone=b)
     bolts_on(M, [(a, TH / 2 - .0005, TZ + z) for a, z in ((0, .09), (0, -.06))], MUZZLE, .010, .0045, bone=b)
     # hinge barrel
     turnpart(M, [(.013, -.034), (.016, -.031), (.016, .031), (.013, .034)], (0, -.004, HZ), X_, "steel", 20, b, caps=(False, False))
@@ -7330,9 +7445,10 @@ def hit(d, x, y, r, deep=1.0):
 
 
 def round_(d):
-    """The sheet is a stretched square; give the art true distances on the round plate."""
-    u, t = np.clip(d.x / (d.w / 2), -1, 1), np.clip(d.y / (d.t / 2), -1, 1)
-    d.x, d.y = (R * K * u * np.sqrt(1 - t * t / 2)).astype(np.float32), (R * K * t * np.sqrt(1 - u * u / 2)).astype(np.float32)
+    """The sheet is a stretched square: x is already true distance, y still has to follow the curve of the plate."""
+    t = np.clip(d.y / (d.t / 2), -1, 1)
+    u = np.clip(d.x / (R * K * np.sqrt(1 - t * t / 2)), -1, 1)
+    d.y = (R * K * t * np.sqrt(1 - u * u / 2)).astype(np.float32)
 
 
 def front(d):

@@ -44,7 +44,7 @@ def deck(M, S):
         cube(M, x, -.30, Z - .305, .46, .055, .022, "strip", .008, 2)
         for k in range(6):
             run(M, [(x - .21 + .084 * k, -.340, Z - .285), (x - .21 + .084 * k, -.338, Z - .324), (x - .21 + .084 * k, -.262, Z - .324), (x - .21 + .084 * k, -.260, Z - .285)], .0024, "steel", 5, .008)
-    pan(M, S, 1.45, F + .0655, Z - .085, .74, .115, "yellow_", lambda d: (d.text("MAX 500 KG", -.10 * K, 0, .052 * K, 0, "decal"), warn(d, .29, -.002, .040), d.bolts(.012 * K, .005 * K), flake(d, .22, .1, "trim", streaks=0)), .003, bev=.0008)
+    pan(M, S, 1.45, F + .0655, Z - .085, .74, .115, "yellow_", lambda d: (d.text("MAX 500 KG", -.10 * K, 0, .052 * K, 0, "rubber"), warn(d, .29, -.002, .040), d.bolts(.012 * K, .005 * K), flake(d, .22, .1, "trim", streaks=0)), .003, bev=.0008)
 
 
 def toe(s):

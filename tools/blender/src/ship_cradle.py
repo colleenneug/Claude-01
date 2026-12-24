@@ -155,7 +155,8 @@ def gantry(M, S):
     face(M, S, g3(x1 + .10 + .232, 3.62, .982), BACK, unit(at(-.24, 0, .30)), .66 * K, .30 * K, "screen", lambda d: readout(d, "CLAMPS", 5, True, frame=.012, seed=9), .010 * K, 0, 0, RT, .003 * K, .4 * K, .01 * K)
     for i, m in enumerate(("green", "red_", "yellow_", "red_")):
         turnpart(M, [(.028, 0), (.028, .02), (.02, .03), (0, .03)], (x1 + .44, 3.40 + .14 * i, .66), X_, m, 14)
-    pan(M, S, x0 + .0, -.1, 1.45, 1.5, .55, "yellow_", lambda d: (sign(d, [("DOCK 02", 0, .06, .20), ("MAX 20 TONNES", 0, -.15, .085)], "rubber", "rubber"), d.dents(3, (.05 * K, .1 * K), .006 * K)), .012, "left", bev=.003)
+    pan(M, S, x0 + .013, -.1, 1.45, 1.5, .55, "yellow_", lambda d: (sign(d, [("DOCK 02", 0, .06, .20), ("MAX 20 TONNES", 0, -.15, .085)], "rubber", "rubber"), d.dents(3, (.05 * K, .1 * K), .006 * K)), .012, "right", bev=.003)
+    pan(M, S, x0 - .013, -.1, 1.45, 1.5, .55, "yellow_", lambda d: (sign(d, [("DOCK 02", 0, .06, .20), ("MAX 20 TONNES", 0, -.15, .085)], "rubber", "rubber"), d.dents(3, (.05 * K, .1 * K), .006 * K)), .012, "left", bev=.003)
 
 
 def build_ship_cradle():

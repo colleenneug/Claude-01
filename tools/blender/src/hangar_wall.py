@@ -64,7 +64,7 @@ def structure(M, S):
                 d.bolt(x * K, -d.t / 2 + .05 * K, .016 * K)
             d.runs([(d.rng.uniform(-.5, .5) * d.w, d.rng.uniform(-.1, .3) * d.t) for _ in range(12)], (.1 * K, .5 * K), .012 * K)
             if i == 2:
-                d.text("KEEP CLEAR", 0, -.10 * K, .15 * K, 0, "trim", .18)
+                d.text("KEEP CLEAR", 0, -.10 * K, .15 * K, 0, "decal", .18)
         pan(M, S, -3 + 2 * i, .10, .66, 1.985, 1.24, "kickp", kick, .06, bev=.012, step=.4, seed=11 + i)
     ribbed(M, S, 0, .10, 4.30, 7.96, 6.0, "enamel", cladding, .25, .055, .012, seed=5)
     beam(M, (-4, .16, 1.32), (4, .16, 1.32), .14, .09, "steel", "C", .010)
@@ -191,7 +191,7 @@ def fittings(M, S):
     # door to the crew passage, with a step of light round it
     x = 2.75
     cube(M, x, .20, 1.10, 1.20, .16, 2.22, "enamel2", .012, 2)
-    pan(M, S, x, .275, 1.06, .96, 2.04, "blue", lambda d: (d.sink(d.box(0, .56 * K, .34 * K, .44 * K, 0, .04 * K), .010, .003), d.text("CREW ONLY", 0, .14 * K, .095 * K, 0, "trim", .18), hazard(d, np.abs(d.y + .86 * K) - .10 * K, .20), d.groove(np.abs(d.box(0, 0, d.w - .10 * K, d.t - .10 * K, 0, .03 * K)), .006 * K, .002), d.scuffs(10, (.05 * K, .3 * K))), .035, bev=.006, step=.4)
+    pan(M, S, x, .275, 1.06, .96, 2.04, "blue", lambda d: (d.sink(d.box(0, .56 * K, .34 * K, .44 * K, 0, .04 * K), .010, .003), d.text("CREW ONLY", 0, .14 * K, .095 * K, 0, "decal", .18), hazard(d, np.abs(d.y + .86 * K) - .10 * K, .20), d.groove(np.abs(d.box(0, 0, d.w - .10 * K, d.t - .10 * K, 0, .03 * K)), .006 * K, .002), d.scuffs(10, (.05 * K, .3 * K))), .035, bev=.006, step=.4)
     pan(M, S, x, .306, 1.62, .30, .40, "dark", None, .004, bev=.001)
     run(M, [(x - .36, .31, .98), (x - .36, .37, .98), (x - .36, .37, 1.26), (x - .36, .31, 1.26)], .014, "steel", 8, .03)
     pan(M, S, x + .82, .175, 1.42, .20, .30, "gun", lambda d: d.bolts(.02 * K, .006 * K), .05, bev=.006)
@@ -225,7 +225,7 @@ def fittings(M, S):
     run(M, [(q[0] + .24, q[1] + .03, q[2] - .02), (q[0] + .25, q[1] + .05, 1.50), (q[0] + .22, q[1] + .04, 1.30)], .017, "black_", 8, .1)
     turnpart(M, [(.018, 0), (.024, .02), (.024, .10), (.012, .19), (.012, .21)], (q[0] + .22, q[1] + .04, 1.30), -Z_, "brass", 14)
     extinguisher(M, S, (-1.75, .42, 0))
-    pan(M, S, -2.55, .165, 2.62, .52, .26, "red_", lambda d: (d.text("FIRE POINT", 0, .03 * K, .072 * K, 0, "trim", .18), d.paint("trim", d.box(0, -.06 * K, .40 * K, .010 * K))), .006, bev=.0015)
+    pan(M, S, -2.55, .165, 2.62, .52, .26, "red_", lambda d: (d.text("FIRE POINT", 0, .03 * K, .066 * K, 0, "decal", .18), d.paint("decal", d.box(0, -.06 * K, .40 * K, .010 * K))), .006, bev=.0015)
     # breaker boxes, conduits, service pipes
     for i, (bx, w, h) in enumerate(((-.95, .60, .90), (-.40, .36, .52))):
         z = 2.05 if i == 0 else 2.24
@@ -249,7 +249,7 @@ def fittings(M, S):
         run(M, ring, .010, "red_", 7, ends=(False, False))
         for a in (0, 60, 120):
             run(M, [(fx - .10 * math.cos(rad(a)), .42, 1.55 - .10 * math.sin(rad(a))), (fx + .10 * math.cos(rad(a)), .42, 1.55 + .10 * math.sin(rad(a)))], .007, "red_", 6)
-    pan(M, S, 1.42, .17, 2.30, .62, .30, "yellow_", lambda d: (warn(d, -.21, 0, .10), d.text("FUEL", .08 * K, .045 * K, .085 * K, 0, "decal", .19), d.text("NO SPARKS", .08 * K, -.065 * K, .050 * K, 0, "decal", .18)), .006, bev=.0015)
+    pan(M, S, 2.28, .17, 2.66, .62, .30, "yellow_", lambda d: (warn(d, -.21, 0, .10), d.text("FUEL", .08 * K, .045 * K, .085 * K, 0, "rubber", .19), d.text("NO SPARKS", .08 * K, -.065 * K, .046 * K, 0, "rubber", .18)), .006, bev=.0015)
 
 
 def floor_things(M, S):
@@ -334,7 +334,7 @@ def cart(M, S):
         zs, k = zs + hh, k + 1
     box(M, (F((0, 0, z0 + h + .012)), q.X, q.F, q.Z), ((W + .03) * K, (L + .03) * K, .028 * K), "black_", b, .008 * K, 2)
     run(M, [q(W / 2, -L / 2 + .06, z0 + h - .06), q(W / 2 + .07, -L / 2 + .06, z0 + h - .04), q(W / 2 + .07, L / 2 - .06, z0 + h - .04), q(W / 2, L / 2 - .06, z0 + h - .06)], .013, "steel", 8, .03, b)
-    pan_ = lambda d: (d.text("BAY 3", 0, .03 * K, .10 * K, 0, "trim", .18), d.text("PROPERTY OF ODIL", 0, -.07 * K, .035 * K, 0, "trim", .17), d.scuffs(6, (.05 * K, .2 * K)))
+    pan_ = lambda d: (d.text("BAY 3", 0, .03 * K, .10 * K, 0, "decal", .18), d.text("PROPERTY OF ODIL", 0, -.07 * K, .024 * K, 0, "decal", .17), d.scuffs(6, (.05 * K, .2 * K)))
     face(M, S, F((-W / 2 - .001, 0, z0 + h * .60)), -q.F if float(np.cross(-q.F, Z_) @ -q.X) > 0 else q.F, Z_, .44 * K, .40 * K, "red_", pan_, .002 * K, bone=b, bev=.0006 * K, step=.3 * K)
     zt = z0 + h + .027
     T = lambda a, c, r_=0: place(q(a, c, zt + .004), -14 + r_)

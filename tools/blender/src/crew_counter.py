@@ -96,13 +96,16 @@ def shelves(M, S):
             beam(M, (x, f, 0), (x, f, H), .045, .045, "steel", "L", .006)
         for z in (.30, 1.0, 1.7):
             run(M, [(x, fb - .19, z), (x, fb + .19, z + .42)], .008, "steel", 6)
-    cube(M, 0, fb - .215, H / 2, 2.96, .012, H, "dark", .003)
+    cube(M, 0, fb - .209, H / 2, 2.96, .010, H, "dark", .003)
+    for x, w, m in ((-.99, .96, "enamel"), (0, 1.0, "blue"), (.99, .96, "enamel")):      # painted boards screwed on behind
+        cube(M, x, fb - .219, H / 2, w, .012, H - .02, m, .004)
+        bolts_on(M, [(x + q, fb - .225, z) for q in (-.42, .42) for z in (.10, H / 2, H - .10)], (0, 1, 0), .011, .004)
     zs = (.12, .72, 1.27, 1.80)
     for i, z in enumerate(zs):
         cube(M, 0, fb, z, 2.96, .42, .028, "blue" if i % 2 else "enamel", .006)
         beam(M, (-1.48, fb + .205, z + .012), (1.48, fb + .205, z + .012), .010, .055, "steel", "box", bev=.002)
-    pan(M, S, 0, fb + .19, H + .05, 2.96, .17, "enamel", lambda d: (skin(.7, hatch=0, vent=0, notes=0)(d), d.text("STORES  TOOLS  REPAIRS", 0, 0, .075 * K, 0, "decal")), .020, bev=.006, step=.8)
-    cube(M, 0, fb, H + .05, 2.96, .38, .17, "dark", .006)
+    pan(M, S, 0, fb + .19, H + .05, 2.96, .17, "enamel", lambda d: (skin(.7, hatch=0, vent=0, notes=0)(d), [d.text(w_, x_ * K, 0, .078 * K, 0, "decal", .19) for w_, x_ in (("STORES", -.98), ("TOOLS", 0), ("REPAIRS", .98))]), .020, bev=.006, step=.8)
+    cube(M, 0, fb, H + .05, 2.96, .38, .168, "blue", .006)
     cube(M, -.72, fb + .17, 1.755, 1.2, .030, .022, "strip", .006)
     cube(M, .72, fb + .17, 1.755, 1.2, .030, .022, "strip", .006)
     b = lambda i: zs[i] + .014

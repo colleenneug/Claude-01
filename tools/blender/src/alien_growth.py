@@ -53,7 +53,7 @@ def human(M, S):
         for j in range(3):
             cube(M, x - .10 + .10 * i, .152, z + .16 - .16 * j, .040, .024, .070, "red_" if (i + j) % 4 == 0 else "steel", .004)
     D = Hung((x - .22, .145, z - .31), X_, MUZZLE, 118)
-    D.flat(M, S, .22, .010, .31, .43, .61, "enamel", lambda d: (skin(.4)(d), warn(d, 0, .10 * K, .16 * K, "accent"), d.text("400 V", 0, -.10 * K, .060 * K, 0, "decal"), flake(d, .2, .2)), .014)
+    D.flat(M, S, .22, .010, .31, .43, .61, "enamel", lambda d: (skin(.4)(d), warn(d, 0, .10, .16, "accent"), d.text("400 V", 0, -.10 * K, .060 * K, 0, "decal"), flake(d, .2, .2)), .014)
     D.flat(M, S, .22, -.004, .31, .43, .61, "enamel", None, .010, back=True)
     for i in range(6):
         run(M, [(x + .12 - .05 * i, .16, z - .10), (x + .10 - .05 * i, .24, z - .20 - .02 * i), (x + .14 - .06 * i, .20, z - .46 - .05 * i), (x + .10 - .04 * i, .17 + .02 * i, z - .56 - .04 * i)], .0055, ("red_", "yellow_", "hose")[i % 3], 5, .04)

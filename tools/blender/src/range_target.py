@@ -21,11 +21,11 @@ def plate_(M, S):
         plate(M, Disc(side, f0), (-1, 1), (-1, 1), 0, .0012 * K, mat, b, art=front if side > 0 else rear, bev=.0003 * K, step=.022 * K, lip=.002 * K, seed=5)
     turnpart(M, [(R - .0012, -TH / 2), (R, -TH / 2 + .0012), (R, TH / 2 - .0012), (R - .0012, TH / 2)], (0, 0, TZ), MUZZLE, "steel", 64, b, caps=(False, False))
     # arm bolted to the back, runs down to the hinge
-    prism(M, [(-.030, -.165), (.030, -.165), (.042, .02), (.036, .12), (.0, .135), (-.036, .12), (-.042, .02)], X_, Z_, .010, (0, -TH / 2 - .0002, TZ), "steel", .0015, 1, b)
-    prism(M, [(-.030, HZ - .005), (.030, HZ - .005), (.030, TZ - R - .010), (.030, TZ - .16), (-.030, TZ - .16)], X_, Z_, .012, (0, -TH / 2 - .0002, 0), "steel", .0015, 1, b)
+    prism(M, [(-.030, -.165), (.030, -.165), (.042, .02), (.036, .12), (.0, .135), (-.036, .12), (-.042, .02)], X_, Z_, .010, (0, -TH / 2 - .0102, TZ), "steel", .0015, 1, b)
+    prism(M, [(-.030, HZ - .005), (.030, HZ - .005), (.030, TZ - R - .010), (.030, TZ - .16), (-.030, TZ - .16)], X_, Z_, .012, (0, -TH / 2 - .0122, 0), "steel", .0015, 1, b)
     for s in (-1, 1):
         prism(M, [(-.030, 0), (.004, 0), (-.004, .22), (-.012, .22)], MUZZLE, Z_, .008, (s * .020 + .004, -TH / 2 - .006, HZ + .02), "steel", .001, 1, b)
-    bolts_on(M, [(a, -TH / 2 - .010, TZ + z) for a, z in ((0, .09), (-.018, .02), (.018, .02), (0, -.06), (-.015, -.135), (.015, -.135))], BACK, .0095, .009, bone=b)
+    bolts_on(M, [(a, -TH / 2 - .0118, TZ + z) for a, z in ((0, .09), (-.018, .02), (.018, .02), (0, -.06), (-.015, -.135), (.015, -.135))], BACK, .0095, .009, bone=b)
     bolts_on(M, [(a, TH / 2 - .0005, TZ + z) for a, z in ((0, .09), (0, -.06))], MUZZLE, .010, .0045, bone=b)
     # hinge barrel
     turnpart(M, [(.013, -.034), (.016, -.031), (.016, .031), (.013, .034)], (0, -.004, HZ), X_, "steel", 20, b, caps=(False, False))
@@ -62,9 +62,10 @@ def hit(d, x, y, r, deep=1.0):
 
 
 def round_(d):
-    """The sheet is a stretched square; give the art true distances on the round plate."""
-    u, t = np.clip(d.x / (d.w / 2), -1, 1), np.clip(d.y / (d.t / 2), -1, 1)
-    d.x, d.y = (R * K * u * np.sqrt(1 - t * t / 2)).astype(np.float32), (R * K * t * np.sqrt(1 - u * u / 2)).astype(np.float32)
+    """The sheet is a stretched square: x is already true distance, y still has to follow the curve of the plate."""
+    t = np.clip(d.y / (d.t / 2), -1, 1)
+    u = np.clip(d.x / (R * K * np.sqrt(1 - t * t / 2)), -1, 1)
+    d.y = (R * K * t * np.sqrt(1 - u * u / 2)).astype(np.float32)
 
 
 def front(d):

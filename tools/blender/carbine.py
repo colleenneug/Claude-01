@@ -9,6 +9,7 @@ import bpy, bmesh, math, os, sys, time
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
+from mathutils.geometry import tessellate_polygon, normal
 
 rad = math.radians
 T_START = time.time()
@@ -269,6 +270,8 @@ class Mesh:
     def build(self, name, materials):
         """One object per texture set: {atlas: object}."""
         out = {}
+        if not getattr(self, "apart", False):
+            unflicker([self])
         for atlas in sorted({materials[m]["atlas"] for m in self.mats}):
             mats = [m for m in self.mats if materials[m]["atlas"] == atlas]
             remap = {self.mats.index(m): i for i, m in enumerate(mats)}
@@ -302,6 +305,113 @@ class Mesh:
                     g.add([i], x, "REPLACE")
             out[atlas] = ob
         return out
+
+
+def unflicker(meshes, tol=3e-5, lift=2.5e-4):
+    """Two parts whose faces lie in exactly the same plane fight for the same pixels (they flicker in a game and bake
+    black). Finds every such overlap between loose parts and lifts the smaller face by a hair."""
+    P, base, tri, grp, own = [], 0, [], [], []
+    for n, M in enumerate(meshes):
+        if not M.v:
+            continue
+        up = list(range(len(M.v)))                                            # loose parts: joined through shared corners
+        def root(i):
+            while up[i] != i:
+                up[i] = up[up[i]]
+                i = up[i]
+            return i
+        for f in M.f:
+            r = root(f[0])
+            for i in f[1:]:
+                q = root(i)
+                if q != r:
+                    up[q] = r
+        for f in M.f:
+            r = base + root(f[0])
+            if len(f) <= 4:
+                t = [(f[0], f[1], f[2])] + ([(f[0], f[2], f[3])] if len(f) == 4 else [])
+            else:
+                pts = [Vector(M.v[i]) for i in f]
+                t = [tuple(f[i] for i in q) for q in tessellate_polygon([pts])]
+                nn = normal(pts)
+                t = [q if (Vector(M.v[q[1]]) - Vector(M.v[q[0]])).cross(Vector(M.v[q[2]]) - Vector(M.v[q[0]])).dot(nn) >= 0 else q[::-1] for q in t]
+            for q in t:
+                tri.append([base + i for i in q])
+                own.append(r)
+        P.append(np.array(M.v, float))
+        base += len(M.v)
+    if not tri:
+        return 0
+    P, T, own = np.concatenate(P), np.array(tri), np.array(own)
+    size = float(np.max(P.max(0) - P.min(0)))
+    tol, lift = tol * size, lift * size
+    A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    N = np.cross(B - A, C - A)
+    L = np.linalg.norm(N, axis=1)
+    ok = L > (4 * tol) ** 2
+    T, own, A, B, C, N, L = T[ok], own[ok], A[ok], B[ok], C[ok], N[ok] / L[ok][:, None], L[ok]
+    D = np.einsum("ij,ij->i", N, (A + B + C) / 3)
+    key = np.round(N * 400).astype(np.int64)
+    key = (key[:, 0] + 500) * 1000003 + (key[:, 1] + 500) * 1009 + key[:, 2] + 500
+    order = np.lexsort((D, key))
+    cut = np.flatnonzero((np.diff(key[order]) != 0) | (np.diff(D[order]) > tol)) + 1
+    move, found = {}, 0
+    for c in np.split(order, cut):
+        if len(c) < 2 or (own[c] == own[c[0]]).all():
+            continue
+        n = N[c[0]]
+        u = np.cross(n, (0, 0, 1.0) if abs(n[2]) < .9 else (1.0, 0, 0))
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        Q = np.stack([np.stack([X[c] @ u, X[c] @ v], 1) for X in (A, B, C)], 1)                   # triangles in the plane
+        ids, g = np.unique(own[c], return_inverse=True)
+        lo, hi = np.full((len(ids), 2), 1e9), np.full((len(ids), 2), -1e9)
+        np.minimum.at(lo, g, Q.min(1)), np.maximum.at(hi, g, Q.max(1))
+        area = np.bincount(g, L[c])
+        gap, hits = 8 * tol, {}
+        by = np.argsort(lo[:, 0])
+        for k, a in enumerate(by):
+            m = by[k + 1:][: np.searchsorted(lo[by[k + 1:], 0], hi[a, 0] - gap)]
+            m = m[(lo[m, 1] < hi[a, 1] - gap) & (hi[m, 1] > lo[a, 1] + gap)]
+            for b in m:
+                ia, ib = np.flatnonzero(g == a), np.flatnonzero(g == b)
+                ia = ia[((Q[ia].min(1) < hi[b] - gap) & (Q[ia].max(1) > lo[b] + gap)).all(1)]
+                ib = ib[((Q[ib].min(1) < hi[a] - gap) & (Q[ib].max(1) > lo[a] + gap)).all(1)]
+                if not len(ia) or not len(ib):
+                    continue
+                ia, ib = (x.ravel() for x in np.meshgrid(ia[:600], ib[:600], indexing="ij"))
+                X, Y = Q[ia], Q[ib]
+                both = np.abs(D[c][ia] - D[c][ib]) < 2 * tol
+                for Z in (X, Y):                                              # no line keeps them apart: they overlap
+                    for e in range(3):
+                        d = Z[:, (e + 1) % 3] - Z[:, e]
+                        w = np.stack([-d[:, 1], d[:, 0]], 1) / np.maximum(np.linalg.norm(d, axis=1), 1e-12)[:, None]
+                        x, y = np.einsum("nij,nj->ni", X, w), np.einsum("nij,nj->ni", Y, w)
+                        both &= (x.max(1) > y.min(1) + gap) & (y.max(1) > x.min(1) + gap)
+                if both.any():
+                    s, t = (a, b) if (area[a], a) < (area[b], b) else (b, a)
+                    hits.setdefault(s, []).append(t)                          # s, the smaller one, goes above t
+                    found += 1
+        level = {}
+        for s in sorted({*hits, *(t for q in hits.values() for t in q)}, key=lambda q: (-area[q], -q)):
+            level[s] = min(5, 1 + max((level.get(t, 0) for t in hits.get(s, ())), default=-1))
+            if level[s]:
+                for i in np.unique(T[c[g == s]]):
+                    move.setdefault(int(i), []).append(n * lift * level[s])
+    base = 0
+    for M in meshes:
+        for i in range(len(M.v)):
+            q = move.get(base + i)
+            if q:                                                             # a corner in two lifted planes moves along both
+                done = []
+                for d in q:
+                    if all(float(d @ e) < .9 * float(np.linalg.norm(d) * np.linalg.norm(e)) for e in done):
+                        done.append(d)
+                M.v[i] = tuple(np.array(M.v[i]) + sum(done))
+        base += len(M.v)
+    if found:
+        log("  %d pairs of faces in the same plane pulled apart" % found)
+    return found
 
 
 def _flip(b):

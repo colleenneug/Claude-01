@@ -166,7 +166,7 @@ def camp(M, S):
         run(M, [(x, .955, z + .08), (x, .955, z + 1.50)], .022, "steel", 8)
     ropes = [(-1.02, 2.9, z + 1.24), (-1.10, 2.98, z + .2), (-1.14, 3.02, z - 1.6)]
     run(M, ropes, .014, "rope", 6, .1)
-    pan(M, S, -2.62, .98, z + 1.30, 1.10, .50, "yellow_", lambda d: (warn(d, -.38 * K, 0, .15 * K, "cut"), d.text("DEEP DROP", .13 * K, .08 * K, .10 * K, 0, "cut"), d.text("CLIP ON", .13 * K, -.09 * K, .10 * K, 0, "cut")), .012, tilt=0, yaw=0)
+    pan(M, S, -2.62, .98, z + 1.30, 1.10, .50, "yellow_", lambda d: (warn(d, -.38, 0, .15, "cut"), d.text("DEEP DROP", .13 * K, .08 * K, .10 * K, 0, "cut"), d.text("CLIP ON", .13 * K, -.09 * K, .10 * K, 0, "cut")), .012, tilt=0, yaw=0)
 
 
 def build_cave_wall():

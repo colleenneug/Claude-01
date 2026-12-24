@@ -190,7 +190,7 @@ def fittings(M, S):
     for x, z, w, h, t in ((2.45, 1.85, .95, .62, ("SUDDEN", "WATER", "KEEP OUT")), (-2.15, 1.75, .70, .50, ("DEEP", "WATER"))):
         n = nose(x, z)
         r = unit(np.cross(Z_, n))
-        face(M, S, g3(*on(x, z, .03)), r, np.cross(n, r), w * K, h * K, "yellow_", lambda d, t=t: (d.groove(np.abs(d.rim - .022 * K), .005 * K, .0008), d.paint("decal", np.abs(d.rim - .022 * K) - .005 * K), warn(d, -d.w * .30, 0, .13 * K, "decal"), [d.text(q, d.w * .14, ((len(t) - 1) / 2 - i) * .145 * K, .088 * K, 0, "decal", .2) for i, q in enumerate(t)], d.bolts(.04 * K, .012 * K), flake(d, .28, .25, streaks=5)), .010 * K, 0, .03 * K, RT, .003 * K, .3 * K, .01 * K, False)
+        face(M, S, g3(*on(x, z, .03)), r, np.cross(n, r), w * K, h * K, "yellow_", lambda d, t=t: (d.groove(np.abs(d.rim - .022 * K), .005 * K, .0008), d.paint("decal", np.abs(d.rim - .022 * K) - .005 * K), warn(d, -d.w * .30 / K, 0, .13, "decal"), [d.text(q, d.w * .14, ((len(t) - 1) / 2 - i) * .145 * K, .088 * K, 0, "decal", .2) for i, q in enumerate(t)], d.bolts(.04 * K, .012 * K), flake(d, .28, .25, streaks=5)), .010 * K, 0, .03 * K, RT, .003 * K, .3 * K, .01 * K, False)
     # moss and ferns in the joints, stones at the foot
     g = np.random.default_rng(8)
     P, N = [], []
@@ -242,7 +242,7 @@ def crest(M, S):
     x = 2.55
     q = place(arc(x, -1.10), math.degrees(-x / R0))
     box(M, (g3(*q(0, 0, .52)), q.X, q.F, q.Z), (.86 * K, .52 * K, 1.02 * K), "enamel", RT, .02 * K, 2)
-    pan(M, S, *q(0, .262, .54), .74, .86, "enamel", lambda d: (skin(.5)(d), d.text("GATE 2", 0, .30 * K, .075 * K, 0, "decal"), d.vents(0, -.25 * K, .44 * K, .16 * K, 6), warn(d, 0, .08 * K, .09 * K, "accent"), flake(d, .22, .25)), .012, bev=.004, step=.4, yaw=math.degrees(-x / R0))
+    pan(M, S, *q(0, .262, .54), .74, .86, "enamel", lambda d: (skin(.5)(d), d.text("GATE 2", 0, .30 * K, .075 * K, 0, "decal"), d.vents(0, -.25 * K, .44 * K, .16 * K, 6), warn(d, 0, .08, .09, "accent"), flake(d, .22, .25)), .012, bev=.004, step=.4, yaw=math.degrees(-x / R0))
     cube(M, *q(0, 0, 1.05), .94, .60, .04, "rusty", .01, 1, math.degrees(-x / R0), 3)
     turnpart(M, [(.17, -.012), (.185, 0), (.17, .012)], q(-.62, 0, .85), unit(-q.X), "red_", 24, caps=(False, False))
     for a in range(3):

@@ -9,6 +9,7 @@ import bpy, bmesh, math, os, sys, time
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
+from mathutils.geometry import tessellate_polygon, normal
 
 rad = math.radians
 T_START = time.time()
@@ -269,6 +270,8 @@ class Mesh:
     def build(self, name, materials):
         """One object per texture set: {atlas: object}."""
         out = {}
+        if not getattr(self, "apart", False):
+            unflicker([self])
         for atlas in sorted({materials[m]["atlas"] for m in self.mats}):
             mats = [m for m in self.mats if materials[m]["atlas"] == atlas]
             remap = {self.mats.index(m): i for i, m in enumerate(mats)}
@@ -302,6 +305,113 @@ class Mesh:
                     g.add([i], x, "REPLACE")
             out[atlas] = ob
         return out
+
+
+def unflicker(meshes, tol=3e-5, lift=2.5e-4):
+    """Two parts whose faces lie in exactly the same plane fight for the same pixels (they flicker in a game and bake
+    black). Finds every such overlap between loose parts and lifts the smaller face by a hair."""
+    P, base, tri, grp, own = [], 0, [], [], []
+    for n, M in enumerate(meshes):
+        if not M.v:
+            continue
+        up = list(range(len(M.v)))                                            # loose parts: joined through shared corners
+        def root(i):
+            while up[i] != i:
+                up[i] = up[up[i]]
+                i = up[i]
+            return i
+        for f in M.f:
+            r = root(f[0])
+            for i in f[1:]:
+                q = root(i)
+                if q != r:
+                    up[q] = r
+        for f in M.f:
+            r = base + root(f[0])
+            if len(f) <= 4:
+                t = [(f[0], f[1], f[2])] + ([(f[0], f[2], f[3])] if len(f) == 4 else [])
+            else:
+                pts = [Vector(M.v[i]) for i in f]
+                t = [tuple(f[i] for i in q) for q in tessellate_polygon([pts])]
+                nn = normal(pts)
+                t = [q if (Vector(M.v[q[1]]) - Vector(M.v[q[0]])).cross(Vector(M.v[q[2]]) - Vector(M.v[q[0]])).dot(nn) >= 0 else q[::-1] for q in t]
+            for q in t:
+                tri.append([base + i for i in q])
+                own.append(r)
+        P.append(np.array(M.v, float))
+        base += len(M.v)
+    if not tri:
+        return 0
+    P, T, own = np.concatenate(P), np.array(tri), np.array(own)
+    size = float(np.max(P.max(0) - P.min(0)))
+    tol, lift = tol * size, lift * size
+    A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    N = np.cross(B - A, C - A)
+    L = np.linalg.norm(N, axis=1)
+    ok = L > (4 * tol) ** 2
+    T, own, A, B, C, N, L = T[ok], own[ok], A[ok], B[ok], C[ok], N[ok] / L[ok][:, None], L[ok]
+    D = np.einsum("ij,ij->i", N, (A + B + C) / 3)
+    key = np.round(N * 400).astype(np.int64)
+    key = (key[:, 0] + 500) * 1000003 + (key[:, 1] + 500) * 1009 + key[:, 2] + 500
+    order = np.lexsort((D, key))
+    cut = np.flatnonzero((np.diff(key[order]) != 0) | (np.diff(D[order]) > tol)) + 1
+    move, found = {}, 0
+    for c in np.split(order, cut):
+        if len(c) < 2 or (own[c] == own[c[0]]).all():
+            continue
+        n = N[c[0]]
+        u = np.cross(n, (0, 0, 1.0) if abs(n[2]) < .9 else (1.0, 0, 0))
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        Q = np.stack([np.stack([X[c] @ u, X[c] @ v], 1) for X in (A, B, C)], 1)                   # triangles in the plane
+        ids, g = np.unique(own[c], return_inverse=True)
+        lo, hi = np.full((len(ids), 2), 1e9), np.full((len(ids), 2), -1e9)
+        np.minimum.at(lo, g, Q.min(1)), np.maximum.at(hi, g, Q.max(1))
+        area = np.bincount(g, L[c])
+        gap, hits = 8 * tol, {}
+        by = np.argsort(lo[:, 0])
+        for k, a in enumerate(by):
+            m = by[k + 1:][: np.searchsorted(lo[by[k + 1:], 0], hi[a, 0] - gap)]
+            m = m[(lo[m, 1] < hi[a, 1] - gap) & (hi[m, 1] > lo[a, 1] + gap)]
+            for b in m:
+                ia, ib = np.flatnonzero(g == a), np.flatnonzero(g == b)
+                ia = ia[((Q[ia].min(1) < hi[b] - gap) & (Q[ia].max(1) > lo[b] + gap)).all(1)]
+                ib = ib[((Q[ib].min(1) < hi[a] - gap) & (Q[ib].max(1) > lo[a] + gap)).all(1)]
+                if not len(ia) or not len(ib):
+                    continue
+                ia, ib = (x.ravel() for x in np.meshgrid(ia[:600], ib[:600], indexing="ij"))
+                X, Y = Q[ia], Q[ib]
+                both = np.abs(D[c][ia] - D[c][ib]) < 2 * tol
+                for Z in (X, Y):                                              # no line keeps them apart: they overlap
+                    for e in range(3):
+                        d = Z[:, (e + 1) % 3] - Z[:, e]
+                        w = np.stack([-d[:, 1], d[:, 0]], 1) / np.maximum(np.linalg.norm(d, axis=1), 1e-12)[:, None]
+                        x, y = np.einsum("nij,nj->ni", X, w), np.einsum("nij,nj->ni", Y, w)
+                        both &= (x.max(1) > y.min(1) + gap) & (y.max(1) > x.min(1) + gap)
+                if both.any():
+                    s, t = (a, b) if (area[a], a) < (area[b], b) else (b, a)
+                    hits.setdefault(s, []).append(t)                          # s, the smaller one, goes above t
+                    found += 1
+        level = {}
+        for s in sorted({*hits, *(t for q in hits.values() for t in q)}, key=lambda q: (-area[q], -q)):
+            level[s] = min(5, 1 + max((level.get(t, 0) for t in hits.get(s, ())), default=-1))
+            if level[s]:
+                for i in np.unique(T[c[g == s]]):
+                    move.setdefault(int(i), []).append(n * lift * level[s])
+    base = 0
+    for M in meshes:
+        for i in range(len(M.v)):
+            q = move.get(base + i)
+            if q:                                                             # a corner in two lifted planes moves along both
+                done = []
+                for d in q:
+                    if all(float(d @ e) < .9 * float(np.linalg.norm(d) * np.linalg.norm(e)) for e in done):
+                        done.append(d)
+                M.v[i] = tuple(np.array(M.v[i]) + sum(done))
+        base += len(M.v)
+    if found:
+        log("  %d pairs of faces in the same plane pulled apart" % found)
+    return found
 
 
 def _flip(b):
@@ -5348,7 +5458,8 @@ def sign(d, words, kind="decal", border=None, back=None):
 def warn(d, x, y, r, kind="accent"):
     """Warning triangle."""
     q = np.maximum(-(d.y - y * K) - r * K * .5, (np.abs(d.x - x * K) * .866 + (d.y - y * K) * .5) - r * K * .5)
-    d.paint(kind, q, 1.0)
+    if kind:                                                                  # None: the sign itself is the yellow
+        d.paint(kind, q, 1.0)
     d.clear("rubber", q)
     d.paint("rubber", np.abs(q + r * K * .10) - r * K * .055, 1.0)
     d.paint("rubber", d.box(x * K, (y + r * .10) * K, r * K * .16, r * K * .50), 1.0)
@@ -5467,7 +5578,7 @@ def weep(d, name, spots, length=(.4, 2.0), width=(.02, .09), v=.8):
     for x, y in spots:
         L, w = g(*length) * K, g(*width) * K
         t = (y * K - d.y) / L
-        q = np.maximum(np.abs(d.x - x * K + wob) - w * np.clip(1.05 - t, 0, 1) ** .7, -t * L)
+        q = np.maximum(np.abs(d.x - x * K + wob) - w * np.clip(1.05 - t, 0, 1) ** .7 * np.clip(.25 + t * L / (.10 * K), .25, 1), -t * L)
         d.paint(name, np.where(t < 1.05, q, 1.0), v * g(.6, 1.0), w * .55)
 
 
@@ -6124,7 +6235,7 @@ def _plaster(G):
         col = N.mix(c.accent, col, N.mix(n1, *G["accent"]))
         col = N.mix(c.decal, col, G["mark"])
         col = N.mix(N.mul(c.rubber, .95), col, (.020, .020, .021))
-        bare = N.mx(c.thread, N.mul(N.attr("wear"), N.step(.46, .60, n2)))
+        bare = N.mx(c.thread, N.mul(N.math("POWER", N.attr("wear"), 9.0), N.step(.46, .60, n2)))      # chips only right at the edges
         col = N.mix(N.mul(bare, .9), col, N.mix(n2, (.30, .27, .22), (.46, .43, .37)))
         col, r = weather(N, c, col, N.add(.62, N.mul(n2, .2)), G)
         return dict(color=col, rough=r, metal=0.0, height=N.add(N.mul(c.H, .001), N.add(N.mul(n2, .00035), N.mul(bare, -.0011))), round=.0014)
@@ -6467,11 +6578,15 @@ def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), pain
     mats = yard_materials(S, use, paints, lamps_, **colours)
     if alien:
         mats.update(alien_mats(alien))
-    S.panes, parts, out = [], [], {}
+    S.panes, parts, out, built = [], [], {}, {}
     for key, fn in sets.items():
         M = Mesh()
         M.fine = 1.0
         fn(M, S)
+        M.apart = True
+        built[key] = M
+    unflicker(list(built.values()))
+    for key, M in built.items():
         obs = M.build(key.title().replace("_", ""), mats)
         out[key] = [(o, None) for o in obs.values()]
         parts += list(obs.values())
@@ -7332,7 +7447,7 @@ def structure(M, S):
                 d.bolt(x * K, -d.t / 2 + .05 * K, .016 * K)
             d.runs([(d.rng.uniform(-.5, .5) * d.w, d.rng.uniform(-.1, .3) * d.t) for _ in range(12)], (.1 * K, .5 * K), .012 * K)
             if i == 2:
-                d.text("KEEP CLEAR", 0, -.10 * K, .15 * K, 0, "trim", .18)
+                d.text("KEEP CLEAR", 0, -.10 * K, .15 * K, 0, "decal", .18)
         pan(M, S, -3 + 2 * i, .10, .66, 1.985, 1.24, "kickp", kick, .06, bev=.012, step=.4, seed=11 + i)
     ribbed(M, S, 0, .10, 4.30, 7.96, 6.0, "enamel", cladding, .25, .055, .012, seed=5)
     beam(M, (-4, .16, 1.32), (4, .16, 1.32), .14, .09, "steel", "C", .010)
@@ -7459,7 +7574,7 @@ def fittings(M, S):
     # door to the crew passage, with a step of light round it
     x = 2.75
     cube(M, x, .20, 1.10, 1.20, .16, 2.22, "enamel2", .012, 2)
-    pan(M, S, x, .275, 1.06, .96, 2.04, "blue", lambda d: (d.sink(d.box(0, .56 * K, .34 * K, .44 * K, 0, .04 * K), .010, .003), d.text("CREW ONLY", 0, .14 * K, .095 * K, 0, "trim", .18), hazard(d, np.abs(d.y + .86 * K) - .10 * K, .20), d.groove(np.abs(d.box(0, 0, d.w - .10 * K, d.t - .10 * K, 0, .03 * K)), .006 * K, .002), d.scuffs(10, (.05 * K, .3 * K))), .035, bev=.006, step=.4)
+    pan(M, S, x, .275, 1.06, .96, 2.04, "blue", lambda d: (d.sink(d.box(0, .56 * K, .34 * K, .44 * K, 0, .04 * K), .010, .003), d.text("CREW ONLY", 0, .14 * K, .095 * K, 0, "decal", .18), hazard(d, np.abs(d.y + .86 * K) - .10 * K, .20), d.groove(np.abs(d.box(0, 0, d.w - .10 * K, d.t - .10 * K, 0, .03 * K)), .006 * K, .002), d.scuffs(10, (.05 * K, .3 * K))), .035, bev=.006, step=.4)
     pan(M, S, x, .306, 1.62, .30, .40, "dark", None, .004, bev=.001)
     run(M, [(x - .36, .31, .98), (x - .36, .37, .98), (x - .36, .37, 1.26), (x - .36, .31, 1.26)], .014, "steel", 8, .03)
     pan(M, S, x + .82, .175, 1.42, .20, .30, "gun", lambda d: d.bolts(.02 * K, .006 * K), .05, bev=.006)
@@ -7493,7 +7608,7 @@ def fittings(M, S):
     run(M, [(q[0] + .24, q[1] + .03, q[2] - .02), (q[0] + .25, q[1] + .05, 1.50), (q[0] + .22, q[1] + .04, 1.30)], .017, "black_", 8, .1)
     turnpart(M, [(.018, 0), (.024, .02), (.024, .10), (.012, .19), (.012, .21)], (q[0] + .22, q[1] + .04, 1.30), -Z_, "brass", 14)
     extinguisher(M, S, (-1.75, .42, 0))
-    pan(M, S, -2.55, .165, 2.62, .52, .26, "red_", lambda d: (d.text("FIRE POINT", 0, .03 * K, .072 * K, 0, "trim", .18), d.paint("trim", d.box(0, -.06 * K, .40 * K, .010 * K))), .006, bev=.0015)
+    pan(M, S, -2.55, .165, 2.62, .52, .26, "red_", lambda d: (d.text("FIRE POINT", 0, .03 * K, .066 * K, 0, "decal", .18), d.paint("decal", d.box(0, -.06 * K, .40 * K, .010 * K))), .006, bev=.0015)
     # breaker boxes, conduits, service pipes
     for i, (bx, w, h) in enumerate(((-.95, .60, .90), (-.40, .36, .52))):
         z = 2.05 if i == 0 else 2.24
@@ -7517,7 +7632,7 @@ def fittings(M, S):
         run(M, ring, .010, "red_", 7, ends=(False, False))
         for a in (0, 60, 120):
             run(M, [(fx - .10 * math.cos(rad(a)), .42, 1.55 - .10 * math.sin(rad(a))), (fx + .10 * math.cos(rad(a)), .42, 1.55 + .10 * math.sin(rad(a)))], .007, "red_", 6)
-    pan(M, S, 1.42, .17, 2.30, .62, .30, "yellow_", lambda d: (warn(d, -.21, 0, .10), d.text("FUEL", .08 * K, .045 * K, .085 * K, 0, "decal", .19), d.text("NO SPARKS", .08 * K, -.065 * K, .050 * K, 0, "decal", .18)), .006, bev=.0015)
+    pan(M, S, 2.28, .17, 2.66, .62, .30, "yellow_", lambda d: (warn(d, -.21, 0, .10), d.text("FUEL", .08 * K, .045 * K, .085 * K, 0, "rubber", .19), d.text("NO SPARKS", .08 * K, -.065 * K, .046 * K, 0, "rubber", .18)), .006, bev=.0015)
 
 
 def floor_things(M, S):
@@ -7602,7 +7717,7 @@ def cart(M, S):
         zs, k = zs + hh, k + 1
     box(M, (F((0, 0, z0 + h + .012)), q.X, q.F, q.Z), ((W + .03) * K, (L + .03) * K, .028 * K), "black_", b, .008 * K, 2)
     run(M, [q(W / 2, -L / 2 + .06, z0 + h - .06), q(W / 2 + .07, -L / 2 + .06, z0 + h - .04), q(W / 2 + .07, L / 2 - .06, z0 + h - .04), q(W / 2, L / 2 - .06, z0 + h - .06)], .013, "steel", 8, .03, b)
-    pan_ = lambda d: (d.text("BAY 3", 0, .03 * K, .10 * K, 0, "trim", .18), d.text("PROPERTY OF ODIL", 0, -.07 * K, .035 * K, 0, "trim", .17), d.scuffs(6, (.05 * K, .2 * K)))
+    pan_ = lambda d: (d.text("BAY 3", 0, .03 * K, .10 * K, 0, "decal", .18), d.text("PROPERTY OF ODIL", 0, -.07 * K, .024 * K, 0, "decal", .17), d.scuffs(6, (.05 * K, .2 * K)))
     face(M, S, F((-W / 2 - .001, 0, z0 + h * .60)), -q.F if float(np.cross(-q.F, Z_) @ -q.X) > 0 else q.F, Z_, .44 * K, .40 * K, "red_", pan_, .002 * K, bone=b, bev=.0006 * K, step=.3 * K)
     zt = z0 + h + .027
     T = lambda a, c, r_=0: place(q(a, c, zt + .004), -14 + r_)

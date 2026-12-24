@@ -185,7 +185,7 @@ def gear(M, S):
         turnpart(M, [(0, 0), (.12, 0), (.13, .02), (.155, .27), (.165, .275), (.165, .295), (.15, .295), (.122, .03), (0, .03)], (x, f, z), Z_, ("blue", "steel")[i], 20, caps=(False, False))
         turnpart(M, [(.135, .20), (.08, .24), (0, .25)], (x, f, z), Z_, "sand", 16)
     coil(M, (.75, 1.75, .10), .26, .020, 5, "yellow_")
-    pan(M, S, 3.35, .62, 1.55, .95, .55, "yellow_", lambda d: (warn(d, -.31 * K, 0, .15 * K, "cut"), d.text("KEEP OFF", .13 * K, .09 * K, .095 * K, 0, "cut"), d.text("THE BELT", .13 * K, -.08 * K, .095 * K, 0, "cut")), .012)
+    pan(M, S, 3.35, .62, 1.55, .95, .55, "yellow_", lambda d: (warn(d, -.31, 0, .15, "cut"), d.text("KEEP OFF", .13 * K, .09 * K, .095 * K, 0, "cut"), d.text("THE BELT", .13 * K, -.08 * K, .095 * K, 0, "cut")), .012)
     for x in (3.02, 3.68):
         run(M, [(x, .60, .1), (x, .60, 1.82)], .022, "steel", 8)
 
