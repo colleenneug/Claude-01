@@ -136,8 +136,10 @@ def crown(M, S):
 
 def build_jammer_mast():
     bones = [(RT, None, (0, 0, 0), (0, 0, .6)), ("core", RT, CORE, (CORE[0], CORE[1], CORE[2] + .3)), ("crown", RT, (.02, 0, 3.04), (.02, 0, 3.4))]
-    return build_place("Alien Jammer Mast", 2.1, {"jammer_frame": frame, "jammer_body": lambda M, S: (mast(M, S), core(M, S), crown(M, S))}, bones, res=1300, use=("rusty", "wood"), paints={**CRADLE_PAINT, "yellow_": ((.62, .40, .035), (.50, .31, .028))},
-                       alien=dict(fire=((.120, .010, .002), (1.0, .19, .02), (1.0, .48, .12)), glow=(1.0, .22, .03), core=(1.0, .42, .10)), paint=((.330, .350, .345), (.260, .278, .275)), second=((.080, .115, .130), (.055, .082, .095)), mark=(.045, .045, .05), wear=.012, dusty=.15)
+    R = build_place("Alien Jammer Mast", 2.1, {"jammer_frame": frame, "jammer_body": lambda M, S: (mast(M, S), core(M, S), crown(M, S))}, bones, res=1300, use=("rusty", "wood"), paints={**CRADLE_PAINT, "yellow_": ((.62, .40, .035), (.50, .31, .028))},
+                    alien=dict(fire=((.120, .010, .002), (1.0, .19, .02), (1.0, .48, .12)), glow=(1.0, .22, .03), core=(1.0, .42, .10)), paint=((.330, .350, .345), (.260, .278, .275)), second=((.080, .115, .130), (.055, .082, .095)), mark=(.045, .045, .05), wear=.012, dusty=.15)
+    R["power"] = {"jammer_body": 2.7, "jammer_frame": 3.0}
+    return R
 
 
 if __name__ == "__main__":

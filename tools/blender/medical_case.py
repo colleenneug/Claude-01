@@ -6790,7 +6790,7 @@ def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), pain
         ready[ID + "_glass"] = (ob, lambda o, m=ob.data.materials[0]: m)
         extra.append(ob)
     log("place modelled:", sum(len(o.data.polygons) for o in parts + extra), "faces")
-    return dict(rig=rig, sets=out, ready=ready, mats=mats, parts=parts + extra, detail=[], shrink=size)
+    return dict(rig=rig, sets=out, ready=ready, mats=mats, parts=parts + extra, detail=[], shrink=size, power={k: 3.0 for k in out})
 
 
 def pane(S, corners, bone=RT):
@@ -7885,10 +7885,12 @@ def build_medical_case():
     for k, c in dict(fluid_a=(.62, .60, .52), fluid_b=(.70, .34, .035), fluid_c=(.42, .030, .050)).items():
         NATURE[k] = lambda G, c=c: lambda N: dict(color=c, rough=.10, metal=0.0, height=0.0, round=0)
     paints = {"white_": ((.70, .70, .67), (.58, .58, .55)), "red_": ((.52, .030, .026), (.40, .022, .020)), "yellow_": ((.66, .43, .020), (.55, .34, .018)), "greyp": ((.090, .096, .104), (.062, .067, .074)), "bluep": ((.060, .165, .360), (.045, .120, .270)), "greenp": ((.060, .270, .120), (.045, .200, .090))}
-    return build_place("Medical Supplies", .34, {"case_all": lambda M, S: (shell(M, S), lid(M, S), contents(M, S))},
-                       [(RT, None, (0, 0, 0), (0, 0, .1)), ("lid", RT, (0, -D / 2 - .006, ZR + .002), (0, -D / 2 - .06, ZR + .2)), ("latch_l", RT, (-LX, D / 2 + .0125, ZR - .034), (-LX, D / 2 + .03, ZR - .07)), ("latch_r", RT, (LX, D / 2 + .0125, ZR - .034), (LX, D / 2 + .03, ZR - .07)), ("defib", RT, (BOX_[0], BOX_[1], FZ - .06), (BOX_[0], BOX_[1], FZ + .06))],
-                       res=1700, glass=((.60, .68, .70), .14), use=("pk_w", "pk_b", "pk_g", "pk_y", "nitrile", "foamb", "webr", "gauze", "fluid_a", "fluid_b", "fluid_c", "screen"), paints=paints, lamps_={"redl": (1.0, .06, .04), "greenl": (.08, 1.0, .28)}, screen=((.06, .95, .35), (1.0, .42, .08)),
-                       paint=((.66, .67, .65), (.54, .55, .53)), mark=(.060, .070, .085), accent=((.600, .020, .022), (.480, .016, .018)), wear=.003, dusty=.06, grime=.55)
+    R = build_place("Medical Supplies", .34, {"case_all": lambda M, S: (shell(M, S), lid(M, S), contents(M, S))},
+                    [(RT, None, (0, 0, 0), (0, 0, .1)), ("lid", RT, (0, -D / 2 - .006, ZR + .002), (0, -D / 2 - .06, ZR + .2)), ("latch_l", RT, (-LX, D / 2 + .0125, ZR - .034), (-LX, D / 2 + .03, ZR - .07)), ("latch_r", RT, (LX, D / 2 + .0125, ZR - .034), (LX, D / 2 + .03, ZR - .07)), ("defib", RT, (BOX_[0], BOX_[1], FZ - .06), (BOX_[0], BOX_[1], FZ + .06))],
+                    res=1700, glass=((.60, .68, .70), .14), use=("pk_w", "pk_b", "pk_g", "pk_y", "nitrile", "foamb", "webr", "gauze", "fluid_a", "fluid_b", "fluid_c", "screen"), paints=paints, lamps_={"redl": (1.0, .06, .04), "greenl": (.08, 1.0, .28)}, screen=((.06, .95, .35), (1.0, .42, .08)),
+                    paint=((.66, .67, .65), (.54, .55, .53)), mark=(.060, .070, .085), accent=((.600, .020, .022), (.480, .016, .018)), wear=.003, dusty=.06, grime=.55)
+    R["power"] = {"case_all": 2.0}
+    return R
 
 
 if __name__ == "__main__":

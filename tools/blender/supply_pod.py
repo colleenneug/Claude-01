@@ -6790,7 +6790,7 @@ def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), pain
         ready[ID + "_glass"] = (ob, lambda o, m=ob.data.materials[0]: m)
         extra.append(ob)
     log("place modelled:", sum(len(o.data.polygons) for o in parts + extra), "faces")
-    return dict(rig=rig, sets=out, ready=ready, mats=mats, parts=parts + extra, detail=[], shrink=size)
+    return dict(rig=rig, sets=out, ready=ready, mats=mats, parts=parts + extra, detail=[], shrink=size, power={k: 3.0 for k in out})
 
 
 def pane(S, corners, bone=RT):
@@ -7581,9 +7581,9 @@ def lined(name, base, gleam=.35, glow=None, power=5.0):
 ID = "supply_pod"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
-R, Z0, Z1, HOLE = .43, .20, 1.12, 1.45                                          # radius of the shell, foot and top of the doors, radius of the crater
+R, Z0, Z1, HOLE, LIFT = .43, .20, 1.12, 1.60, .175                              # radius of the shell, foot and top of the doors, radius of the crater, how much soil lies under it
 LEAN = (7, 5)                                                                 # it did not land straight
-POD = place((0, 0, -.115), 0, LEAN[0], LEAN[1])
+POD = place((0, 0, LIFT - .115), 0, LEAN[0], LEAN[1])
 
 
 class Shell:
@@ -7799,7 +7799,7 @@ def hole_(x, f):
     z = -.165 * float(1 - smooth(.34, rim, r))
     z += (.150 + .040 * math.sin(5 * a + 2) + .025 * math.sin(11 * a)) * math.exp(-((r - rim - .05) / .17) ** 2)
     n = float(fbm(np.array([[x * 5, f * 5, 0]]), 4, 3)[0])
-    z += .020 * n * (1 - .7 * float(smooth(1.1, HOLE, r))) + .004
+    z += .020 * n * (1 - .7 * float(smooth(1.1, HOLE, r))) + .004 + LIFT * float(1 - smooth(1.02, HOLE * .95, r))      # it stands on flat ground: the bank runs out to nothing
     # the front flap came down hard: it pressed the rim flat under itself and pushed the soil out to both sides
     p0, p1 = np.array(POD(0, R, Z0)), np.array(POD(*FRONT(np.array((0, R, Z1)))))
     t = (f - p0[1]) / (p1[1] - p0[1])
@@ -7816,7 +7816,7 @@ def crater(M, S):
         t = math.atan2(f, x)
         k = HOLE * (1 + .05 * math.sin(4 * t) + .04 * math.sin(9 * t + 1))
         return x * k, f * k
-    field(M, 0, 0, 0, 0, hole_, "burnsoil", 50, 50, edge=edge, base=-.035)
+    field(M, 0, 0, 0, 0, hole_, "burnsoil", 50, 50, edge=edge, base=-.012)
     g = np.random.default_rng(8)
 
     def ring(g):
@@ -7832,10 +7832,10 @@ def crater(M, S):
 def chute(M, S):
     """The canopy came down over the rim behind and tangled in its own lines."""
     w, l = 2.75, 2.05
-    P, F, flat = crumpled(w, l, 46, 34, (.30, -1.22), (.64, .62), .80, 14, .085, 20)
+    P, F, flat = crumpled(w, l, 46, 34, (.30, -1.22), (.64, .62), .95, 14, .085, 20)
     bodies = []
     gx = np.linspace(-2.4, 2.4, 34)
-    V = [(x, f, min(hole_(x, f), .2) if math.hypot(x, f) < HOLE else .0) for f in gx for x in gx]
+    V = [(x, f, min(hole_(x, f), .4) if math.hypot(x, f) < HOLE else .0) for f in gx for x in gx]
     n = len(gx)
     Q = [(j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i)[::-1] for j in range(n - 1) for i in range(n - 1)]
     bodies.append((V, Q))

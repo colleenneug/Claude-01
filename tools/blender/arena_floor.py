@@ -7319,7 +7319,7 @@ def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), pain
         ready[ID + "_glass"] = (ob, lambda o, m=ob.data.materials[0]: m)
         extra.append(ob)
     log("place modelled:", sum(len(o.data.polygons) for o in parts + extra), "faces")
-    return dict(rig=rig, sets=out, ready=ready, mats=mats, parts=parts + extra, detail=[], shrink=size)
+    return dict(rig=rig, sets=out, ready=ready, mats=mats, parts=parts + extra, detail=[], shrink=size, power={k: 3.0 for k in out})
 
 
 def pane(S, corners, bone=RT):

@@ -6790,7 +6790,7 @@ def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), pain
         ready[ID + "_glass"] = (ob, lambda o, m=ob.data.materials[0]: m)
         extra.append(ob)
     log("place modelled:", sum(len(o.data.polygons) for o in parts + extra), "faces")
-    return dict(rig=rig, sets=out, ready=ready, mats=mats, parts=parts + extra, detail=[], shrink=size)
+    return dict(rig=rig, sets=out, ready=ready, mats=mats, parts=parts + extra, detail=[], shrink=size, power={k: 3.0 for k in out})
 
 
 def pane(S, corners, bone=RT):
@@ -7711,8 +7711,10 @@ def case(M, S):
 def build_qualifier_chip():
     NATURE["goldb"] = lambda G: lambda N: dict(color=N.mix(N.noise(300, 3), (.80, .52, .16), (.68, .42, .12)), rough=N.add(.20, N.mul(N.noise(500, 3), .22)), metal=1.0, height=N.mul(N.noise(900, 2), .00003), round=.0004)
     paints = {"black_": ((.030, .032, .036), (.020, .021, .024)), "yellow_": ((.60, .37, .030), (.48, .28, .022)), "white_": ((.60, .60, .57), (.48, .48, .46)), "foamb": ((.022, .023, .026), (.014, .015, .017))}
-    return build_place("Qualifier Chip", .068, {"chip_all": lambda M, S: (chip(M, S), case(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .03)), ("chip", RT, (0, 0, .0095), (0, 0, .03)), ("lid", RT, (0, -D / 2, H), (0, -D / 2 - .01, H + .03))], res=1700, glass=((.42, .52, .56), .16), use=("goldb",), paints=paints,
-                       lamps_={"cyanl": (.10, .78, 1.0)}, glow=(.05, .68, 1.0), second=((.052, .062, .074), (.034, .041, .050)), mark=(.60, .66, .70), wear=.0014, dusty=.05, grime=.35)
+    R = build_place("Qualifier Chip", .068, {"chip_all": lambda M, S: (chip(M, S), case(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .03)), ("chip", RT, (0, 0, .0095), (0, 0, .03)), ("lid", RT, (0, -D / 2, H), (0, -D / 2 - .01, H + .03))], res=1700, glass=((.42, .52, .56), .08), use=("goldb",), paints=paints,
+                    lamps_={"cyanl": (.10, .78, 1.0)}, glow=(.05, .68, 1.0), second=((.052, .062, .074), (.034, .041, .050)), mark=(.60, .66, .70), wear=.0014, dusty=.05, grime=.35)
+    R["power"] = {"chip_all": 1.9}                                            # the circuit glows, but its lines stay sharp
+    return R
 
 
 if __name__ == "__main__":

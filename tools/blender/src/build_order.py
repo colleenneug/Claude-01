@@ -161,8 +161,10 @@ def build_build_order():
     NATURE["forged"], NATURE["worn"] = forged((.060, .056, .058), (.34, .32, .31)), forged((.135, .122, .115), (.50, .47, .44))
     NATURE["copper"] = lambda G: lambda N: dict(color=N.mix(N.noise(200, 3), (.70, .32, .17), (.40, .17, .09)), rough=.40, metal=1.0, height=0.0, round=0)
     paints = {"paperish": ((.60, .55, .42), (.50, .45, .34))}
-    return build_place("Build Order", .185, {"order_all": lambda M, S: (slab(M, S), frame(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .03)), ("slab", RT, (0, 0, Z0), (0, 0, Z0 + .2))], res=1700, use=("slabm", "forged", "worn", "copper"), paints=paints,
-                       mark=(.045, .035, .030), wear=.004, dusty=.10, grime=.5)
+    R = build_place("Build Order", .185, {"order_all": lambda M, S: (slab(M, S), frame(M, S))}, [(RT, None, (0, 0, 0), (0, 0, .03)), ("slab", RT, (0, 0, Z0), (0, 0, Z0 + .2))], res=1700, use=("slabm", "forged", "worn", "copper"), paints=paints,
+                    mark=(.045, .035, .030), wear=.004, dusty=.10, grime=.5)
+    R["power"] = {"order_all": 1.5}
+    return R
 
 
 if __name__ == "__main__":
