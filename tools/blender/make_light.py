@@ -20,6 +20,7 @@ hair=[o for o in ms if 'hair' in o.name.lower()]; ref={}
 for o in ms:
     r=o.copy(); r.data=o.data.copy(); bpy.context.scene.collection.objects.link(r); r.modifiers.clear(); r.hide_render=True; ref[o.name]=r
     weld(o)
+from mathutils.bvhtree import BVHTree
 # tiny loose bits (rivets, screws) vanish first: they are still painted into the normal map nearby
 for o in ms:
     if o in hair: continue
@@ -84,8 +85,28 @@ def shrink(o):
 left=target-th-sum(tri(o) for o in small); wt={o.name:now[o.name]*(1.1 if 'skin' in o.name else 1.0) for o in bodies}
 area={o.name:sum(p.area for p in o.data.polygons)+1e-9 for o in bodies}; AR=float(os.environ.get('AREA','.35')); TW,TA=sum(wt.values()),sum(area.values())
 wt={n:(wt[n]/TW)**(1-AR)*(area[n]/TA)**AR if 'skin' not in n else wt[n]/TW for n in wt}           # big smooth cloth needs its share too
-for o in bodies:
-    blow(o); decimate(o,left*wt[o.name]/sum(wt.values())); shrink(o)
+def together(obs,want):                                          # reduce several meshes as one, so that triangles go where the shape needs them
+    if len(obs)==1: blow(obs[0]); decimate(obs[0],want); shrink(obs[0]); return
+    cp=[]
+    for k,o in enumerate(obs):
+        blow(o); c=o.copy(); c.data=o.data.copy(); bpy.context.scene.collection.objects.link(c); cp.append(c)
+        a=c.data.attributes.new('LMo','INT','FACE'); a.data.foreach_set('value',[k]*len(c.data.polygons))
+        while len(c.data.uv_layers)>1: c.data.uv_layers.remove(c.data.uv_layers[-1])
+        c.data.uv_layers[0].name='LMuv'
+    with bpy.context.temp_override(active_object=cp[0],object=cp[0],selected_objects=cp,selected_editable_objects=cp): bpy.ops.object.join()
+    j=cp[0]; j.name='LMall'; decimate(j,want); lab=np.empty(len(j.data.polygons),int); j.data.attributes['LMo'].data.foreach_get('value',lab); names=[g.name for g in j.vertex_groups]
+    for k,o in enumerate(obs):
+        me=j.data.copy(); bm=bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); bmesh.ops.delete(bm,geom=[bm.faces[i] for i in np.flatnonzero(lab!=k)],context='FACES'); bm.to_mesh(me); bm.free()
+        old=o.data; uv=old.uv_layers[0].name; mats=[m for m in old.materials]; me.uv_layers[0].name=uv; me.materials.clear(); [me.materials.append(m) for m in mats]; me.polygons.foreach_set('material_index',[0]*len(me.polygons)); me.attributes.remove(me.attributes['LMo'])
+        nm=old.name; o.vertex_groups.clear(); o.data=me; bpy.data.meshes.remove(old); me.name=nm; o.vertex_groups.clear() if False else None
+        for n in names: o.vertex_groups.new(name=n) if n not in o.vertex_groups else None
+        shrink(o)
+    bpy.data.objects.remove(j)
+soft=[o for o in bodies if any(k in o.name.lower() for k in ('skin','robe','cape','cloak'))]   # skin and big hanging cloth keep a share of their own
+soft=soft if len(soft)<len(bodies) else []
+hard=[o for o in bodies if o not in soft]
+for o in soft: blow(o); decimate(o,left*wt[o.name]/sum(wt.values())); shrink(o)
+if hard: together(hard,left*sum(wt[o.name] for o in hard)/sum(wt.values()))
 for o in hair: decimate(o,th*full[o.name]/sum(full[h.name] for h in hair))
 # shade it like the full model, so the baked normal map still fits: nearest point on the matching side only
 from mathutils.bvhtree import BVHTree

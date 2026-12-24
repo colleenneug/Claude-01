@@ -690,6 +690,16 @@ def surf_strap(M, s, tus, off, width, th, mat, bone, n=None, mirror=False, weigh
     strap(M, [s.P(*q) + s.N(*q) * of(i / (k - 1)) for i, q in enumerate(tt)], [s.N(*q) for q in tt], width, th, mat, bone, n or k, mirror, weights, art)
 
 
+def tree_of(obs):
+    from mathutils.bvhtree import BVHTree
+    V, F = [], []
+    for o in obs if isinstance(obs, (list, tuple)) else [obs]:
+        k = len(V)
+        V += [tuple(v.co) for v in o.data.vertices]
+        F += [[k + i for i in f.vertices] for f in o.data.polygons]
+    return BVHTree.FromPolygons(V, F)
+
+
 def lift_cloth(P, tree, gap, reach=.030, rounds=3, skip=None):
     """Move a grid of cloth points clear of what lies under it. gap: metres, or a function of the point. skip(j, i): leave this one."""
     for turn in range(rounds):
@@ -5328,16 +5338,6 @@ class Net:
         if getattr(self, "way", None):                                   # folded cloth turns over: trust the winding, not the centre
             return n * self.way
         return n if n @ (self.P(t, u) - self.C(t, u)) > 0 else -n
-
-
-def tree_of(obs):
-    from mathutils.bvhtree import BVHTree
-    V, F = [], []
-    for o in obs if isinstance(obs, (list, tuple)) else [obs]:
-        k = len(V)
-        V += [tuple(v.co) for v in o.data.vertices]
-        F += [[k + i for i in f.vertices] for f in o.data.polygons]
-    return BVHTree.FromPolygons(V, F)
 
 
 def snug(limb, obs, t0, t1, step=.012, nu=48, reach=1.75, calm=1.2, least=0.0):
