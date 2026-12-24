@@ -8,6 +8,7 @@
 import bpy, bmesh, math, os, sys, time
 import numpy as np
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 
 rad = math.radians
 T_START = time.time()
@@ -4257,12 +4258,21 @@ def _cut_edges(M, bm, mat, bone, bev, seg, mirror, sharp):
     """Bevel the sharp edges, keep the wear on them alone, and leave clean quads."""
     lay = bm.faces.layers.int.new("bev")
     bm.normal_update()
+    was = BVHTree.FromBMesh(bm)
     edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > rad(sharp)]
     for q in bmesh.ops.bevel(bm, geom=edges, offset=bev, segments=seg, profile=0.5, affect="EDGES", clamp_overlap=True)["faces"]:
         q[lay] = 1
     wide = [q for q in bm.faces if not q[lay] and q.calc_area() > (bev * 4.5) ** 2 and (min(e.calc_length() for e in q.edges) > bev * 1.2 or q.calc_area() > (bev * 14) ** 2)]
-    if wide:
-        bmesh.ops.inset_individual(bm, faces=wide, thickness=bev * .9, use_even_offset=True)
+    keen = [q for q in wide if min(c.calc_angle() for c in q.loops) < rad(48)]     # an even inset runs away at a keen corner
+    if keen:
+        bmesh.ops.inset_individual(bm, faces=keen, thickness=bev * .9, use_even_offset=False)
+    even = [q for q in wide if q not in keen]
+    if even:
+        bmesh.ops.inset_individual(bm, faces=even, thickness=bev * .9, use_even_offset=True)
+    for v in bm.verts:                                                        # very sharp corners can shoot off: bring them home
+        near, _, _, far = was.find_nearest(v.co)
+        if near is not None and far > bev * 1.5:
+            v.co = near
     big = [q for q in bm.faces if len(q.verts) > 4]
     if big:
         t = bmesh.ops.triangulate(bm, faces=big)

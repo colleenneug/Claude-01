@@ -44,7 +44,7 @@ def rack(M, S):
 
 
 def notes(M, S):
-    T = [("LOST CAT", -.765, -.02, .13, .17, 5, "A"), ("BAND NITE", .775, -.04, .12, .16, -6, "B"), ("SWAP B TO C", .770, -.225, .13, .10, 3, "C"), ("KAUR OWES ME", -.60, .505, .17, .09, -4, "C"), ("O2 TEST 0600", .20, .510, .17, .10, 2, "C"), ("TEA CLUB", .785, .155, .11, .13, 8, "B"), ("MISSING", -.775, .185, .11, .15, -3, "A")]
+    T = [("LOST CAT", -.765, -.02, .13, .17, 5, "A"), ("BAND NITE", .775, -.04, .12, .16, -6, "B"), ("CHESS WED", .770, -.225, .13, .10, 3, "C"), ("KAUR OWES ME", -.035, .505, .17, .09, -4, "C"), ("O2 TEST 0600", .30, .510, .17, .10, 2, "C"), ("TEA CLUB", .785, .155, .11, .13, 8, "B"), ("MISSING", -.775, .185, .11, .15, -3, "A")]
     for t, x, z, w, h, r, kind in T:
         def art(d, t=t, kind=kind):
             L = t.split()
@@ -67,7 +67,7 @@ def notes(M, S):
             d.paint("accent", d.box(0, h * .47 * K, .040 * K, .016 * K, 5), .9)
         f = .086 if abs(x) > .7 else .092
         pan(M, S, x, f, z, w, h, "paper", art, .0014, bev=.0005, step=.08, spin=r, tilt=-3, off=.0)
-    for x, z in ((-.60, .455), (.20, .465)):
+    for x, z in ((-.035, .455), (.30, .465)):
         turnpart(M, [(.007, 0), (.007, .005), (.004, .006), (.006, .012), (0, .013)], (x, .094, z + .085), MUZZLE, "red_", 10)
 
 
@@ -76,7 +76,7 @@ def hologram(M, S):
     pan(M, S, -.44, .245, .10, .40, .30, "holo", card, .0015, bev=.0005, step=1, bone="hologram")
 
 
-def raster(d, v=.24, p=.016):
+def raster(d, v=.12, p=.016):
     for y in np.arange(-.5, .5, p):
         if abs(y * K) < d.t / 2:
             d.paint("glow", np.abs(d.y - y * K) - .0007 * K, v, .0003)

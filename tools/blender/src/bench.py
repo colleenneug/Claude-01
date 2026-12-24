@@ -1,7 +1,7 @@
 # ============================================================================
 #  BENCH WITH A JACKET  (id: bench)   station seat, 2 m long
-#  Bolted steel frame, patched pads, and a crew jacket somebody threw over the
-#  backrest (folded by real cloth physics). Bone: root
+#  Bolted steel frame, patched pads, and a striped wool blanket somebody left
+#  over the backrest. Bone: root
 # ============================================================================
 ID = "bench"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
@@ -62,56 +62,15 @@ def pads(M, S):
     plate(M, s, (-.195 * K, .195 * K), (-.94 * K, .94 * K), 0, .052 * K, "pad", RT, art=art([(.62, .06, .13, .10, -6), (.20, -.08, .10, .10, 20)], "C-04"), seed=3, back=True, **P)
 
 
-def on_cloth(P, N, flat, pts, off):
-    """Points on the settled jacket for flat (u, v) places, lifted off it."""
-    fl = np.array(flat)
-    out = []
-    for u, v in pts:
-        d = np.hypot(fl[:, 0] - u, fl[:, 1] - v)
-        k = np.argsort(d)[:4]
-        w = 1 / (d[k] + 1e-4)
-        w /= w.sum()
-        p, n = (P[k] * w[:, None]).sum(0), unit((N[k] * w[:, None]).sum(0))
-        out.append((p + n * off) * K)
-    return out
-
-
-def jacket(M, S):
-    """Cut like a real one, laid flat, thrown over the back of the bench and left to fall."""
-    def keep(u, v):
-        a = abs(u)
-        body = a < .27 + .015 * math.cos(v * 9) and -.36 < v < .30
-        slope = v < .33 - .22 * max(0, a - .09)
-        sleeve = a >= .25 and v < .315 - .62 * (a - .10) and v > .10 - .62 * (a - .10) - .02 and a < .70
-        neck = math.hypot(u, v - .345) < .085
-        return (body and slope or sleeve) and not neck
-    P, F = sheet_grid(1.44, .76, 96, 50, keep)
-    ca, sa = math.cos(rad(9)), math.sin(rad(9))
+def blanket(M, S):
+    """Somebody naps here: a striped wool blanket hangs over the backrest."""
     a = rad(LEAN)
-    start = []
-    for u, v in P:                                                            # held over the backrest, collar forward, a little askew
-        x, y = u * ca - v * sa, u * sa + v * ca
-        s = y + .02
-        z = BACK_Z + .075 - max(0, abs(s) - .05) * .75
-        f = BF - .075 + (s if abs(s) < .05 else math.copysign(.05 + (abs(s) - .05) * .66, s))
-        start.append((x - .36, f, z + .012 * math.sin(u * 11) * math.cos(v * 13)))
-    bodies = [solid_box(0, BF - .035, .725, 1.90, .10, .43, 0, -LEAN), solid_box(0, .0, SEAT - .02, 1.90, .47, .10), solid_box(0, BF - .075, .915, 1.90, .09, .05, 0, -LEAN)]
-    out = drop_cloth(start, F, bodies, frames=70, stiff=9, weight=.45, gap=.010, floor=0, grip=45)
-    pts, nrm = cloth_part(M, out, F, P, "wool", .009)
-    line = lambda q, r, m, off=.006: grid_tube(M, rings_along(on_cloth(pts, nrm, P, q, off), lambda i: [(r * K * math.cos(b), r * .6 * K * math.sin(b)) for b in np.linspace(0, 6.2832, 7)[:-1]]), m, RT)
-    for q in (0.0,):                                                         # zip, storm flap
-        line([(q, v) for v in np.linspace(.245, -.35, 40)], .0055, "steel", .0065)
-        line([(q + .022, v) for v in np.linspace(.245, -.35, 40)], .0035, "wool2")
-    for s in (-1, 1):
-        line([(s * u, v) for u, v in [(k, -.345) for k in np.linspace(.01, .262, 16)]], .010, "wool2")         # ribbed hem
-        line([(s * (.10 + .62 * k), (.215 - .36 * k)) for k in np.linspace(.36, .93, 22)], .0035, "wool2")       # sleeve seam
-        line([(s * .69, v) for v in np.linspace(-.045, -.245, 9)], .011, "wool2")                              # cuff
-        line([(s * (.10 + .12 * k), -.06 - .05 * k) for k in np.linspace(0, 1, 10)], .0045, "steel")             # slanted pocket
-        line([(s * (.085 + .17 * k), .318 - .045 * k) for k in np.linspace(0, 1, 10)], .004, "wool2")            # shoulder seam
-    line([(.092 * math.sin(b), .345 - .092 * math.cos(b)) for b in np.linspace(-1.35, 1.35, 20)], .016, "wool2", .010)   # collar
-    patch_ = [(u, v) for v in (.10, .135, .17) for u in (.10, .135, .17)]
-    Q = on_cloth(pts, nrm, P, patch_, .0062)
-    M.add(Q, [[i * 3 + j, i * 3 + j + 1, i * 3 + j + 4, i * 3 + j + 3] for i in range(2) for j in range(2)], [[(patch_[k][0] * K, patch_[k][1] * K) for k in (i * 3 + j, i * 3 + j + 1, i * 3 + j + 4, i * 3 + j + 3)] for i in range(2) for j in range(2)], "badge", RT)
+    up, out = np.array((-math.sin(a), math.cos(a))), np.array((math.cos(a), math.sin(a)))
+    c = np.array((BF - .035, .725))
+    rf, rb = .100, .070                                                       # clear of the cushion in front, of the rails behind
+    mid, wide = (rf - rb) / 2, (rf + rb) / 2
+    path = [c + out * rf + up * h for h in (-.06, 0, .06, .12, .16, .185)] + [c + out * (mid + wide * math.cos(b)) + up * (.192 + .036 * math.sin(b)) for b in np.linspace(.2, math.pi - .2, 11)] + [c - out * rb + up * h for h in (.185, .14, .08, 0, -.08, -.16)] + [c - out * (rb - .004) + up * h for h in (-.24, -.30)]
+    draped(M, path, tuple(c), -.44, .62, ("wool", "wool2", "wool3"), .034, 5, .05, .008, 50, 46, ((.045, .075), (.09, .17), (.185, .215), (.80, .83), (.845, .925), (.94, .97)), .042, 3.4)
 
 
 def leftovers(M, S):
@@ -122,8 +81,8 @@ def leftovers(M, S):
 
 def build_bench():
     paints = {**CRADLE_PAINT, "white_": ((.62, .60, .55), (.50, .49, .45)), "badge": ((.62, .36, .04), (.50, .27, .03))}
-    return build_place("Bench", 1.05, {"bench_frame": lambda M, S: (frame(M, S), pads(M, S), leftovers(M, S)), "bench_jacket": jacket}, res=1300, use=("screen",), paints=paints, screen=((.04, .62, .90), (1.0, .46, .08)),
-                       cloths=dict(pad=((.075, .095, .105), (.115, .140, .150), (.42, .23, .04)), wool=((.060, .075, .045), (.105, .125, .075)), wool2=((.030, .036, .026), (.055, .064, .045))), **{**CRADLE, "wear": .020})
+    return build_place("Bench", 1.05, {"bench_frame": lambda M, S: (frame(M, S), pads(M, S), leftovers(M, S)), "bench_blanket": blanket}, res=1300, use=("screen",), paints=paints, screen=((.04, .62, .90), (1.0, .46, .08)),
+                       cloths=dict(pad=((.075, .095, .105), (.115, .140, .150), (.42, .23, .04)), wool=((.300, .070, .040), (.400, .110, .062)), wool2=((.480, .430, .330), (.600, .550, .440)), wool3=((.420, .370, .280), (.520, .470, .370))), **{**CRADLE, "wear": .020})
 
 
 if __name__ == "__main__":

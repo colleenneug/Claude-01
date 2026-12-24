@@ -64,7 +64,7 @@ def works(M, S):
             cube(M, x - .060 + .040 * i, f + .008, 1.315 - .036 * j, .030, .016, .026, "keys", .003)
     cube(M, x + .085, f + .008, 1.26, .042, .030, .13, "dark", .006, 2)
     cube(M, x + .085, f + .024, 1.27, .032, .004, .006, "strip", .001)
-    pan(M, S, x, f, 1.115, .20, .055, "blue", lambda d: sign(d, [("TAP CARD", 0, 0, .022)], "decal", "decal"), .004, bev=.001)
+    pan(M, S, x, f, 1.115, .20, .055, "blue", lambda d: sign(d, [("TAP CARD", 0, 0, .021)], "decal"), .004, bev=.001)
     cube(M, x, f + .010, 1.02, .11, .022, .045, "steel", .006, 2)
     cube(M, x, f + .0215, 1.02, .070, .002, .008, "dark", .0005)
     turnpart(M, [(.018, 0), (.018, .014), (.013, .018), (0, .019)], (x + .085, f, 1.02), MUZZLE, "red_", 16)
@@ -158,7 +158,7 @@ def packet(M, S, x, f, z, w, d_, h, mat, name, front, roll=0, pitch=0):
         rows.append(ring)
     grid_tube(M, rows, mat, RT)
     if front:
-        pan(M, S, *q(0, d_ / 2 - .003, h * .5), w * .74, h * .42, "white_" if mat != "white_" else "red_", lambda d: (d.text(name, 0, .012 * K, min(.019, .062 / len(name)) * K, 0, "decal", .2), d.paint("accent", d.disc(0, -.016 * K, .011 * K))), .0022, bev=.0006, step=.2, tilt=-pitch)
+        pan(M, S, *q(0, d_ / 2 - .003, h * .5), w * .74, h * .42, "paper", lambda d: (d.text(name, 0, .012 * K, min(.019, .062 / len(name)) * K, 0, "decal", .2), d.paint("accent", d.disc(0, -.016 * K, .011 * K))), .0022, bev=.0006, step=.2, tilt=-pitch)
 
 
 def build_vending():

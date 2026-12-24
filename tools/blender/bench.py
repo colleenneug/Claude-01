@@ -8,6 +8,7 @@
 import bpy, bmesh, math, os, sys, time
 import numpy as np
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 
 rad = math.radians
 T_START = time.time()
@@ -3728,12 +3729,21 @@ def _cut_edges(M, bm, mat, bone, bev, seg, mirror, sharp):
     """Bevel the sharp edges, keep the wear on them alone, and leave clean quads."""
     lay = bm.faces.layers.int.new("bev")
     bm.normal_update()
+    was = BVHTree.FromBMesh(bm)
     edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > rad(sharp)]
     for q in bmesh.ops.bevel(bm, geom=edges, offset=bev, segments=seg, profile=0.5, affect="EDGES", clamp_overlap=True)["faces"]:
         q[lay] = 1
     wide = [q for q in bm.faces if not q[lay] and q.calc_area() > (bev * 4.5) ** 2 and (min(e.calc_length() for e in q.edges) > bev * 1.2 or q.calc_area() > (bev * 14) ** 2)]
-    if wide:
-        bmesh.ops.inset_individual(bm, faces=wide, thickness=bev * .9, use_even_offset=True)
+    keen = [q for q in wide if min(c.calc_angle() for c in q.loops) < rad(48)]     # an even inset runs away at a keen corner
+    if keen:
+        bmesh.ops.inset_individual(bm, faces=keen, thickness=bev * .9, use_even_offset=False)
+    even = [q for q in wide if q not in keen]
+    if even:
+        bmesh.ops.inset_individual(bm, faces=even, thickness=bev * .9, use_even_offset=True)
+    for v in bm.verts:                                                        # very sharp corners can shoot off: bring them home
+        near, _, _, far = was.find_nearest(v.co)
+        if near is not None and far > bev * 1.5:
+            v.co = near
     big = [q for q in bm.faces if len(q.verts) > 4]
     if big:
         t = bmesh.ops.triangulate(bm, faces=big)
@@ -5054,6 +5064,23 @@ def chunk(M, p, size, mat, seed=1, cuts=3, planes=9, rough=.10, yaw=0, pitch=0, 
     bm_part(M, bm, mat, bone)
 
 
+def brokenpiece(M, p, size, mat, g, yaw=0, pitch=0, roll=0, bone=RT, n=9):
+    """Angular lump, the way concrete, brick and rock break: flat faces, crisp edges a little crushed."""
+    V = g.uniform(-1, 1, (n, 3))
+    V = V / (np.abs(V).max(1)[:, None] ** .75 + 1e-6)
+    V = (V - V.mean(0))
+    V = V / np.abs(V).max(0) * .5
+    X, F, Z = turn(yaw, pitch, roll)
+    o = g3(*p)
+    bm = bmesh.new()
+    vs = [bm.verts.new(Vector(o + (X * a * size[0] + F * b * size[1] + Z * c * size[2]) * K)) for a, b, c in V]
+    bmesh.ops.convex_hull(bm, input=vs)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    bmesh.ops.dissolve_limit(bm, angle_limit=rad(9), verts=bm.verts[:], edges=bm.edges[:])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    _cut_edges(M, bm, mat, bone, min(size) * .045 * K, 1, False, 14)
+
+
 def shape2d(g, n, w, h, jag=.18):
     """Broken outline about w x h, anticlockwise."""
     a = np.sort(g.uniform(0, 2 * math.pi, n) * .35 + np.linspace(0, 2 * math.pi, n, endpoint=False) * 1.0)
@@ -5092,7 +5119,8 @@ def scatter(M, n, where, sizes, mats, seed=1, flat=.55, planes=8, cuts=2, bone=R
     g = np.random.default_rng(seed)
     for i in range(n):
         s = sizes[0] + (sizes[1] - sizes[0]) * g.uniform(0, 1) ** 2.2
-        chunk(M, where(g), (s * g.uniform(.8, 1.3), s * g.uniform(.7, 1.2), s * g.uniform(flat * .7, flat * 1.3)), mats[int(g.integers(0, len(mats)))], int(g.integers(1e6)), 1 if s < sizes[0] + (sizes[1] - sizes[0]) * .25 else cuts, planes, .12, g.uniform(0, 360), g.uniform(-25, 25), g.uniform(-25, 25), bone)
+        big = s > sizes[0] + (sizes[1] - sizes[0]) * .25
+        brokenpiece(M, where(g), (s * g.uniform(.8, 1.35), s * g.uniform(.7, 1.2), s * g.uniform(flat * .7, flat * 1.3)), mats[int(g.integers(0, len(mats)))], g, g.uniform(0, 360), g.uniform(-25, 25), g.uniform(-25, 25), bone, int(g.integers(11, 15)) if big else 8)
 
 
 def bricks_loose(M, n, where, seed=1, mat="brick", size=(.215, .102, .065), bone=RT):
@@ -5410,6 +5438,71 @@ CRADLE = dict(paint=((.500, .498, .470), (.395, .398, .380)), aged=(.62, .59, .5
 CRADLE_PAINT = {"red_": ((.440, .040, .024), (.330, .026, .018)), "yellow_": ((.620, .370, .025), (.500, .285, .020))}
 
 
+def weep(d, name, spots, length=(.4, 2.0), width=(.02, .09), v=.8):
+    """Long tapering water marks that start at the given places (sheet units / K = real metres)."""
+    g = d.rng.uniform
+    wob = noise2(d, .35, 3, stretch=.25) * .05 * K
+    for x, y in spots:
+        L, w = g(*length) * K, g(*width) * K
+        t = (y * K - d.y) / L
+        q = np.maximum(np.abs(d.x - x * K + wob) - w * np.clip(1.05 - t, 0, 1) ** .7, -t * L)
+        d.paint(name, np.where(t < 1.05, q, 1.0), v * g(.6, 1.0), w * .55)
+
+
+def chain(M, pts, link=.085, wire=.0095, mat="rusty", bone=RT, seg=5):
+    """Links along a path (real metres), every second one turned on its side."""
+    P = np.array([p for p in pts], float)
+    L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    n = max(2, int(L[-1] / (link * .72)))
+    for i in range(n):
+        s = L[-1] * (i + .5) / n
+        c = np.array([np.interp(s, L, P[:, k]) for k in range(3)])
+        e = np.array([np.interp(min(s + .02, L[-1]), L, P[:, k]) - np.interp(max(s - .02, 0), L, P[:, k]) for k in range(3)])
+        e /= np.linalg.norm(e) + 1e-9
+        a = np.cross(e, (0, 1, 0) if abs(e[1]) < .8 else (1, 0, 0))
+        a /= np.linalg.norm(a)
+        b = np.cross(e, a)
+        a = a * math.cos(.35) + b * math.sin(.35) if i % 2 else b * math.cos(.35) - a * math.sin(.35)
+        h, w = link / 2, link * .30
+        run(M, [tuple(c + e * u * h + a * k * w) for u, k in ((-.55, -1), (.55, -1), (.95, -.55), (.95, .55), (.55, 1), (-.55, 1), (-.95, .55), (-.95, -.55), (-.55, -1))], wire, mat, seg, ends=(False, False), bone=bone)
+
+
+def kelp(M, p, L, w, seed=0, out=(0, 1, 0), mat="leaf", bone=RT):
+    """One strap of seaweed hanging from p."""
+    g = np.random.default_rng(seed)
+    a, o = g.uniform(0, 6.28, 3), np.array(out, float)
+    side = np.cross(o, (0, 0, 1))
+    R = []
+    for i in range(9):
+        t = i / 8
+        c = np.array(p) + np.array((0, 0, -L * t)) + side * .05 * L * math.sin(t * 5 + a[0]) + o * (.012 + .05 * L * t * (1 - t) + .010 * math.sin(t * 9 + a[1]))
+        k = w * (.35 + .65 * math.sin(math.pi * min(1, .12 + t * .95)) ** .8) * (1 + .22 * math.sin(t * 17 + a[2]))
+        tw = .5 * math.sin(t * 6 + a[1])
+        u = side * math.cos(tw) + o * math.sin(tw)
+        n = o * math.cos(tw) - side * math.sin(tw)
+        R.append([g3(*(c + u * k / 2)), g3(*(c + n * .004)), g3(*(c - u * k / 2)), g3(*(c - n * .003))])
+    grid_tube(M, R, mat, bone)
+
+
+class Hung:
+    """A door leaf: o hinge foot, W along the leaf, N outward; q(w, n, z) gives real places after swinging it open by deg."""
+
+    def __init__(self, o, W, N, deg):
+        a = rad(deg)
+        self.o, self.W, self.N = np.array(o, float), W * math.cos(a) + N * math.sin(a), N * math.cos(a) - W * math.sin(a)
+
+    def q(self, w, n, z):
+        v = self.W * w + self.N * n
+        return self.o[0] + v[0], self.o[1] - v[1], self.o[2] + z
+
+    def bar(self, M, w, n, z, l, d, h, mat, bev=.004, bone=RT, seg=1):
+        box(M, (g3(*self.q(w, n, z)), self.W, self.N, Z_), (l * K, d * K, h * K), mat, bone, bev * K, seg)
+
+    def flat(self, M, S, w, n, z, l, h, role, art, th=.01, bone=RT, back=False, **k):
+        s = -1 if back else 1
+        face(M, S, g3(*self.q(w, n, z)), np.cross(Z_, self.N * s), Z_, l * K, h * K, role, art, th * K, 0, 0, bone, .003 * K, .3 * K, .01 * K, False, k.get("seed"))
+
+
 # ----------------------------------------------------------------- clutter ---
 def place(p, yaw=0, pitch=0, roll=0):
     """A local frame: q(a, b, c) turns 'right, front, up' of a thing standing at p into place coordinates."""
@@ -5700,6 +5793,50 @@ def cloth_part(M, pts, faces, flat, mat, th=.004, bone=RT):
 
 # ---------------------------------------------------------------- materials ---
 # ------------------------------------------------------ houses and streets ---
+def draped(M, path, middle, x0, w, mats, amp=.028, seed=1, skew=.04, th=.007, nu=46, nv=40, bands=(), fringe=.0, waves=3.2):
+    """Blanket laid over an edge. path: its section [(f, z), ...] from one hem to the other; middle: a point (f, z) inside what it lies on.
+    Folds start at the top and open toward the hems. bands: [(from, to) along the path, 0..1] take the second cloth."""
+    g = np.random.default_rng(seed)
+    P = np.array(path, float)
+    L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    top = L[int(P[:, 1].argmax())] / L[-1]
+    a = g.uniform(0, 6.28, 6)
+    at_ = lambda v: np.array([np.interp(v * L[-1], L, P[:, k]) for k in (0, 1)])
+    pts, flat = [], []
+    for j in range(nv + 1):
+        v = j / nv
+        p, t = at_(v), at_(min(1, v + .02)) - at_(max(0, v - .02))
+        n = np.array((-t[1], t[0])) / (np.linalg.norm(t) + 1e-9)
+        if n @ (p - np.array(middle)) < 0:
+            n = -n
+        side = 1 if v < top else -1
+        k = abs(v - top) / max(top, 1 - top)
+        k = min(1, k * 1.5) ** 1.2
+        for i in range(nu + 1):
+            u = i / nu - .5
+            q = u * waves * 2 * math.pi
+            fold = math.sin(q + a[0] + side * .9 + .5 * math.sin(v * 5 + a[1])) + .45 * math.sin(q * 2.3 + a[2] * side) + .25 * math.sin(q * 4.1 + a[3])
+            d = amp * k * max(0, .55 + .62 * fold) + .0025 * math.sin(q * 3 + v * 40 + a[4]) * (1 - k * .5)
+            x = x0 + u * w * (1 - .07 * k + .02 * math.sin(v * 9 + a[5])) + skew * (v - top) + .010 * k * math.cos(q + a[0])
+            z = p[1] + n[1] * d - (.016 * math.sin(u * 7 + a[1]) + .010 * math.sin(u * 15)) * k ** 3
+            pts.append((x, p[0] + n[0] * d, z))
+            flat.append((u * w, v * L[-1]))
+    F = {m: [] for m in mats[:2]}
+    for j in range(nv):
+        m = mats[1] if any(b[0] <= (j + .5) / nv <= b[1] for b in bands) else mats[0]
+        F[m] += [(j * (nu + 1) + i, j * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i) for i in range(nu)]
+    for m, f in F.items():
+        if f:
+            use = sorted({k for q in f for k in q})
+            ix = {k: i for i, k in enumerate(use)}
+            cloth_part(M, [pts[k] for k in use], [tuple(ix[k] for k in q) for q in f], [flat[k] for k in use], m, th)
+    if fringe:
+        for j in (0, nv):
+            for i in range(0, nu + 1):
+                c = np.array(pts[j * (nu + 1) + i])
+                run(M, [tuple(c + np.array((0, 0, .004))), tuple(c + np.array((g.normal(0, .004), g.normal(0, .003), -fringe * .5))), tuple(c + np.array((g.normal(0, .009), g.normal(0, .005), -fringe * g.uniform(.85, 1.1))))], .0028, mats[-1], 5)
+
+
 def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0):
     """One wall with real holes in it: a sheet cut into little squares, of which keep(x, z) decides who stays.
     xs, zs: where the cuts run; back: material of the far side; ragged: how far broken edges are shaken, in metres."""
@@ -5873,7 +6010,7 @@ class _Ch:
 YARD = dict(SHIP_PAINT, dust=0.0, dirt=(.070, .058, .045), dustcol=(.30, .26, .21), dusty=0.0,
             concrete=((.235, .228, .212), (.330, .320, .298), (.120, .112, .098)), brickc=((.235, .070, .036), (.390, .155, .085), (.115, .042, .028)), mortar=(.36, .34, .30),
             plaster=((.60, .58, .53), (.50, .48, .43)), woodc=((.155, .078, .034), (.310, .175, .085), (.070, .034, .016)), rustc=((.075, .030, .014), (.230, .085, .026), (.360, .160, .055)), rustpaint=None,
-            rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
+            rock=((.060, .058, .064), (.125, .120, .125), (.030, .029, .034)), strata=0.0, cap=None, algae=None, icec=((.32, .52, .66), (.66, .80, .88), (.10, .24, .36)), soil=((.155, .112, .072), (.260, .195, .130), (.085, .060, .040)),
             leaf=((.030, .065, .014), (.085, .130, .030)), paper=((.62, .59, .50), (.50, .46, .37)), tilec=((.50, .53, .50), (.62, .64, .60)), grout=(.16, .15, .13), cloths={}, walls={}, waterc=(.010, .018, .020), screen=((.02, .60, .85), (1.0, .42, .08)))
 
 
@@ -5923,7 +6060,13 @@ def _concrete(G):
         col = N.mix(N.mul(e, .85), col, N.mix(N.step(.12, .45, peb), (.40, .37, .32), (.17, .155, .14)))
         pore = N.mul(N.step(.16, .06, N.voronoi(115)), N.step(.50, .62, N.noise(14, 3)))
         col = N.mix(N.mul(pore, .6), col, k)
+        if G["algae"]:                                                        # paint "glow": green slime and moss, "scuff": wet
+            gr = N.step(.22, .60, N.mul(c.glow, N.add(.45, N.noise(23, 7, .74, dist=.3))))
+            col = N.mix(N.mul(gr, .92), col, N.mix(N.step(.30, .70, n2), *G["algae"]))
+            col = N.mix(N.mul(c.scuff, .62), col, tuple(v * .28 for v in a))
         col, r = weather(N, c, col, N.add(.80, N.mul(N.sub(n2, .5), .25)), G)
+        if G["algae"]:
+            r = N.lerp(N.math("MULTIPLY", c.scuff, .95, clamp=True), r, .10)
         h = N.add(N.mul(c.H, .001), N.add(N.mul(n2, .0011), N.add(N.mul(n3, .0002), N.add(N.mul(pore, -.0009), N.mul(N.mul(e, peb), -.0040)))))
         return dict(color=col, rough=r, metal=0.0, height=h, round=.0016)
     return fn
@@ -6110,6 +6253,21 @@ def _cloth(G, cols, weave=900, shine=.88):
     return fn
 
 
+def _photo(G):
+    """Printed photo. accent: far away, trim: ground, thread: skin, rubber: hair and dark clothes, decal: light clothes."""
+    def fn(N):
+        c = _Ch(N)
+        n1 = N.noise(6, 4)
+        col = N.mix(n1, (.62, .58, .50), (.70, .66, .58))
+        col = N.mix(c.accent, col, N.mix(n1, (.30, .42, .52), (.52, .56, .55)))
+        col = N.mix(c.trim, col, N.mix(N.noise(16, 5), (.12, .17, .07), (.24, .27, .12)))
+        col = N.mix(c.decal, col, N.mix(n1, (.42, .16, .10), (.50, .42, .28)))
+        col = N.mix(c.thread, col, N.mix(n1, (.42, .25, .17), (.36, .20, .13)))
+        col = N.mix(c.rubber, col, (.060, .045, .040))
+        return dict(color=col, rough=.35, metal=0.0, height=0.0, round=0)
+    return fn
+
+
 def _paper(G):
     def fn(N):
         c = _Ch(N)
@@ -6188,7 +6346,7 @@ def _holo(G):
     return fn
 
 
-NATURE = dict(holo=_holo, stem=lambda G: _wood(G, 2), concrete=_concrete, brick=_brick, plaster=_plaster, tile=_tile, wood=lambda G: _wood(G, 0), wood_z=lambda G: _wood(G, 2), wood_f=lambda G: _wood(G, 1), rusty=_rusty, rock=_rock, ice=_ice, soil=_soil, paper=_paper, leaf=_leaf, darkglass=_darkglass, water=_water, lava=_lava, screen=_screen)
+NATURE = dict(holo=_holo, stem=lambda G: _wood(G, 2), concrete=_concrete, brick=_brick, plaster=_plaster, tile=_tile, wood=lambda G: _wood(G, 0), wood_z=lambda G: _wood(G, 2), wood_f=lambda G: _wood(G, 1), rusty=_rusty, rustbare=lambda G: _rusty({**G, "rustpaint": None}), rock=_rock, ice=_ice, soil=_soil, paper=_paper, photo=_photo, leaf=_leaf, darkglass=_darkglass, water=_water, lava=_lava, screen=_screen)
 
 
 def yard_materials(S, use=(), paints=None, lamps_=None, **colours):
@@ -6210,7 +6368,7 @@ def yard_materials(S, use=(), paints=None, lamps_=None, **colours):
     return m
 
 
-def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), paints=None, lamps_=None, **colours):
+def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), paints=None, lamps_=None, alien=None, **colours):
     """sets: {texture set: fn(M, S)}, given in real metres; size: metres per bench metre. Sets named ..._cloth may have holes."""
     global STYLE, K
     K = 1.0 / size
@@ -6219,6 +6377,8 @@ def build_place(name, size, sets, bones=None, glass=None, res=1250, use=(), pain
     CANVASES.reset()
     CANVASES.res = float(os.environ.get("KIT_RES", res))
     mats = yard_materials(S, use, paints, lamps_, **colours)
+    if alien:
+        mats.update(alien_mats(alien))
     S.panes, parts, out = [], [], {}
     for key, fn in sets.items():
         M = Mesh()
@@ -6251,8 +6411,8 @@ def pane(S, corners, bone=RT):
 
 # ============================================================================
 #  BENCH WITH A JACKET  (id: bench)   station seat, 2 m long
-#  Bolted steel frame, patched pads, and a crew jacket somebody threw over the
-#  backrest (folded by real cloth physics). Bone: root
+#  Bolted steel frame, patched pads, and a striped wool blanket somebody left
+#  over the backrest. Bone: root
 # ============================================================================
 ID = "bench"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
@@ -6313,56 +6473,15 @@ def pads(M, S):
     plate(M, s, (-.195 * K, .195 * K), (-.94 * K, .94 * K), 0, .052 * K, "pad", RT, art=art([(.62, .06, .13, .10, -6), (.20, -.08, .10, .10, 20)], "C-04"), seed=3, back=True, **P)
 
 
-def on_cloth(P, N, flat, pts, off):
-    """Points on the settled jacket for flat (u, v) places, lifted off it."""
-    fl = np.array(flat)
-    out = []
-    for u, v in pts:
-        d = np.hypot(fl[:, 0] - u, fl[:, 1] - v)
-        k = np.argsort(d)[:4]
-        w = 1 / (d[k] + 1e-4)
-        w /= w.sum()
-        p, n = (P[k] * w[:, None]).sum(0), unit((N[k] * w[:, None]).sum(0))
-        out.append((p + n * off) * K)
-    return out
-
-
-def jacket(M, S):
-    """Cut like a real one, laid flat, thrown over the back of the bench and left to fall."""
-    def keep(u, v):
-        a = abs(u)
-        body = a < .27 + .015 * math.cos(v * 9) and -.36 < v < .30
-        slope = v < .33 - .22 * max(0, a - .09)
-        sleeve = a >= .25 and v < .315 - .62 * (a - .10) and v > .10 - .62 * (a - .10) - .02 and a < .70
-        neck = math.hypot(u, v - .345) < .085
-        return (body and slope or sleeve) and not neck
-    P, F = sheet_grid(1.44, .76, 96, 50, keep)
-    ca, sa = math.cos(rad(9)), math.sin(rad(9))
+def blanket(M, S):
+    """Somebody naps here: a striped wool blanket hangs over the backrest."""
     a = rad(LEAN)
-    start = []
-    for u, v in P:                                                            # held over the backrest, collar forward, a little askew
-        x, y = u * ca - v * sa, u * sa + v * ca
-        s = y + .02
-        z = BACK_Z + .075 - max(0, abs(s) - .05) * .75
-        f = BF - .075 + (s if abs(s) < .05 else math.copysign(.05 + (abs(s) - .05) * .66, s))
-        start.append((x - .36, f, z + .012 * math.sin(u * 11) * math.cos(v * 13)))
-    bodies = [solid_box(0, BF - .035, .725, 1.90, .10, .43, 0, -LEAN), solid_box(0, .0, SEAT - .02, 1.90, .47, .10), solid_box(0, BF - .075, .915, 1.90, .09, .05, 0, -LEAN)]
-    out = drop_cloth(start, F, bodies, frames=70, stiff=9, weight=.45, gap=.010, floor=0, grip=45)
-    pts, nrm = cloth_part(M, out, F, P, "wool", .009)
-    line = lambda q, r, m, off=.006: grid_tube(M, rings_along(on_cloth(pts, nrm, P, q, off), lambda i: [(r * K * math.cos(b), r * .6 * K * math.sin(b)) for b in np.linspace(0, 6.2832, 7)[:-1]]), m, RT)
-    for q in (0.0,):                                                         # zip, storm flap
-        line([(q, v) for v in np.linspace(.245, -.35, 40)], .0055, "steel", .0065)
-        line([(q + .022, v) for v in np.linspace(.245, -.35, 40)], .0035, "wool2")
-    for s in (-1, 1):
-        line([(s * u, v) for u, v in [(k, -.345) for k in np.linspace(.01, .262, 16)]], .010, "wool2")         # ribbed hem
-        line([(s * (.10 + .62 * k), (.215 - .36 * k)) for k in np.linspace(.36, .93, 22)], .0035, "wool2")       # sleeve seam
-        line([(s * .69, v) for v in np.linspace(-.045, -.245, 9)], .011, "wool2")                              # cuff
-        line([(s * (.10 + .12 * k), -.06 - .05 * k) for k in np.linspace(0, 1, 10)], .0045, "steel")             # slanted pocket
-        line([(s * (.085 + .17 * k), .318 - .045 * k) for k in np.linspace(0, 1, 10)], .004, "wool2")            # shoulder seam
-    line([(.092 * math.sin(b), .345 - .092 * math.cos(b)) for b in np.linspace(-1.35, 1.35, 20)], .016, "wool2", .010)   # collar
-    patch_ = [(u, v) for v in (.10, .135, .17) for u in (.10, .135, .17)]
-    Q = on_cloth(pts, nrm, P, patch_, .0062)
-    M.add(Q, [[i * 3 + j, i * 3 + j + 1, i * 3 + j + 4, i * 3 + j + 3] for i in range(2) for j in range(2)], [[(patch_[k][0] * K, patch_[k][1] * K) for k in (i * 3 + j, i * 3 + j + 1, i * 3 + j + 4, i * 3 + j + 3)] for i in range(2) for j in range(2)], "badge", RT)
+    up, out = np.array((-math.sin(a), math.cos(a))), np.array((math.cos(a), math.sin(a)))
+    c = np.array((BF - .035, .725))
+    rf, rb = .100, .070                                                       # clear of the cushion in front, of the rails behind
+    mid, wide = (rf - rb) / 2, (rf + rb) / 2
+    path = [c + out * rf + up * h for h in (-.06, 0, .06, .12, .16, .185)] + [c + out * (mid + wide * math.cos(b)) + up * (.192 + .036 * math.sin(b)) for b in np.linspace(.2, math.pi - .2, 11)] + [c - out * rb + up * h for h in (.185, .14, .08, 0, -.08, -.16)] + [c - out * (rb - .004) + up * h for h in (-.24, -.30)]
+    draped(M, path, tuple(c), -.44, .62, ("wool", "wool2", "wool3"), .034, 5, .05, .008, 50, 46, ((.045, .075), (.09, .17), (.185, .215), (.80, .83), (.845, .925), (.94, .97)), .042, 3.4)
 
 
 def leftovers(M, S):
@@ -6373,8 +6492,8 @@ def leftovers(M, S):
 
 def build_bench():
     paints = {**CRADLE_PAINT, "white_": ((.62, .60, .55), (.50, .49, .45)), "badge": ((.62, .36, .04), (.50, .27, .03))}
-    return build_place("Bench", 1.05, {"bench_frame": lambda M, S: (frame(M, S), pads(M, S), leftovers(M, S)), "bench_jacket": jacket}, res=1300, use=("screen",), paints=paints, screen=((.04, .62, .90), (1.0, .46, .08)),
-                       cloths=dict(pad=((.075, .095, .105), (.115, .140, .150), (.42, .23, .04)), wool=((.060, .075, .045), (.105, .125, .075)), wool2=((.030, .036, .026), (.055, .064, .045))), **{**CRADLE, "wear": .020})
+    return build_place("Bench", 1.05, {"bench_frame": lambda M, S: (frame(M, S), pads(M, S), leftovers(M, S)), "bench_blanket": blanket}, res=1300, use=("screen",), paints=paints, screen=((.04, .62, .90), (1.0, .46, .08)),
+                       cloths=dict(pad=((.075, .095, .105), (.115, .140, .150), (.42, .23, .04)), wool=((.300, .070, .040), (.400, .110, .062)), wool2=((.480, .430, .330), (.600, .550, .440)), wool3=((.420, .370, .280), (.520, .470, .370))), **{**CRADLE, "wear": .020})
 
 
 if __name__ == "__main__":

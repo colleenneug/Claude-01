@@ -69,7 +69,7 @@ def fuselage(M, S):
     skid(M, S, .085, -.240, .250, -.094, SK)
     lamp(M, S, BODY.P(.450, 180) - Z_ * .002, -Z_, .0085, HL, "white")
     lamp(M, S, BODY.P(-.500, 180) - Z_ * .002, -Z_, .0060, HL, "red")
-    thruster(M, S, BODY.P(.690, 40) + BODY.N(.690, 40) * .005, BODY.N(.690, 40), MUZZLE, .026, HL)
+    thruster(M, S, BODY.P(.768, 40) + BODY.N(.768, 40) * .005, BODY.N(.768, 40), MUZZLE, .026, HL)
     thruster(M, S, BODY.P(.690, 150) + BODY.N(.690, 150) * .005, BODY.N(.690, 150), MUZZLE, .022, HL)
     # cockpit
     cockpit(M, S, at(0, .235, -.030), .112, HL)

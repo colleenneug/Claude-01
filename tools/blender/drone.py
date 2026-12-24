@@ -8,6 +8,7 @@
 import bpy, bmesh, math, os, sys, time
 import numpy as np
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 
 rad = math.radians
 T_START = time.time()
