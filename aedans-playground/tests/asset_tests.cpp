@@ -265,6 +265,29 @@ TEST_CASE("hundreds of files load concurrently, each with the right contents") {
   }
 }
 
+TEST_CASE("loading more files never moves the ones already loaded: get()'s pointer stays good") {
+  // The game keeps get()'s pointer (a character keeps its model) and loads
+  // more files later (the next mission's enemies). Those must not move it.
+  TempFolder folder("stable");
+  folder.write("first.txt", "first");
+  for (int i = 0; i < 200; ++i) folder.write(std::format("later{}.txt", i), std::format("later {}", i));
+  JobSystem jobs(2);
+  AssetManager assets(jobs, folder.path);
+  assets.registerType<TextAsset>(engine::textAssetLoader());
+
+  const auto first = assets.load<TextAsset>("first.txt");
+  finishAll(assets);
+  const TextAsset* kept = assets.get(first);
+  REQUIRE(kept != nullptr);
+  for (int i = 0; i < 200; ++i) {
+    (void)assets.load<TextAsset>(std::format("later{}.txt", i));
+    if (i % 10 == 0) finishAll(assets);
+  }
+  finishAll(assets);
+  CHECK(assets.get(first) == kept);  // the same place in memory
+  CHECK(kept->text == "first");      // and still readable there
+}
+
 TEST_CASE("destroying the manager while files are loading is safe") {
   TempFolder folder("shutdown");
   for (int i = 0; i < 50; ++i) folder.write(std::format("f{}.txt", i), std::string(4096, 'q'));

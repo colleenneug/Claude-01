@@ -29,8 +29,17 @@ layout(location = 0) out vec4 outColour;
 // float holds, a 0/0) into inf or NaN. One such pixel is harmless alone, but
 // the bloom blur smears it into big coloured blobs, so HDR values are made
 // finite, non-negative and in range before they are stored or blurred.
+//
+// The test reads the number's bits, not isnan()/isinf(): some drivers (older
+// Intel ones) compile on the promise that NaN never happens and fold isnan()
+// to false, which let the blobs through. Integer bit tests cannot be folded:
+// all exponent bits set means inf or NaN.
+bool notFinite(vec3 c) {
+  uvec3 exponent = floatBitsToUint(c) & uvec3(0x7f800000u);
+  return any(equal(exponent, uvec3(0x7f800000u)));
+}
 vec3 safeHdr(vec3 c) {
-  if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+  if (notFinite(c)) return vec3(0.0);
   return clamp(c, vec3(0.0), vec3(60000.0));
 }
 

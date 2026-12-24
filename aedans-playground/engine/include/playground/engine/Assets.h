@@ -119,6 +119,8 @@ class AssetManager {
   template <class T>
   [[nodiscard]] AssetState state(AssetHandle<T> handle) const;
   // The asset once Ready; null before, after failure, or for a stale handle.
+  // The pointer stays good until the asset is unloaded or cleared: loading
+  // more files never moves the ones already loaded.
   template <class T>
   [[nodiscard]] const T* get(AssetHandle<T> handle) const;
   // Why it failed, or null.
@@ -161,7 +163,11 @@ class AssetManager {
       std::optional<T> value;
       std::optional<Error> error;
     };
-    std::vector<Slot> slots;
+    // A deque, not a vector: growing it never moves the slots already there,
+    // so a pointer from get() stays good while later files load. (A vector
+    // moved every loaded asset when it grew, and anyone holding one, such as
+    // a character holding its model, was left pointing at freed memory.)
+    std::deque<Slot> slots;
     std::vector<u32> freeSlots;
     std::unordered_map<std::string, u32> byKey;
     // Starts the worker half for one slot (set by registerType).
