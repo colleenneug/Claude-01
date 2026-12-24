@@ -6859,12 +6859,17 @@ def draped(M, path, middle, x0, w, mats, amp=.028, seed=1, skew=.04, th=.007, nu
                 run(M, [tuple(c + np.array((0, 0, .004))), tuple(c + np.array((g.normal(0, .004), g.normal(0, .003), -fringe * .5))), tuple(c + np.array((g.normal(0, .009), g.normal(0, .005), -fringe * g.uniform(.85, 1.1))))], .0028, mats[-1], 5)
 
 
-def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0, rear=None):
+def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=None, look=1, bone=RT, seed=None, ragged=0.0, rear=None, turn=None):
     """One wall with real holes in it: a sheet cut into little squares, of which keep(x, z) decides who stays.
-    xs, zs: where the cuts run; back: material of the far side, rear: its own painting; ragged: how far broken edges are shaken, in metres."""
+    xs, zs: where the cuts run; back: material of the far side, rear: its own painting; ragged: how far broken edges are shaken, in metres.
+    turn: (x, f, degrees) stands the wall there, turned about the vertical; 90 looks left, -90 looks right."""
+    ox, of, yaw = turn or (0, 0, 0)
+    ca, sa = math.cos(rad(yaw)), math.sin(rad(yaw))
+    along, out = X_ * ca + MUZZLE * sa, MUZZLE * ca - X_ * sa
+    spot = lambda x, f, z: g3(ox + x * ca - f * sa, of + x * sa + f * ca, z)
     X, Z = sorted({x0, x1, *[round(float(v), 4) for v in xs if x0 < v < x1]}), sorted({z0, z1, *[round(float(v), 4) for v in zs if z0 < v < z1]})
     W, H, cx, cz = (x1 - x0) * K, (z1 - z0) * K, (x0 + x1) / 2, (z0 + z1) / 2
-    s = Flat((g3(cx, f, cz), X_ * look, Z_, MUZZLE * look))
+    s = Flat((spot(cx, f, cz), along * look, Z_, out * look))
     tu = lambda a, b: ((a - .5) * H, (b - .5) * W)
     c_ = lambda v: (lambda q: v)
     can = CANVASES.new(s, tu, H, W, (c_(-H / 2), c_(H / 2), c_(-W / 2), c_(W / 2)), art, False, seed, [0, .5, 1], [0, .5, 1])
@@ -6883,9 +6888,9 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
             jx, jz = (g.uniform(-ragged, ragged, 2) if loose and (i, j, 1 - side) not in ids else (0, 0))
             if loose and (i, j, 1 - side) in ids:
                 q = V[ids[(i, j, 1 - side)]]
-                V.append(q - MUZZLE * look * th * K if side else q + MUZZLE * look * th * K)
+                V.append(q - out * look * th * K if side else q + out * look * th * K)
             else:
-                V.append(g3(X[i] + jx, f - (th if side else 0) * look, Z[j] + jz))
+                V.append(spot(X[i] + jx, f - (th if side else 0) * look, Z[j] + jz))
             wear.append(1.0 if rim else 0.0)
             ids[k] = len(V) - 1
         return ids[k]
@@ -6893,7 +6898,7 @@ def wallcut(M, x0, x1, z0, z1, f, th, mat, art, xs=(), zs=(), keep=None, back=No
     px = lambda i, j: CANVASES.pixel(((X[i] - x0) if look > 0 else (x1 - X[i])) * K, (Z[j] - z0) * K, W, H)
     BF, BU, BD = [], [], []
     if rear:                                                                  # the far side seen from behind: x runs the other way there
-        s2 = Flat((g3(cx, f - th * look, cz), X_ * -look, Z_, MUZZLE * -look))
+        s2 = Flat((spot(cx, f - th * look, cz), along * -look, Z_, out * -look))
         can2 = CANVASES.new(s2, tu, H, W, (c_(-H / 2), c_(H / 2), c_(-W / 2), c_(W / 2)), rear, False, None if seed is None else seed + 1, [0, .5, 1], [0, .5, 1])
         px2 = lambda i, j: CANVASES.pixel(((x1 - X[i]) if look > 0 else (X[i] - x0)) * K, (Z[j] - z0) * K, W, H)
     for i in range(nx):
