@@ -204,7 +204,7 @@ def engines(M, S):
     greebles(M, S, wall, X_, Z_, BACK, .070, .300, HL, 11, 16, .022, mirror=True)
     greebles(M, S, wall, X_, Z_, BACK, .340, .050, HL, 12, 14, .020, mirror=True)
     for s in (1, -1):
-        engine(M, S, at(EX, -1.036, s * EZ), .084, .120, ET if s > 0 else EL_, petals=14, plain=True)
+        engine(M, S, at(EX, -1.036, s * EZ), .084, .120, ET if s > 0 else EL_, petals=22, plain=True)
         lathe(M, [(.0900, -.020), (.0990, -.016), (.0990, .004), (.0900, .010)], at(EX, -1.018, s * EZ), BACK, dk, HL, 30, True, caps=(False, False))
     lamp(M, S, at(0, -1.030, .150), BACK, .0085, HL, "red")
     # radiator fins standing off the block

@@ -3,7 +3,8 @@
 #  HANGAR THREE - MAINTENANCE BAY WALL  (id: hangar_wall)   8 m wide, 10 m tall
 #  Ribbed steel between heavy columns, the bay number two storeys high, a crane
 #  rail with its hoist, emergency lamps, a tool cart, gas trolley and fuel
-#  hoses on the floor. Sections stand side by side.
+#  hoses on the floor. The weather side has cladding, a door, a caged ladder
+#  and a gutter. Sections stand side by side.
 #  Bones: root, hoist (runs along the rail), hook, cart, lamp_l, lamp_r
 # ============================================================================
 ID = "hangar_wall"
@@ -348,10 +349,112 @@ def cart(M, S):
     tablet(M, S, q(.12, -.16, zt + .004), -30, title="KITE 7 LEFT ENGINE", bone=b)
 
 
+def outer(d):
+    """Cladding on the weather side: the number again, rust running from every row of screws."""
+    z = lambda v: (v - 5.55) * K
+    q = big_three(d, -1.55, 6.05 - 5.55, 4.0, 2.5)
+    d.paint("rubber", q, .95, .002)
+    d.paint("accent", np.abs(q - .085 * K) - .046 * K, 1.0, .002)
+    d.text("HANGAR", 1.14 * K, z(6.62), .46 * K, 0, "decal", .18)
+    d.text("KEEP DOORWAY CLEAR", 1.14 * K, z(6.12), .14 * K, 0, "decal", .17)
+    d.paint("decal", d.box(1.14 * K, z(6.31), 2.1 * K, .024 * K))
+    g = d.rng.uniform
+    for zz in (1.55, 3.5, 5.5, 7.5, 9.5):
+        for x in np.arange(-3.6, 3.7, .25):
+            d.raise_(d.disc(x * K, z(zz), .013 * K), .0012, .0010)
+            if g(0, 1) < .34:
+                d.runs([(x * K, z(zz))], (.2 * K, 1.3 * K), .018 * K, 1.0)
+        d.groove(np.abs(d.y - z(zz + .10)), .010 * K, .0010, .6)
+    d.runs([(g(-.5, .5) * d.w, d.t / 2 - .02 * K) for _ in range(60)], (.6 * K, 3.4 * K), .016 * K, .9)
+    flake(d, .22, .7, streaks=18)
+    d.dents(18, (.06 * K, .26 * K), .012 * K)
+    d.scuffs(8, (.15 * K, .6 * K))
+    for x, y in ((-2.6, 3.2), (2.4, 5.0)):
+        d.scorch(x * K, z(y), .40 * K, .5, 0)
+    d.m["tone"] = (.42 + .22 * np.sign(np.sin(np.floor(d.x / K + 4) * 2.4))).astype(np.float32)
+
+
+def outside(M, S):
+    """The weather side of the wall. Seen from there x runs the other way."""
+    ribbed(M, S, 0, -.17, 5.55, 7.96, 8.70, "enamel", outer, .25, .055, .012, look="back", seed=61)
+
+    def plinth(d):
+        z = lambda v: (v - .60) * K
+        for x in (-2, 0, 2):
+            d.groove(np.abs(d.x - x * K), .012 * K, .004, .6)
+        for x in np.arange(-3.5, 3.6, 1.0):                                   # holes left by the shuttering
+            for y in (.25, .95):
+                d.sink(d.disc(x * K, z(y), .022 * K), .008, .003)
+        d.paint("accent", np.abs(d.y - z(1.08)) - .05 * K, .8, .002)
+        g = d.rng.uniform
+        d.runs([(g(-.5, .5) * d.w, d.t / 2 - .02 * K) for _ in range(46)], (.2 * K, 1.0 * K), .020 * K, .8)
+        for _ in range(9):                                                    # damp creeping up from the ground
+            d.paint("stain", blotch(d, g(-3.8, 3.8) * K, z(g(-.05, .18)), g(.25, .6) * K), .42, .22 * K)
+        d.paint("scuff", np.abs(d.y - z(.02)) - .10 * K, .6, .08 * K)
+        fissures(d, 7, .004)
+    pan(M, S, 0, -.17, .60, 7.98, 1.18, "concrete", plinth, .16, "back", bev=.02, step=.4, seed=62)
+    prism(M, [(0, 0), (.20, 0), (.20, .05), (0, .12)], BACK, Z_, 7.96, (-3.98, -.16, 1.19), "enamel2", .004)   # drip edge
+    for s in (1, -1):                                                         # columns, half of each like on the inside
+        beam(M, (s * 3.90, -.30, .02), (s * 3.90, -.30, 9.90), .18, .22, "enamel2", "I", .014, bev=.002)
+        for z in np.arange(1.4, 9.8, 1.7):
+            cube(M, s * 3.90, -.30, z, .17, .20, .014, "enamel2", .002)
+        cube(M, s * 3.86, -.36, .14, .26, .36, .28, "concrete", .02)
+    for z in (3.45, 7.45):                                                    # girts
+        beam(M, (-3.8, -.27, z), (3.8, -.27, z), .09, .10, "enamel2", "C", .008)
+    # steel door out to the apron
+    x = 2.55
+    cube(M, x, -.33, 1.12, 1.24, .24, 2.26, "enamel2", .012, 2)
+
+    def leaf(d):
+        d.raise_(np.abs(d.box(0, 0, d.w - .14 * K, d.t - .16 * K, 0, .03 * K)) - .012 * K, .003, .003)
+        d.text("3-B", 0, .52 * K, .24 * K, 0, "decal", .18)
+        d.text("ALARMED DOOR", 0, .22 * K, .060 * K, 0, "decal", .17)
+        hazard(d, np.abs(d.y + .86 * K) - .10 * K, .20)
+        d.scrapes(16, (.1 * K, .5 * K), (.002 * K, .006 * K)), d.dents(5, (.05 * K, .16 * K), .010 * K)
+        d.runs([(d.rng.uniform(-.5, .5) * d.w, d.rng.uniform(.2, .5) * d.t) for _ in range(12)], (.2 * K, .9 * K), .012 * K)
+    pan(M, S, x, -.452, 1.08, .98, 2.06, "blue", leaf, .03, "back", bev=.004, step=.3, seed=63)
+    run(M, [(x + .37, -.48, 1.00), (x + .37, -.55, 1.00), (x + .37, -.55, 1.30), (x + .37, -.48, 1.30)], .014, "steel", 8, .03)
+    for z in (.35, 1.10, 1.85):
+        drum(M, (x - .50, -.485, z - .06), Z_, .018, .12, "steel", 12, .003)
+    cube(M, x, -.62, 2.40, 1.56, .62, .05, "enamel2", .010)
+    for s in (-1, 1):
+        beam(M, (x + s * .70, -.45, 2.05), (x + s * .70, -.86, 2.37), .05, .05, "enamel2", "box", bev=.004)
+    cube(M, x, -.70, 2.345, .80, .10, .055, "dimlamp", .012, 2)
+    cube(M, x, -.62, .05, 1.40, .60, .10, "concrete", .014)
+    pan(M, S, x - .86, -.19, 1.52, .20, .30, "gun", lambda d: d.bolts(.02 * K, .006 * K), .05, "back", bev=.006)
+    pan(M, S, x - .86, -.242, 1.55, .13, .10, "screen", lambda d: (d.paint("glow", -np.ones_like(d.x), .06), d.text("LOCKED", 0, 0, .022 * K, 0, "accent", .18)), .002, "back", bev=.0006, step=.1)
+    # caged ladder up to the roof, off the ground so nobody climbs it for fun
+    ladder(M, -2.72, -.40, 1.55, 10.75, .46, "yellow_", .30, .020, cage=True, out=-1)
+    for z in (1.9, 3.7, 5.5, 7.3, 9.1):
+        for e in (-1, 1):
+            beam(M, (-2.72 + e * .23, -.17, z), (-2.72 + e * .23, -.40, z), .05, .012, "yellow_", "box", bev=.002)
+    pan(M, S, -2.72, -.555, 2.1, .52, 1.0, "enamel2", lambda d: (warn(d, 0, .26, .16), d.text("AUTHORISED", 0, .02 * K, .058 * K, 0, "decal", .18), d.text("CREW ONLY", 0, -.08 * K, .058 * K, 0, "decal", .18), d.bolts(.04 * K, .010 * K)), .012, "back", bev=.002, seed=64)
+    # gutter and downpipe
+    prism(M, [(0, 0), (.20, 0), (.20, .16), (.185, .16), (.185, .015), (.015, .015), (.015, .16), (0, .16)], BACK, Z_, 7.98, (-3.99, -.17, 9.74), "steel", .003)
+    run(M, [(-3.46, -.27, 9.76), (-3.46, -.27, 9.45), (-3.46, -.31, 9.20), (-3.46, -.31, .42), (-3.46, -.44, .22)], .060, "steel", 14, .08)
+    turnpart(M, [(.060, 0), (.13, .10), (.13, .20), (.12, .20), (.05, .10)], (-3.46, -.27, 9.55), Z_, "steel", 20)
+    for z in (1.6, 3.2, 4.8, 6.4, 8.0):
+        turnpart(M, [(.060, -.03), (.070, -.026), (.070, .026), (.060, .03)], (-3.46, -.31, z), Z_, "enamel2", 16, caps=(False, False))
+        beam(M, (-3.46, -.17, z), (-3.46, -.26, z), .04, .04, "enamel2", "box", bev=.003)
+    # extract vents with hoods, floodlights, cable
+    for vx, vz in ((-.75, 2.35), (1.15, 2.95)):
+        cube(M, vx, -.26, vz, .96, .16, .72, "steel", .010, 2)
+        grille(M, vx, -.345, vz, .88, .64, 7, "enamel2", "back")
+        prism(M, [(0, 0), (.30, -.10), (.30, -.085), (0, .02)], BACK, Z_, 1.0, (vx - .5, -.24, vz + .42), "steel", .003)
+    for lx in (-1.05, 2.9):
+        beam(M, (lx, -.20, 8.72), (lx, -.86, 8.80), .06, .06, "enamel2", "box", bev=.004)
+        flood(M, S, (lx, -.92, 8.62), at(0, -.45, -.9), .19, "gun", "dimlamp")
+        run(M, [(lx, -.24, 8.70), (lx + .06, -.24, 8.3), (lx + .06, -.24, 7.55)], .014, "black_", 7, .08)
+    run(M, [(-3.8, -.24, 7.56), (3.8, -.24, 7.56)], .016, "black_", 7)
+    run(M, [(3.35, -.24, 7.56), (3.35, -.24, 1.95)], .016, "black_", 7)
+    cube(M, 3.35, -.26, 1.75, .30, .16, .42, "gun", .010, 2)
+    pan(M, S, 3.35, -.342, 1.75, .25, .36, "yellow_", lambda d: (warn(d, 0, .07, .11), d.text("400 V", 0, -.09 * K, .046 * K, 0, "rubber", .18), d.bolts(.02 * K, .007 * K)), .006, "back", bev=.002, seed=65)
+
+
 def build_hangar_wall():
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), ("hoist", RT, (HX, .62, RAIL + .4), (HX, .62, RAIL + 1.4)), ("hook", "hoist", (HX, 2.1, RAIL + .2), (HX, 2.1, 5.2)), ("cart", RT, (-1.55, 1.02, 0), (-1.55, 1.02, .9)), ("lamp_l", RT, (-3.30, .3, 2.62), (-3.30, .6, 2.62)), ("lamp_r", RT, (.52, .3, 2.62), (.52, .6, 2.62))]
     paints = {"red_": ((.40, .032, .022), (.30, .024, .017)), "yellow_": ((.60, .37, .030), (.48, .28, .022)), "white_": ((.58, .58, .56), (.48, .48, .46)), "black_": ((.030, .030, .032), (.020, .020, .022)), "orange_": ((.62, .16, .020), (.50, .12, .015)), "kickp": ((.165, .180, .185), (.120, .133, .138)), "enamel2": ((.100, .115, .125), (.074, .086, .095)), "o2": ((.052, .056, .060), (.040, .043, .046))}
-    return build_place("Hangar Wall", 4.6, {"hangar_shell": structure, "hangar_fittings": lambda M, S: (fittings(M, S), hoist(M, S)), "hangar_floor": lambda M, S: (floor_things(M, S), cart(M, S))}, bones, res=1000, use=("concrete", "screen"), paints=paints,
+    return build_place("Hangar Wall", 4.6, {"hangar_shell": structure, "hangar_fittings": lambda M, S: (fittings(M, S), hoist(M, S)), "hangar_floor": lambda M, S: (floor_things(M, S), cart(M, S)), "hangar_outside": outside}, bones, res=1000, use=("concrete", "screen"), paints=paints,
                        lamps_={"redlamp": (1.0, .10, .03), "dimlamp": (.95, .72, .42)}, screen=((.25, .80, .95), (1.0, .22, .08)), cloths=dict(rag=((.230, .085, .060), (.320, .130, .095))),
                        paint=((.300, .325, .330), (.225, .248, .254)), second=((.165, .180, .185), (.120, .133, .138)), accent=((.600, .370, .030), (.480, .280, .022)), mark=(.560, .565, .545), aged=(.36, .36, .34), wear=.010, grime=.9, dusty=.30)
 

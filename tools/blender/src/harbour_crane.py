@@ -146,7 +146,7 @@ def girder(M, S):
         boxed(M, S, (x, joint + .15, zc), (x, TIP - 2.0, zc), .75, h)
         boxed(M, S, (x, TIP - 2.0, zc), (x, TIP, zc + .18), .75, h * .80)
         look = "right" if s > 0 else "left"
-        for a, b, w in ((TAIL + .1, -3.2, ()), (-3.0, joint - .3, [("BRISAY", 0, 0, .95)]), (joint + .3, 16.2, [("PORT AUTHORITY", 0, 0, .80)]), (16.4, TIP - 2.1, ())):
+        for a, b, w in ((TAIL + .1, -3.2, ()), (-3.0, joint - .3, [("BRISAY", 0, 0, .66)]), (joint + .3, 16.2, [("PORT AUTHORITY", .25, 0, .62)]), (16.4, TIP - 2.1, ())):
             pan(M, S, x + s * .377, (a + b) / 2, zc, b - a, h - .10, "enamel", rusted(w), .010, look, bev=.002, step=1.4, seed=int(80 + a * 3 + s))
         pan(M, S, x - s * .377, (TAIL + TIP - 2) / 2, zc, TIP - 2 - TAIL - .2, h - .12, "enamel", rusted(), .008, "left" if s > 0 else "right", bev=.002, step=2.5, seed=95 + s)
         # hinge of the boom
@@ -181,7 +181,13 @@ def aframe(M, S):
         boxed(M, S, (s * (GX + .05), LF + .2, zt - .1), p, .55, .62, bev=.03)                    # mast leg
         run(M, [(s * GX, -LF - 3.2, zt), p], .20, "enamel", 12)                          # back leg
         cube(M, s * GX, -LF - 3.2, zt + .12, .70, 1.1, .30, "enamel", .04)
-        run(M, [(s * GX, -.2, zt), (s * (top[0] + .12), 1.05, zt + 2.95)], .11, "enamel", 9)
+        foot, head = np.array((s * GX, -LF - 3.2, zt)), np.array(p)
+        q = foot + (head - foot) * .47                                           # prop under the middle of the back leg
+        g = (s * GX, q[1] + 1.05, zt - .02)
+        run(M, [g, tuple(q)], .11, "enamel", 9)
+        cube(M, g[0], g[1], zt + .06, .42, .62, .16, "enamel", .03)
+        d = (head - foot) / np.linalg.norm(head - foot)
+        turnpart(M, [(.20, -.24), (.255, -.22), (.255, -.14), (.235, -.13), (.235, .13), (.255, .14), (.255, .22), (.20, .24)], tuple(q), d, "enamel", 18)
         for f, z in ((13.2, zt + .10), (21.8, zt + .10)):                        # stays in three bars with pins between them
             a, b = np.array(p), np.array((s * GX, f, z))
             for k in range(3):

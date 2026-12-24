@@ -47,7 +47,8 @@ def housing(M, S):
         for i in range(n + 1):
             f = (i / n - .5) * (W - .054)
             P.append((f, -.004 - .006 * (1 - (2 * f / (W - .054)) ** 2) - .0016 * (i % 2)))
-        prism(M, P + [((W - .054) / 2, .010), (-(W - .054) / 2, .010)], MUZZLE, Z_, x1 - x0, (x1, 0, Z0 + .004), "diffuse", .0002, 1, b)
+        prism(M, P + [((W - .054) / 2, .010), (-(W - .054) / 2, .010)], MUZZLE, Z_, x1 - x0, (x1, 0, Z0 + .012), "diffuse", .0002, 1, b)
+        pan(M, S, (x0 + x1) / 2, 0, Z0 - .0035, x1 - x0, W - .054, "screen", lens, .002, "down", bev=.0006, step=.25, seed=int(40 + 10 * x0), bone=b)
     # spine with ballast box, earth lead, two eye bolts
     cube(M, .34, 0, Z0 + .162, .46, .105, .045, "gun", .006, 2, bone=b)
     pan(M, S, .34, 0, Z0 + .1845, .40, .075, "gun", lambda d: (warn(d, -.145, 0, .026), d.text("230 V  50 HZ", .03 * K, .012 * K, .013 * K, 0, "decal"), d.text("DO NOT OPEN WHEN HOT", .03 * K, -.012 * K, .010 * K, 0, "decal")), .0015, "up", bev=.0004, bone=b)
@@ -72,11 +73,32 @@ def housing(M, S):
     turnpart(M, [(.012, -.045), (.022, -.040), (.045, -.012), (.048, 0)], (.745, 0, TOP), Z_, "white_", 24)
 
 
+def lens(d):
+    """Prism sheet: two lamps shine through it, dust lies in the corners, and a few flies never found the way out."""
+    y = d.y / K
+    lamps = sum(np.exp(-((y - s * W * .235) / .024) ** 2) + .45 * np.exp(-((y - s * W * .235) / .060) ** 2) for s in (-1, 1))
+    ends = np.clip((d.w / 2 - np.abs(d.x)) / (.10 * K), 0, 1)                   # lamps get weaker at their ends
+    ribs = .5 + .5 * np.cos(2 * np.pi * y / .0095)
+    beads = .5 + .5 * np.cos(2 * np.pi * d.x / K / .0095)
+    edge = np.clip(-d.rim / (.035 * K), 0, 1) if float(np.min(d.rim)) < 0 else np.clip(np.abs(d.rim) / (.035 * K), 0, 1)
+    dust = .5 + .5 * noise2(d, .09)
+    g = (.16 + .84 * np.clip(lamps, 0, 1) * (.55 + .45 * ends)) * (.86 + .14 * ribs * beads) * (.55 + .45 * edge) * (.86 + .14 * dust)
+    u = d.rng.uniform
+    for _ in range(7):
+        x, y0, a = u(-.45, .45) * d.w, u(-.42, .42) * d.t, u(0, 180)
+        body = np.minimum(d.box(x, y0, .0075 * K, .0032 * K, a, .0016 * K), d.box(x, y0, .0030 * K, .0085 * K, a, .0014 * K))
+        g = g * (1 - .95 * np.clip(.5 - body / (.0012 * K), 0, 1))
+    d.m["glow"] = np.clip(g, 0, 1).astype(np.float32)
+    d.raise_(.35 - ribs * beads, .0006, .3)
+
+
 def build_hall_light():
     NATURE["diffuse"] = lambda G: lambda N: dict(color=(.72, .74, .74), rough=.35, metal=0.0, height=0.0, emit=N.mix(N.step(.35, .62, N.noise(2.2, 3)), (.80, .86, .90), (.92, .97, 1.0)), power=4.0, round=0)
     paints = {**CRADLE_PAINT, "yellow_": ((.62, .40, .035), (.50, .31, .028)), "white_": ((.62, .60, .55), (.50, .49, .45)), "black_": ((.030, .030, .032), (.020, .020, .022)), "badge": ((.5, .5, .5), (.4, .4, .4))}
-    return build_place("Hall Light", 1.45, {"hall_light_all": housing}, [(RT, None, (0, 0, TOP), (0, 0, TOP - .2)), ("light", RT, (0, 0, TOP - .08), (0, 0, TOP - .5))], res=1500, use=("diffuse",), paints=paints,
-                       paint=((.300, .315, .305), (.240, .252, .245)), mark=(.050, .055, .060), wear=.008, dusty=.25)
+    R = build_place("Hall Light", 1.45, {"hall_light_all": housing}, [(RT, None, (0, 0, TOP), (0, 0, TOP - .2)), ("light", RT, (0, 0, TOP - .08), (0, 0, TOP - .5))], res=1500, use=("diffuse", "screen"), screen=((.86, .95, 1.0), (.86, .95, 1.0)), paints=paints,
+                    paint=((.300, .315, .305), (.240, .252, .245)), mark=(.050, .055, .060), wear=.008, dusty=.25)
+    R["power"] = {"hall_light_all": 1.5}
+    return R
 
 
 if __name__ == "__main__":
