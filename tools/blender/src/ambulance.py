@@ -259,13 +259,17 @@ def boxbody(M, S):
         for i in range(7):
             d.raise_(np.abs(d.y - (i - 3) * .55 * K) - .012 * K, .0022, .003)
         d.m["stain"] = np.maximum(d.m.get("stain", 0), .75 * noise2(d, .5))
-        d.text("112", 0, -1.0 * K, .60 * K, 0, "decal", .20)
+        d.text("112", 0, -1.36 * K, .56 * K, 0, "decal", .20)
     pan(M, S, 0, fm, BZ1 - .02, 2 * (BW - r) + .04, L - .02, "enamel", roofart, .02, "up", bev=.004, step=.35, seed=70)
     cube(M, 0, BX1 - .03, (2.0 + BZ1) / 2, 2 * (BW - r), .04, BZ1 - 2.0, "enamel", .008)
     for s in (-1, 1):
         cube(M, s * .955, BX1 - .035, 1.45, .13, .035, 1.55, "enamel", .008)
+    def brow(d):                                                              # backwards here too
+        d.y *= -1
+        d.text("AMBULANCE", 0, .02 * K, .105 * K, 0, "decal", .19)
+        d.y *= -1
     fair = Deck([(BX1 - .02, 2.64, .92, .10), (1.16, 2.60, .90, .11), (1.30, 2.48, .86, .13), (1.42, 2.32, .81, .14), (1.50, 2.17, .76, .10)])
-    plate(M, fair, (BX1 - .02, 1.50), (-1, 1), 0, .02 * K, "enamel", RT, bev=.012 * K, step=.10 * K, lip=.012 * K, art=livery(extra=lambda d: (d.text("AMBULANCE", 0, .02 * K, .105 * K, 0, "decal", .19))), seed=71)
+    plate(M, fair, (BX1 - .02, 1.50), (-1, 1), 0, .02 * K, "enamel", RT, bev=.012 * K, step=.10 * K, lip=.012 * K, art=livery(extra=brow), seed=71)
     for s in (-1, 1):
         P = [fair.P(t, s) for t in np.linspace(BX1 - .02, 1.50, 9)]
         Q = [g3(s * .76, t, 2.13) for t in np.linspace(BX1 - .02, 1.50, 9)]

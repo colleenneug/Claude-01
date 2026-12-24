@@ -726,6 +726,19 @@ def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), 
         else:
             P.append(vec(r, h))
             W.append(0.0)
+    if wear and seg > 9:                                                      # between two edges the wear dies out, it does not run across
+        P2, W2 = [], []
+        for i, (q, w) in enumerate(zip(P, W)):
+            if i and w and W[i - 1]:
+                e = q - P[i - 1]
+                L = np.linalg.norm(e)
+                if L > .016:
+                    k = min(.0045, .25 * L)
+                    P2 += [P[i - 1] + e * (k / L), q - e * (k / L)]
+                    W2 += [0.0, 0.0]
+            P2.append(q)
+            W2.append(w)
+        P, W = P2, W2
     rings = [[o + ax * h + (x * math.cos(2 * math.pi * j / seg) * scale[0] + y * math.sin(2 * math.pi * j / seg) * scale[1]) * max(r, 1e-4)
               for j in range(seg)] for r, h in P]
     grid_tube(M, rings, mat, bone, caps, W if wear else None, mirror, drawn=drawn)
@@ -750,7 +763,7 @@ def bm_part(M, bm, mat, bone, mirror=False, wear_edges=True):
         V.append([(verts[i][o[0]] * s + 10 * k, verts[i][o[1]] + 5 * s) for i in ids])
         if wear_edges and lay is not None and f[lay]:
             for i in ids:
-                wear[i] = 1.0
+                wear[i] = float(wear_edges)
     M.add(verts, F, V, mat, bone, wear, mirror)
     bm.free()
 
@@ -776,6 +789,12 @@ def box(M, frame, size, mat, bone, bev=0.004, seg=2, taper=(1, 1), puff=0.0, cut
     r = bmesh.ops.bevel(bm, geom=sharp, offset=min(bev, min(size) * 0.45), segments=seg, profile=0.5, affect="EDGES", clamp_overlap=True)
     for f in r["faces"]:
         f[lay] = 1
+    crisp = min(bev, min(size) * 0.45)
+    if sorted(size)[1] > .016 and not cuts:
+        flat = [f for f in bm.faces if not f[lay] and min(e.calc_length() for e in f.edges) > .012]
+        if flat:
+            t = min(max(crisp, .0025), .0045)
+            bmesh.ops.inset_individual(bm, faces=flat, thickness=t, use_even_offset=True)
     for v in bm.verts:
         c = v.co
         if puff:
@@ -787,7 +806,7 @@ def box(M, frame, size, mat, bone, bev=0.004, seg=2, taper=(1, 1), puff=0.0, cut
         v.co = Vector(p)
     if np.dot(np.cross(X, Y), Z) < 0:
         bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
-    bm_part(M, bm, mat, bone, mirror)
+    bm_part(M, bm, mat, bone, mirror, 1.0 - .55 * min(1.0, max(0.0, (crisp - .003) / .006)) if seg > 1 else 1.0)
 
 
 def on(s, t, u, off=0.0, up=None, roll=0.0):
@@ -8276,13 +8295,17 @@ def boxbody(M, S):
         for i in range(7):
             d.raise_(np.abs(d.y - (i - 3) * .55 * K) - .012 * K, .0022, .003)
         d.m["stain"] = np.maximum(d.m.get("stain", 0), .75 * noise2(d, .5))
-        d.text("112", 0, -1.0 * K, .60 * K, 0, "decal", .20)
+        d.text("112", 0, -1.36 * K, .56 * K, 0, "decal", .20)
     pan(M, S, 0, fm, BZ1 - .02, 2 * (BW - r) + .04, L - .02, "enamel", roofart, .02, "up", bev=.004, step=.35, seed=70)
     cube(M, 0, BX1 - .03, (2.0 + BZ1) / 2, 2 * (BW - r), .04, BZ1 - 2.0, "enamel", .008)
     for s in (-1, 1):
         cube(M, s * .955, BX1 - .035, 1.45, .13, .035, 1.55, "enamel", .008)
+    def brow(d):                                                              # backwards here too
+        d.y *= -1
+        d.text("AMBULANCE", 0, .02 * K, .105 * K, 0, "decal", .19)
+        d.y *= -1
     fair = Deck([(BX1 - .02, 2.64, .92, .10), (1.16, 2.60, .90, .11), (1.30, 2.48, .86, .13), (1.42, 2.32, .81, .14), (1.50, 2.17, .76, .10)])
-    plate(M, fair, (BX1 - .02, 1.50), (-1, 1), 0, .02 * K, "enamel", RT, bev=.012 * K, step=.10 * K, lip=.012 * K, art=livery(extra=lambda d: (d.text("AMBULANCE", 0, .02 * K, .105 * K, 0, "decal", .19))), seed=71)
+    plate(M, fair, (BX1 - .02, 1.50), (-1, 1), 0, .02 * K, "enamel", RT, bev=.012 * K, step=.10 * K, lip=.012 * K, art=livery(extra=brow), seed=71)
     for s in (-1, 1):
         P = [fair.P(t, s) for t in np.linspace(BX1 - .02, 1.50, 9)]
         Q = [g3(s * .76, t, 2.13) for t in np.linspace(BX1 - .02, 1.50, 9)]

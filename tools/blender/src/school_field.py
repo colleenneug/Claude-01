@@ -89,7 +89,7 @@ def ground(M, S):
             u0 = g.uniform(0, 9)
             for j in range(2):
                 F.append([i + 2 * j, i + 2 * j + 1, i + 2 * j + 3, i + 2 * j + 2])
-                uv.append([(u0, j * h / 2 * K), (u0 + 2 * w * K, j * h / 2 * K), (u0 + 2 * w * K, (j + 1) * h / 2 * K), (u0, (j + 1) * h / 2 * K)])
+                uv.append([(u0, j * h / 2 * K), (u0 + 8 * w * K, j * h / 2 * K), (u0 + 8 * w * K, (j + 1) * h / 2 * K), (u0, (j + 1) * h / 2 * K)])   # four times wider on the picture than it is: a blade needs a few pixels
     M.add(V, F, uv, "blade", RT)
     # dandelions gone to seed, leaves blown in
     for i in range(16):

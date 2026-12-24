@@ -726,6 +726,19 @@ def lathe(M, prof, origin, axis, mat, bone, seg=20, mirror=False, scale=(1, 1), 
         else:
             P.append(vec(r, h))
             W.append(0.0)
+    if wear and seg > 9:                                                      # between two edges the wear dies out, it does not run across
+        P2, W2 = [], []
+        for i, (q, w) in enumerate(zip(P, W)):
+            if i and w and W[i - 1]:
+                e = q - P[i - 1]
+                L = np.linalg.norm(e)
+                if L > .016:
+                    k = min(.0045, .25 * L)
+                    P2 += [P[i - 1] + e * (k / L), q - e * (k / L)]
+                    W2 += [0.0, 0.0]
+            P2.append(q)
+            W2.append(w)
+        P, W = P2, W2
     rings = [[o + ax * h + (x * math.cos(2 * math.pi * j / seg) * scale[0] + y * math.sin(2 * math.pi * j / seg) * scale[1]) * max(r, 1e-4)
               for j in range(seg)] for r, h in P]
     grid_tube(M, rings, mat, bone, caps, W if wear else None, mirror, drawn=drawn)
@@ -750,7 +763,7 @@ def bm_part(M, bm, mat, bone, mirror=False, wear_edges=True):
         V.append([(verts[i][o[0]] * s + 10 * k, verts[i][o[1]] + 5 * s) for i in ids])
         if wear_edges and lay is not None and f[lay]:
             for i in ids:
-                wear[i] = 1.0
+                wear[i] = float(wear_edges)
     M.add(verts, F, V, mat, bone, wear, mirror)
     bm.free()
 
@@ -776,6 +789,12 @@ def box(M, frame, size, mat, bone, bev=0.004, seg=2, taper=(1, 1), puff=0.0, cut
     r = bmesh.ops.bevel(bm, geom=sharp, offset=min(bev, min(size) * 0.45), segments=seg, profile=0.5, affect="EDGES", clamp_overlap=True)
     for f in r["faces"]:
         f[lay] = 1
+    crisp = min(bev, min(size) * 0.45)
+    if sorted(size)[1] > .016 and not cuts:
+        flat = [f for f in bm.faces if not f[lay] and min(e.calc_length() for e in f.edges) > .012]
+        if flat:
+            t = min(max(crisp, .0025), .0045)
+            bmesh.ops.inset_individual(bm, faces=flat, thickness=t, use_even_offset=True)
     for v in bm.verts:
         c = v.co
         if puff:
@@ -787,7 +806,7 @@ def box(M, frame, size, mat, bone, bev=0.004, seg=2, taper=(1, 1), puff=0.0, cut
         v.co = Vector(p)
     if np.dot(np.cross(X, Y), Z) < 0:
         bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
-    bm_part(M, bm, mat, bone, mirror)
+    bm_part(M, bm, mat, bone, mirror, 1.0 - .55 * min(1.0, max(0.0, (crisp - .003) / .006)) if seg > 1 else 1.0)
 
 
 def on(s, t, u, off=0.0, up=None, roll=0.0):
@@ -7692,7 +7711,7 @@ def ground(M, S):
             u0 = g.uniform(0, 9)
             for j in range(2):
                 F.append([i + 2 * j, i + 2 * j + 1, i + 2 * j + 3, i + 2 * j + 2])
-                uv.append([(u0, j * h / 2 * K), (u0 + 2 * w * K, j * h / 2 * K), (u0 + 2 * w * K, (j + 1) * h / 2 * K), (u0, (j + 1) * h / 2 * K)])
+                uv.append([(u0, j * h / 2 * K), (u0 + 8 * w * K, j * h / 2 * K), (u0 + 8 * w * K, (j + 1) * h / 2 * K), (u0, (j + 1) * h / 2 * K)])   # four times wider on the picture than it is: a blade needs a few pixels
     M.add(V, F, uv, "blade", RT)
     # dandelions gone to seed, leaves blown in
     for i in range(16):
