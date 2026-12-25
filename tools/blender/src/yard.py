@@ -118,13 +118,13 @@ def _sweep_frames(P):
     return T, A, np.cross(T, A)
 
 
-def run(M, pts, r, mat, seg=10, bend=0.0, bone=RT, mirror=False, ends=(True, True)):
+def run(M, pts, r, mat, seg=10, bend=0.0, bone=RT, mirror=False, ends=(True, True), weights=None):
     """Pipe or bar through exact points (real metres); bend: radius of its elbows. r may be a function of 0..1."""
     P = [g3(*p) for p in pts]
     P = fillet(P, bend * K) if bend else P
     rf = r if callable(r) else (lambda k: r)
     n = max(1, len(P) - 1)
-    grid_tube(M, rings_along(P, lambda i: [(math.cos(2 * math.pi * j / seg) * rf(i / n) * K, math.sin(2 * math.pi * j / seg) * rf(i / n) * K) for j in range(seg)]), mat, bone, ends, mirror=mirror)
+    grid_tube(M, rings_along(P, lambda i: [(math.cos(2 * math.pi * j / seg) * rf(i / n) * K, math.sin(2 * math.pi * j / seg) * rf(i / n) * K) for j in range(seg)]), mat, bone, ends, mirror=mirror, weights=[weights(i / n) for i in range(n + 1)] if weights else None)
 
 
 def sag(a, b, drop, n=8, sway=0.0):

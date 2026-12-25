@@ -5242,13 +5242,13 @@ def _sweep_frames(P):
     return T, A, np.cross(T, A)
 
 
-def run(M, pts, r, mat, seg=10, bend=0.0, bone=RT, mirror=False, ends=(True, True)):
+def run(M, pts, r, mat, seg=10, bend=0.0, bone=RT, mirror=False, ends=(True, True), weights=None):
     """Pipe or bar through exact points (real metres); bend: radius of its elbows. r may be a function of 0..1."""
     P = [g3(*p) for p in pts]
     P = fillet(P, bend * K) if bend else P
     rf = r if callable(r) else (lambda k: r)
     n = max(1, len(P) - 1)
-    grid_tube(M, rings_along(P, lambda i: [(math.cos(2 * math.pi * j / seg) * rf(i / n) * K, math.sin(2 * math.pi * j / seg) * rf(i / n) * K) for j in range(seg)]), mat, bone, ends, mirror=mirror)
+    grid_tube(M, rings_along(P, lambda i: [(math.cos(2 * math.pi * j / seg) * rf(i / n) * K, math.sin(2 * math.pi * j / seg) * rf(i / n) * K) for j in range(seg)]), mat, bone, ends, mirror=mirror, weights=[weights(i / n) for i in range(n + 1)] if weights else None)
 
 
 def sag(a, b, drop, n=8, sway=0.0):
@@ -7984,11 +7984,12 @@ def stand(M, S):
         o = (u_ * math.cos(k) + v_ * math.sin(k)) * .019
         q = a + (c - a) * (.08 + .84 * t)
         P.append((q[0] + o[0], q[1] - o[1], q[2] + o[2]))
-    run(M, P, .0034, "spring", 7)
+    soft = lambda t: min(1, max(0, 1.12 * t - .06)) ** 2 * (3 - 2 * min(1, max(0, 1.12 * t - .06)))
+    run(M, P, .0034, "spring", 7, weights=lambda t: {"plate": soft(t), RT: 1 - soft(t)} if 0 < soft(t) < 1 else {("plate" if soft(t) else RT): 1.0})  # squashes as the plate falls back
     for q, s in ((a, 1), (c, -1)):
-        turnpart(M, [(.024, 0), (.024, .008), (.012, .012), (.012, .030), (0, .030)], tuple(q + (c - a) * (0 if s > 0 else 0)), ax * s, "steel", 20)
+        turnpart(M, [(.024, 0), (.024, .008), (.012, .012), (.012, .030), (0, .030)], tuple(q), ax * s, "steel", 20, RT if s > 0 else "plate")
     cube(M, 0, -.056, HZ - .125, .040, .060, .012, "steel", .002)
-    cube(M, 0, -.034, HZ + .088, .034, .058, .010, "steel", .002)
+    cube(M, 0, -.034, HZ + .088, .034, .058, .010, "steel", .002, bone="plate")
     # number tag, hit counter with a cable
     pan(M, S, 0, .0368, HZ - .075, .090, .046, "yellow_", lambda d: (d.text("LANE 3", 0, .006 * K, .0150 * K, 0, "decal"), d.text("50 M", 0, -.012 * K, .0085 * K, 0, "decal"), flake(d, .25, .03, "trim", streaks=0)), .0012, bev=.0003)
     cube(M, .115, -.010, HZ - .095, .075, .055, .110, "blue", .008, 3)
