@@ -7269,9 +7269,11 @@ def packet(M, S, x, f, z, w, d_, h, mat, name, front, roll=0, pitch=0):
 
 def build_vending():
     paints = {**CRADLE_PAINT, "white_": ((.66, .64, .58), (.54, .52, .47)), "olive_": ((.110, .260, .120), (.075, .185, .085)), "keys": ((.30, .30, .29), (.22, .22, .215))}
-    return build_place("Vending Machine", 1.02, {"vend_case": lambda M, S: (cabinet(M, S), works(M, S)), "vend_goods": goods}, [(RT, None, (0, 0, 0), (0, 0, .5)), ("flap", RT, (-.145, .414, .392), (-.145, .414, .22))], res=1500, use=("screen", "paper"), paints=paints,
+    R = build_place("Vending Machine", 1.02, {"vend_case": lambda M, S: (cabinet(M, S), works(M, S)), "vend_goods": goods}, [(RT, None, (0, 0, 0), (0, 0, .5)), ("flap", RT, (-.145, .414, .392), (-.145, .414, .22))], res=1500, use=("screen", "paper"), paints=paints,
                        lamps_={"strip": (1.0, .86, .62)}, screen=((.10, .95, .55), (1.0, .42, .08)), glass=((.60, .70, .70), .10),
                        **{**CRADLE, "paint": ((.430, .100, .060), (.320, .070, .042)), "aged": (.50, .22, .15), "second": ((.170, .175, .180), (.120, .126, .132)), "accent": ((.68, .42, .06), (.58, .34, .04)), "mark": (.66, .62, .52), "wear": .018})
+    R["power"] = {"vend_case": 1.3, "vend_goods": 1.8}
+    return R
 
 
 if __name__ == "__main__":
