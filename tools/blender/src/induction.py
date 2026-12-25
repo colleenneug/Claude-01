@@ -38,7 +38,7 @@ def induction(M, S, glasses):
     br.mesh(M, dk)
     k = dict(th=.0042)
     flank(M, S, br, -.078, .020, .0560, .1130, "panel", side=1, **k, top=[(-.078, .1010), (-.058, .1130), (.020, .1130)], bot=[(-.078, .0650), (-.044, .0560), (.020, .0560)],
-          art=lambda d: (S.art(line=.0042, bolts=.0021, cuts=[[(-1, .10), (-.10, .10), (.16, -.30), (1, -.30)]])(d), d.text(S.words[0], .10 * d.w, -.36 * d.t, .0036), d.text("EXP 03", -.16 * d.w, .28 * d.t, .0062), d.scuffs(3, (.008, .028))))
+          art=lambda d: (S.art(line=.0042, bolts=.0021, cuts=[[(-1, .10), (-.10, .10), (.16, -.30), (1, -.30)]])(d), d.text(S.words[0], .10 * d.w, -.36 * d.t, .0036), d.text("EXP 03", -.16 * d.w, (.17 if S.name == "Cradle Works" else .28) * d.t, .0062), d.scuffs(3, (.008, .028))))
     flank(M, S, br, -.078, .020, .0560, .1130, "panel", side=-1, **k, top=[(-.078, .1010), (-.058, .1130), (.020, .1130)], bot=[(-.078, .0650), (-.044, .0560), (.020, .0560)],
           art=lambda d: (S.art(line=.0042, bolts=.0021, stripes=(-.56, .40, .26, .24))(d), d.text("HIGH FLUX", .02 * d.w, -.10 * d.t, .0060), d.text(S.words[1], .02 * d.w, -.30 * d.t, .0040), d.scuffs(3, (.008, .028))))
 
