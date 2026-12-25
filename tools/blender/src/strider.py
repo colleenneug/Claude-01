@@ -552,7 +552,7 @@ def build_strider():
     rig = make_rig("Strider", soldier_joints(), [("cape.01", "spine.003", (.06, .15, 1.56), (.06, .20, 1.38)), ("cape.02", "cape.01", (.06, .20, 1.38), (.06, .22, 1.20)),
                                                  ("cape.03", "cape.02", (.06, .22, 1.20), (.06, .24, 1.02)), ("cape.04", "cape.03", (.06, .24, 1.02), (.06, .25, .82))])
     skin_suit(suit, rig)
-    return dict(rig=rig, sets=sets, mats=mats, parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
+    return dict(rig=rig, sets=sets, mats=mats, power={k: 2.6 for k in sets}, parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
 
 
 if __name__ == "__main__":

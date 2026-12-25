@@ -6262,7 +6262,7 @@ def ready_person(who, scale, person, spec, skins, builds, garments, mats, fit, e
             if h is None and "skin" not in k:
                 even_normals(o)
     rig = make_rig(who.title(), J, ex)
-    R = dict(rig=rig, sets=sets, mats=mats, cull=(), whole=tuple(whole), folds=tuple(folds), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
+    R = dict(rig=rig, sets=sets, mats=mats, power={k: 2.8 for k in sets}, cull=(), whole=tuple(whole), folds=tuple(folds), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
     R["cull"] = ("nothing loose",)
     if reach:
         R["reach"] = reach
@@ -11805,6 +11805,7 @@ def take_helmet_off(H, build):
     R["open"] = (np.asarray(H.at, float) * k, H.opening * k)
     if R.get("cull"):
         R["whole"] = tuple(R.get("whole", ())) + ("Head", "Eyes")
+    R["power"] = {k: 2.8 for k in R["sets"]}
     return R
 
 

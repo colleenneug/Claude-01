@@ -229,4 +229,5 @@ def take_helmet_off(H, build):
     R["open"] = (np.asarray(H.at, float) * k, H.opening * k)
     if R.get("cull"):
         R["whole"] = tuple(R.get("whole", ())) + ("Head", "Eyes")
+    R["power"] = {k: 2.8 for k in R["sets"]}
     return R

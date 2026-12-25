@@ -6262,7 +6262,7 @@ def ready_person(who, scale, person, spec, skins, builds, garments, mats, fit, e
             if h is None and "skin" not in k:
                 even_normals(o)
     rig = make_rig(who.title(), J, ex)
-    R = dict(rig=rig, sets=sets, mats=mats, cull=(), whole=tuple(whole), folds=tuple(folds), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
+    R = dict(rig=rig, sets=sets, mats=mats, power={k: 2.8 for k in sets}, cull=(), whole=tuple(whole), folds=tuple(folds), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
     R["cull"] = ("nothing loose",)
     if reach:
         R["reach"] = reach
@@ -11477,7 +11477,7 @@ def build_strider():
     rig = make_rig("Strider", soldier_joints(), [("cape.01", "spine.003", (.06, .15, 1.56), (.06, .20, 1.38)), ("cape.02", "cape.01", (.06, .20, 1.38), (.06, .22, 1.20)),
                                                  ("cape.03", "cape.02", (.06, .22, 1.20), (.06, .24, 1.02)), ("cape.04", "cape.03", (.06, .24, 1.02), (.06, .25, .82))])
     skin_suit(suit, rig)
-    return dict(rig=rig, sets=sets, mats=mats, parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
+    return dict(rig=rig, sets=sets, mats=mats, power={k: 2.6 for k in sets}, parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
 
 
 
@@ -11712,6 +11712,7 @@ def take_helmet_off(H, build):
     R["open"] = (np.asarray(H.at, float) * k, H.opening * k)
     if R.get("cull"):
         R["whole"] = tuple(R.get("whole", ())) + ("Head", "Eyes")
+    R["power"] = {k: 2.8 for k in R["sets"]}
     return R
 
 

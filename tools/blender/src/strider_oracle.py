@@ -1010,7 +1010,7 @@ def build_strider_oracle():
     rig = make_rig("Oracle", joints, extra)
     skin_suit(suit, rig)
     skin_suit(ct, rig)
-    return dict(rig=rig, sets=sets, mats=mats, cull=("Skirt",), whole=("Hood",), folds=("Skirt",), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
+    return dict(rig=rig, sets=sets, mats=mats, power={k: 2.8 for k in sets}, cull=("Skirt",), whole=("Hood",), folds=("Skirt",), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
 
 
 if __name__ == "__main__":
