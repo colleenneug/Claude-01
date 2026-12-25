@@ -96,8 +96,7 @@ def lid(M, S):
     egg_crate(M, e, W - .012, D - .012, .020, "foam", .0243, 4, b)
     # raised field on top, name plate, sticker, scratches
     c = np.array(g3(*q(0, 0, LH + .0002)))
-    u = -q.F                                                                  # upright for somebody standing behind the open lid
-    up_ = q.F
+    up_ = -q.F                                                                # reads the right way up from the front when the box is shut
     n = q.Z
     r = np.cross(up_, n)
     face(M, S, c, r, up_, (W - .070) * K, (D - .070) * K, "gun", lambda d: (d.text("PRIVATE", -.075 * K, .070 * K, .016 * K, 0, "decal"), warn(d, .118, .062, .020), d.text("KEEP LOCKED", .118 * K, .040 * K, .0062 * K, 0, "decal", .17), d.scuffs(16, (.02 * K, .12 * K)), d.scrapes(14, (.02 * K, .12 * K), (.0004 * K, .0014 * K)), flake(d, .25, .06, "trim", streaks=0)), .0016 * K, cut=.010 * K, bone=b, bev=.0006 * K, step=.05 * K, lip=.004 * K)

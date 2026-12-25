@@ -7959,7 +7959,7 @@ def lid(M, S):
                 d.raise_(d.box(s * (.138 + .024 * i) * K, 0, .011 * K, .200 * K, 0, .005 * K), .0040, .003)
         d.text("CITY HOSPITAL", 0, -.108 * K, .0130 * K, 0, "decal", .19)
         used(d, 18, .20)
-    face(M, S, at_(0, 0, HL - .0006), -X_, L.F, (W - .080) * K, (D - .080) * K, "enamel", top, .0024 * K, bone=b, bev=.0009 * K, step=.06 * K, lip=.003 * K)
+    face(M, S, at_(0, 0, HL - .0006), X_, -L.F, (W - .080) * K, (D - .080) * K, "enamel", top, .0024 * K, bone=b, bev=.0009 * K, step=.06 * K, lip=.003 * K)
     # lining with elastic loops; shears, packets and gloves held by them
     z0 = HL - .0085
     face(M, S, at_(0, 0, z0), X_, L.F, (W - .034) * K, (D - .034) * K, "foamb", lambda d: (stitches(d), d.scuffs(6, (.02 * K, .08 * K))), .0050 * K, bone=b, bev=.0014 * K, step=.05 * K, lip=.003 * K)
