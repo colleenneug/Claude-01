@@ -81,28 +81,40 @@ class Person:
         front = area & (y < back + .0004)
         up, dn = z > m + 1e-5, z < m - 1e-5
         lip = front & (cz < top + 1) & (cz > low - 1) & (a < 25)
-        k = np.flatnonzero(lip & dn)
-        fore = np.interp(np.abs(x), np.linspace(0, wide, 9), [y[k][np.argsort(np.abs(np.abs(x[k]) - b))[:14]].min() for b in np.linspace(0, wide, 9)])      # front of the lower lip
+        steps = np.linspace(0, wide, 9)
+        along = lambda k, v, how: np.interp(np.abs(x), steps, [how(v[k][np.argsort(np.abs(np.abs(x[k]) - b))[:14]]) for b in steps])
+        fore, fore_up = along(np.flatnonzero(lip & dn), y, np.min), along(np.flatnonzero(lip & up), y, np.min)      # front of the lower lip, and of the upper one
+        # how full this person's lips are, next to the average face
+        edge = lambda c, far: np.flatnonzero(front & (np.abs(cz - c) < .9) & (a < 22) & far)
+        full_up = np.clip(along(edge(top, up), (z - m) / np.maximum(top - seam, .8) * 1000, np.median), .12, 1.25)
+        full_lo = np.clip(along(edge(low, dn), (m - z) / np.maximum(seam - low, .8) * 1000, np.median), .12, 1.25)
         meet = np.minimum(fore + .0011 + .0012 * smooth(.75, 1, np.abs(x) / wide), back)
-        run = np.where(up, .0042, .0018) * np.clip((back - fore) / .006, .25, 1)
-        near = front & (np.abs(z - m) < .0065) & (a < 26)
+        meet = np.where(up, np.minimum(np.maximum(meet, fore_up + .0030 + .0012 * full_up), back), meet)
+        run = np.where(up, .0042 * np.minimum(full_up, 1), .0018) * np.clip((back - fore) / .006, .25, 1)
+        near = front & (np.abs(z - m) < .0065 * np.minimum(np.where(up, full_up, full_lo), 1)) & (a < 26) & (cz < top - .4) & (cz > low + .4)
         z = np.where(near, m + (z - m) * smooth(0, 1, (meet - y) / run), z)
         # the line between the lips, as a wave that turns up a little in the corners
         q = np.abs(x) / wide
-        wave = -.0010 * np.exp(-(q / .17) ** 2) + .0005 * np.exp(-((q - .40) / .18) ** 2) + .0006 * smooth(.78, 1.02, q) * smooth(1.5, 1.05, q)
+        slim = np.minimum(np.minimum(full_up, full_lo), 1)
+        wave = slim * (-.0010 * np.exp(-(q / .17) ** 2) + .0005 * np.exp(-((q - .40) / .18) ** 2)) + .0006 * np.sqrt(slim) * smooth(.78, 1.02, q) * smooth(1.5, 1.05, q)
         z = z + wave * area * (1 - smooth(.002, .010, np.abs(z - m)))
         # upper edge: two peaks with a dip between them, falling away to the corners; lower edge: slimmer at the sides
         u, v = (cz - seam) / np.maximum(top - seam, .8), (seam - cz) / np.maximum(seam - low, .8)
-        g = area * smooth(.15, 1, u) * smooth(3.0, 1.1, u)
+        g = area * smooth(.15, 1, u) * smooth(3.0, 1.1, u) * np.minimum(full_up, 1) ** 1.3
         z = z + g * (-.0009 * np.exp(-(cx / 2.8) ** 2) + .0008 * np.exp(-((a - 6.0) / 3.2) ** 2) - .0011 * np.exp(-((a - 16.5) / 5.0) ** 2))
-        g = area * smooth(.15, 1, v) * smooth(2.4, 1.1, v)
+        g = area * smooth(.15, 1, v) * smooth(2.4, 1.1, v) * np.minimum(full_lo, 1)
         z = z + g * (.0013 * np.exp(-((a - 18.0) / 5.5) ** 2) - .0004 * np.exp(-(a / 6.0) ** 2))
+        # even the thinnest lip keeps some height, so its skin never folds over itself
+        line = m + wave
+        thin = .0024 * np.interp(a, (0, 13, 19, 23.5), (1, 1, .5, 0))
+        z = np.where(front & (u > .35) & (a < 23.5), np.maximum(z, line + thin * np.clip(u - .35, 0, 1.4)), z)
+        z = np.where(front & (v > .35) & (a < 23.5), np.minimum(z, line - thin * np.clip(v - .35, 0, 1.4)), z)
         # lower lip rests a little further back; the corners sink in
-        y = y + .0009 * area * np.exp(-((v - .55) / .55) ** 2) * smooth(26, 14, a)
+        y = y + .0009 * full_lo * area * np.exp(-((v - .55) / .55) ** 2) * smooth(26, 14, a)
         y = y + .0013 * area * np.exp(-((a - 25.0) / 3.6) ** 2 - ((cz - 1662.5) / 4.0) ** 2) * (cy < -148)
         # groove from nose to lip
         g = area * smooth(1.0, 1.5, u) * smooth(3.4, 2.0, u)
-        y = y + g * (.0006 * np.exp(-(cx / 2.4) ** 2) - .0004 * np.exp(-((a - 5.4) / 2.2) ** 2))
+        y = y + g * (.0002 * np.exp(-(cx / 3.0) ** 2) - .00015 * np.exp(-((a - 6.0) / 2.6) ** 2))
         self.P = np.stack([x, y, z], 1)
 
     def weight(self, *names):
