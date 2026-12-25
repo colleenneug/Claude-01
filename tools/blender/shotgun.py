@@ -4324,7 +4324,11 @@ def clear_words(d, s, cx, cy, h):
     near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0006), np.abs(d.y - cy) - (h * .5 + .0006))
     for q, gap, h0, m0 in reversed(getattr(d, "loose", [])):
         if (np.maximum(near, q) < 0).any():
-            gone = (q < .0018) & (np.abs(d.x - cx) < len(s) * h * .43 + .0020) if gap else q < .0018
+            gone = q < .0018
+            if gap:                                                              # a line opens for the word; short ends left over go too
+                a, b, w = cx - len(s) * h * .43 - .0020, cx + len(s) * h * .43 + .0020, d.w / 2
+                a, b = (-w if a + w < d.w * .37 else a), (w if w - b < d.w * .37 else b)
+                gone &= (d.x > a - 1e-6) & (d.x < b + 1e-6)
             d.h[gone] = h0[gone]
             for k in d.m:
                 d.m[k] = np.where(gone, m0.get(k, 0), d.m[k]).astype(np.float32)
@@ -4684,7 +4688,7 @@ def shotgun(M, S, glasses):
     flank(M, S, rc, -.078, .012, .0520, .1190, "panel", side=1, **k, top=[(-.078, .1060), (-.058, .1190), (.012, .1190)], bot=[(-.078, .0620), (-.056, .0520), (.012, .0520)],
           art=lambda d: (S.art(line=.0050, bolts=.0026, cuts=[[(-1, -.16), (.20, -.16), (.50, .24), (1, .24)]])(d), d.text(S.words[1], -.06 * d.w, -.32 * d.t, .0050), d.scuffs(8, (.010, .040)), d.scrapes(3, (.012, .034))))
     flank(M, S, rc, .118, .160, .0520, .1190, "panel", side=1, **k, top=[(.118, .1190), (.146, .1190), (.160, .1110)], bot=[(.118, .0520), (.146, .0520), (.160, .0600)], art=lambda d: (S.art(line=.0050, bolts=.0026, accent=((-.9, -.62), (.9, -.62), .0050))(d), d.scuffs(5, (.010, .030))))
-    flank(M, S, rc, .096, .160, .0520, .1190, "panel", side=-1, **k, top=[(.096, .1190), (.146, .1190), (.160, .1110)], bot=[(.096, .0520), (.146, .0520), (.160, .0600)], art=lambda d: (S.art(line=.0050, bolts=.0026, accent=((-.9, -.62), (.9, -.62), .0050), slots=[(0, .50, .024, .012, 3, 90)])(d), d.text("12", 0, .02 * d.t, .0160), d.scuffs(7, (.010, .034))))
+    flank(M, S, rc, .096, .160, .0520, .1190, "panel", side=-1, **k, top=[(.096, .1190), (.146, .1190), (.160, .1110)], bot=[(.096, .0520), (.146, .0520), (.160, .0600)], art=lambda d: (S.art(line=.0050, bolts=.0026, accent=((-.9, -.62), (.9, -.62), .0050), slots=[(0, .54, .024, .012, 3, 0)])(d), d.text("12", 0, .02 * d.t, .0160), d.scuffs(7, (.010, .034))))
     flank(M, S, rc, -.078, .004, .0520, .1190, "panel", side=-1, **k, top=[(-.078, .1060), (-.058, .1190), (.004, .1190)], bot=[(-.078, .0620), (-.056, .0520), (.004, .0520)],
           art=lambda d: (S.art(line=.0050, bolts=.0026, cuts=[[(-1, .24), (-.50, .24), (-.20, -.16), (1, -.16)]])(d), d.text(S.words[0], .02 * d.w, -.30 * d.t, .0038), d.scuffs(8, (.010, .040))))
     chamber(M, S, rc, .012, .086, .0860, .1140)

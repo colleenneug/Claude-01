@@ -273,7 +273,7 @@ class Halcyon(Maker):
     def engrave(self, plain, d, s, cx, cy, h, rot=0.0, name="decal", *a, **k):
         if name != "decal":
             return plain(d, s, cx, cy, h, rot, name, *a, **k)
-        s = "HALCYON" if len(s) > 7 else s
+        s = "HALCYON" if len(s) > 7 and not any(c.isdigit() for c in s) else s
         plain(d, s, cx, cy, min(h, .0056), rot, "trim", .11)
 
     def art(self, line=None, trim=None, bolts=None, cuts=(), slots=(), **k):
@@ -452,13 +452,16 @@ class Vesper(Maker):
         near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0012), np.abs(d.y - cy) - (h * .5 + .0012))
         if (k.get("name") or (a[1] if len(a) > 1 else "decal")) == "decal":
             d.clear("decal", near)
-        for q in getattr(d, "windows", ()):
-            if (np.maximum(near, q) < .0010).any():
-                shut = q < .0024
-                d.h[shut] = d.solid[0][shut]
-                for k_ in d.m:
-                    d.m[k_] = np.where(shut, d.solid[1].get(k_, 0), d.m[k_]).astype(np.float32)
-        plain(d, s, cx, cy, h, *a, **k)
+        hit = [q for q in getattr(d, "windows", ()) if (np.maximum(near, q) < .0010).any()]
+        for q in hit:
+            shut = q < .0024
+            d.h[shut] = d.solid[0][shut]
+            for k_ in d.m:
+                d.m[k_] = np.where(shut, d.solid[1].get(k_, 0), d.m[k_]).astype(np.float32)
+        d.windows = [q for q in getattr(d, "windows", ()) if not any(q is w for w in hit)]
+        d.words = getattr(d, "words", []) + [((s, cx, cy, h, *a), k)]
+        for a_, k_ in d.words if hit else d.words[-1:]:                                                        # and earlier words stay whole
+            plain(d, *a_, **k_)
 
     def line_of(self, plain, d, sd, pitch, *a, **k):
         q = np.maximum(np.abs(sd + .0022) - .0005, sd)

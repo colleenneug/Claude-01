@@ -4853,7 +4853,11 @@ def clear_words(d, s, cx, cy, h):
     near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0006), np.abs(d.y - cy) - (h * .5 + .0006))
     for q, gap, h0, m0 in reversed(getattr(d, "loose", [])):
         if (np.maximum(near, q) < 0).any():
-            gone = (q < .0018) & (np.abs(d.x - cx) < len(s) * h * .43 + .0020) if gap else q < .0018
+            gone = q < .0018
+            if gap:                                                              # a line opens for the word; short ends left over go too
+                a, b, w = cx - len(s) * h * .43 - .0020, cx + len(s) * h * .43 + .0020, d.w / 2
+                a, b = (-w if a + w < d.w * .37 else a), (w if w - b < d.w * .37 else b)
+                gone &= (d.x > a - 1e-6) & (d.x < b + 1e-6)
             d.h[gone] = h0[gone]
             for k in d.m:
                 d.m[k] = np.where(gone, m0.get(k, 0), d.m[k]).astype(np.float32)
@@ -5459,7 +5463,7 @@ class Halcyon(Maker):
     def engrave(self, plain, d, s, cx, cy, h, rot=0.0, name="decal", *a, **k):
         if name != "decal":
             return plain(d, s, cx, cy, h, rot, name, *a, **k)
-        s = "HALCYON" if len(s) > 7 else s
+        s = "HALCYON" if len(s) > 7 and not any(c.isdigit() for c in s) else s
         plain(d, s, cx, cy, min(h, .0056), rot, "trim", .11)
 
     def art(self, line=None, trim=None, bolts=None, cuts=(), slots=(), **k):
@@ -5638,13 +5642,16 @@ class Vesper(Maker):
         near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0012), np.abs(d.y - cy) - (h * .5 + .0012))
         if (k.get("name") or (a[1] if len(a) > 1 else "decal")) == "decal":
             d.clear("decal", near)
-        for q in getattr(d, "windows", ()):
-            if (np.maximum(near, q) < .0010).any():
-                shut = q < .0024
-                d.h[shut] = d.solid[0][shut]
-                for k_ in d.m:
-                    d.m[k_] = np.where(shut, d.solid[1].get(k_, 0), d.m[k_]).astype(np.float32)
-        plain(d, s, cx, cy, h, *a, **k)
+        hit = [q for q in getattr(d, "windows", ()) if (np.maximum(near, q) < .0010).any()]
+        for q in hit:
+            shut = q < .0024
+            d.h[shut] = d.solid[0][shut]
+            for k_ in d.m:
+                d.m[k_] = np.where(shut, d.solid[1].get(k_, 0), d.m[k_]).astype(np.float32)
+        d.windows = [q for q in getattr(d, "windows", ()) if not any(q is w for w in hit)]
+        d.words = getattr(d, "words", []) + [((s, cx, cy, h, *a), k)]
+        for a_, k_ in d.words if hit else d.words[-1:]:                                                        # and earlier words stay whole
+            plain(d, *a_, **k_)
 
     def line_of(self, plain, d, sd, pitch, *a, **k):
         q = np.maximum(np.abs(sd + .0022) - .0005, sd)
@@ -6041,7 +6048,7 @@ def sniper(M, S, glasses):
     lo.mesh(M, dk)
     k = dict(th=.0044)
     flank(M, S, lo, .034, .210, .0540, .0945, "panel", side=1, **k, top=[(.034, .0880), (.050, .0945), (.180, .0945), (.210, .0880)], bot=[(.034, .0640), (.058, .0540), (.210, .0600)], front=[(.0540, .196), (.0700, .210), (.0945, .210)], back=[(.0540, .046), (.0680, .034), (.0945, .040)],
-          art=lambda d: (S.art(line=.0046, bolts=.0024, cuts=[[(-1, -.20), (-.20, -.20), (-.06, .24), (1, .24)]], accent=((-.60, -1), (-.44, 1), .0034), slots=[(-.78, .40, .014, .010, 3, 90)])(d), d.text(S.words[0], .24 * d.w, -.20 * d.t, .0050), d.text("11", -.30 * d.w, .10 * d.t, .0100), d.scuffs(4, (.010, .034))))
+          art=lambda d: (S.art(line=.0046, bolts=.0024, cuts=[[(-1, -.56), (.02, -.56), (.18, .24), (1, .24)]], accent=((-.68, -1), (-.54, 1), .0034), slots=[(-.82, .40, .014, .010, 3, 90)])(d), d.text(S.words[0], .24 * d.w, -.20 * d.t, .0050), d.text("11", -.14 * d.w, .10 * d.t, .0100), d.scuffs(4, (.010, .034))))
     flank(M, S, lo, .118, .210, .0540, .0945, "panel", side=-1, **k, top=[(.118, .0945), (.180, .0945), (.210, .0880)], bot=[(.118, .0560), (.210, .0600)], front=[(.0560, .196), (.0700, .210), (.0945, .210)], back=[(.0560, .126), (.0700, .118), (.0945, .118)],
           art=lambda d: (S.art(line=.0046, bolts=.0024, accent=((.20, -1), (.40, 1), .0034))(d), d.text("11", -.20 * d.w, .06 * d.t, .0120), d.scuffs(3, (.010, .030))))
     flank(M, S, lo, -.104, .026, .0560, .0930, "gun", side=1, th=.0030, top=[(-.104, .0850), (-.086, .0930), (.026, .0930)], bot=[(-.104, .0650), (-.050, .0560), (.026, .0560)], art=lambda d: (S.art(line=.0042, bolts=.0021, cuts=[[(-.10, -1), (.06, 1)]])(d), d.text(S.words[1], .24 * d.w, -.18 * d.t, .0050), d.scuffs(3, (.010, .030))))

@@ -4324,7 +4324,11 @@ def clear_words(d, s, cx, cy, h):
     near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0006), np.abs(d.y - cy) - (h * .5 + .0006))
     for q, gap, h0, m0 in reversed(getattr(d, "loose", [])):
         if (np.maximum(near, q) < 0).any():
-            gone = (q < .0018) & (np.abs(d.x - cx) < len(s) * h * .43 + .0020) if gap else q < .0018
+            gone = q < .0018
+            if gap:                                                              # a line opens for the word; short ends left over go too
+                a, b, w = cx - len(s) * h * .43 - .0020, cx + len(s) * h * .43 + .0020, d.w / 2
+                a, b = (-w if a + w < d.w * .37 else a), (w if w - b < d.w * .37 else b)
+                gone &= (d.x > a - 1e-6) & (d.x < b + 1e-6)
             d.h[gone] = h0[gone]
             for k in d.m:
                 d.m[k] = np.where(gone, m0.get(k, 0), d.m[k]).astype(np.float32)
@@ -4671,7 +4675,7 @@ def marksman(M, S, glasses):
     lo = straight([(-.102, .0130, .050, .071), (-.034, .0146, .040, .071), (.076, .0150, .036, .071), (.082, .0170, .028, .071), (.146, .0170, .026, .071), (.153, .0148, .050, .071), (.194, .0140, .057, .071)], .056, .0010, .0045)
     up.mesh(M, g)
     lo.mesh(M, dk)
-    engraved = lambda d, t, x, y, h: d.text(t, x, y, h, 0, "cut")
+    engraved = lambda d, t, x, y, h: d.text(t, x, y, h, 0, "decal" if S.name else "cut")
     k = dict(th=.0040)
     flank(M, S, up, .058, .194, .0730, .1110, "panel", side=1, **k, top=[(.058, .1030), (.076, .1110), (.158, .1110), (.194, .1030)], bot=[(.058, .0800), (.080, .0730), (.194, .0730)], front=[(.0730, .180), (.0880, .194), (.1110, .194)], back=[(.0730, .070), (.0860, .058), (.1110, .062)],
           art=lambda d: (S.art(line=.0042, bolts=.0018, cuts=[[(-1, .22), (-.10, .22), (.06, -.12), (1, -.12)]], accent=((-.62, -1), (-.62, 1), .0022))(d), engraved(d, S.words[0], .22 * d.w, .16 * d.t, .0044), engraved(d, "NR 0417-9A", .22 * d.w, -.26 * d.t, .0036), d.scuffs(2, (.006, .020))))
