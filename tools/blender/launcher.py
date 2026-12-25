@@ -4366,7 +4366,7 @@ def inside(d, s, cx, cy, h):
     return best[1]
 
 
-def build_gun(name, make, bones, S=None, **colours):
+def build_gun(name, make, bones, S=None, power=2.6, **colours):
     """make(M, S, glasses) adds the parts; bones: [(name, parent, head (f, z) or (x, f, z), tail), ...]."""
     global STYLE
     S = STYLE = S or globals().get("MAKER") or Maker()
@@ -4410,7 +4410,7 @@ def build_gun(name, make, bones, S=None, **colours):
     for o in every:
         o.data.transform(Matrix.Scale(ZOOM, 4))
         o.data.update()
-    return dict(rig=rig, sets=sets, ready=ready, mats=mats, power={k: 2.6 for k in sets}, parts=every, detail=[], shrink=1 / ZOOM)
+    return dict(rig=rig, sets=sets, ready=ready, mats=mats, power={k: power for k in sets}, parts=every, detail=[], shrink=1 / ZOOM)
 
 
 def flank(M, S, d, f0, f1, z0, z1, role, art=None, top=None, bot=None, front=None, back=None, **k):
@@ -4823,7 +4823,7 @@ LAUNCHER_BONES = [("gun", None, (0, 0), (.10, 0)), ("rocket_1", "gun", (-.370, U
 
 
 def build_launcher():
-    return build_gun("Launcher", launcher, LAUNCHER_BONES, paint=((.080, .084, .094), (.054, .057, .066)), second=((.56, .160, .016), (.40, .105, .011)), glow=(.95, .34, .04), accent=((.60, .185, .018), (.44, .125, .012)), mark=(.68, .66, .60), mark2=(.05, .05, .055), wear=.004, steel=((.042, .044, .050), (.092, .095, .104)))
+    return build_gun("Launcher", launcher, LAUNCHER_BONES, paint=((.080, .084, .094), (.054, .057, .066)), second=((.56, .160, .016), (.40, .105, .011)), glow=(.95, .34, .04), accent=((.60, .185, .018), (.44, .125, .012)), mark=(.68, .66, .60), mark2=(.05, .05, .055), wear=.004, steel=((.042, .044, .050), (.092, .095, .104)), power=1.6)
 
 
 if __name__ == "__main__":

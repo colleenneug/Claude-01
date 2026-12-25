@@ -121,7 +121,7 @@ GRENADE_BONES = [("gun", None, (0, 0), (.10, 0)), ("cylinder", "gun", (CB, AXIS)
 
 
 def build_grenade_launcher():
-    return build_gun("Grenade Launcher", grenade_launcher, GRENADE_BONES, paint=((.080, .085, .096), (.054, .058, .067)), second=((.72, .45, .025), (.55, .33, .016)), accent=((.74, .47, .025), (.56, .34, .016)), glow=(.55, .85, .05), mark=(.68, .66, .60), mark2=(.05, .05, .055), wear=.0, steel=((.044, .047, .054), (.098, .102, .113)))
+    return build_gun("Grenade Launcher", grenade_launcher, GRENADE_BONES, paint=((.080, .085, .096), (.054, .058, .067)), second=((.72, .45, .025), (.55, .33, .016)), accent=((.74, .47, .025), (.56, .34, .016)), glow=(.55, .85, .05), mark=(.68, .66, .60), mark2=(.05, .05, .055), wear=.0, steel=((.044, .047, .054), (.098, .102, .113)), power=0.9)
 
 
 if __name__ == "__main__":

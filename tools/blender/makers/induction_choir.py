@@ -4895,7 +4895,7 @@ def inside(d, s, cx, cy, h):
     return best[1]
 
 
-def build_gun(name, make, bones, S=None, **colours):
+def build_gun(name, make, bones, S=None, power=2.6, **colours):
     """make(M, S, glasses) adds the parts; bones: [(name, parent, head (f, z) or (x, f, z), tail), ...]."""
     global STYLE
     S = STYLE = S or globals().get("MAKER") or Maker()
@@ -4939,7 +4939,7 @@ def build_gun(name, make, bones, S=None, **colours):
     for o in every:
         o.data.transform(Matrix.Scale(ZOOM, 4))
         o.data.update()
-    return dict(rig=rig, sets=sets, ready=ready, mats=mats, power={k: 2.6 for k in sets}, parts=every, detail=[], shrink=1 / ZOOM)
+    return dict(rig=rig, sets=sets, ready=ready, mats=mats, power={k: power for k in sets}, parts=every, detail=[], shrink=1 / ZOOM)
 
 
 def flank(M, S, d, f0, f1, z0, z1, role, art=None, top=None, bot=None, front=None, back=None, **k):
@@ -6209,7 +6209,7 @@ INDUCTION_BONES = [("gun", None, (0, 0), (.10, 0)), ("mag", "gun", (.099, .034),
 
 
 def build_induction():
-    return build_gun("Induction", induction, INDUCTION_BONES, paint=((.075, .080, .092), (.048, .052, .061)), brass=((.30, .105, .045), (.56, .225, .105), (.92, .52, .33)), glow=(.10, .62, .95), mark=(.62, .61, .56), accent=((.45, .17, .07), (.32, .12, .05)), steel=((.040, .043, .050), (.090, .095, .106)))
+    return build_gun("Induction", induction, INDUCTION_BONES, paint=((.075, .080, .092), (.048, .052, .061)), brass=((.30, .105, .045), (.56, .225, .105), (.92, .52, .33)), glow=(.10, .62, .95), mark=(.62, .61, .56), accent=((.45, .17, .07), (.32, .12, .05)), steel=((.040, .043, .050), (.090, .095, .106)), power=1.1)
 
 
 if __name__ == "__main__":
