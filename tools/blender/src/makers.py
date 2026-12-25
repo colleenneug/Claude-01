@@ -153,7 +153,7 @@ class CradleWorks(Maker):
                         u, v = sorted((g(0, .45), g(.55, 1)))
                         P = [(a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q + g(-.0007, .0007)) for q in np.linspace(u, v, 7)]
                         sd = np.clip(.0026 - d.rim, 0, 1).max()
-                        d.weld([(x, y) for x, y in P], .0017, .8) if sd < 1 else None
+                        d.weld([(x, y) for x, y in P], .0013, .0022) if sd < 1 else None
                 for _ in range(int(1 + d.w * 18)):                                                          # a patch over an old hole
                     if g(0, 1) < .42:
                         cx, cy, w, h = g(-.7, .7) * W, g(-.5, .5) * H, g(.010, .020), g(.008, .014)
@@ -222,7 +222,7 @@ class CradleWorks(Maker):
         r = D.get("roof")
         r = d if r is None or r.bend else r
         a0, a1 = d.f0 + d.L * .10, r.f0 + r.L * (.72 if r is not d else .92)                                   # wiring that never got a cover
-        for i, (m, sag) in enumerate((("hose", .010), (S.mat("steel"), .004), ("rubber", .016))):
+        for i, (m, sag) in enumerate((("hose", .008), (S.mat("steel"), .003), ("rubber", .006))):
             za, zb = around(d, a0 + i * .010, 128 - i * 10, .001), around(r, a1 - i * .012, 100 - i * 6, .001)
             mid = [around(d, a0 + (d.f0 + d.L - a0) * q, 118 - i * 9, .0076 + .0024 * i) - Z_ * sag * math.sin(math.pi * q) for q in (.18, .5, .85)]
             tube(M, [za, *mid, zb + X_ * .006, zb], .0016 + .0003 * i, m, GB, 8, 40)
@@ -438,9 +438,22 @@ class Vesper(Maker):
                          colours=dict(paint=((.018, .019, .022), (.011, .012, .014)), second=teal, accent=((.060, .064, .074), (.046, .049, .057)), mark=(.030, .56, .54), glow=(.05, .95, .80), primer=(.05, .05, .055), wear=-.085, grime=.25, matte=.24, streak=(0.0, (.1, .1, .1)),
                                       steel=((.032, .034, .039), (.062, .065, .074)), dark=((.012, .013, .015), (.026, .028, .032)), third=((.014, .015, .017), (.009, .010, .011)), brass=((.020, .300, .300), (.040, .480, .470), (.42, .82, .80)), chip=((.04, .04, .045), (.11, .11, .12))))
         self.warp = lambda p: vec(p[0] * .82, p[1], p[2])
-        self.ink = dict(stripes=self.line_of, dents=lambda *a, **k: None, scrapes=lambda *a, **k: None, scuffs=lambda plain, d, n, *a, **k: plain(d, max(1, n // 4), *a, **k))
+        self.ink = dict(text=self.lettering, vents=lambda plain, d, *a, **k: None if getattr(d, "windows", None) else plain(d, *a, **k), stripes=self.line_of, dents=lambda *a, **k: None, scrapes=lambda *a, **k: None, scuffs=lambda plain, d, n, *a, **k: plain(d, max(1, n // 4), *a, **k))
         self.parts = dict(brake=self.needle, prongs=self.needle, tank_brake=self.long_needle, holo=self.frame, red_dot=self.frame, rail=self.low_rail)
         self.extras = self.fit
+
+    def lettering(self, plain, d, s, cx, cy, h, *a, **k):
+        """A window that would cut through the words is never opened."""
+        near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0012), np.abs(d.y - cy) - (h * .5 + .0012))
+        if (k.get("name") or (a[1] if len(a) > 1 else "decal")) == "decal":
+            d.clear("decal", near)
+        for q in getattr(d, "windows", ()):
+            if (np.maximum(near, q) < .0010).any():
+                shut = q < .0024
+                d.h[shut] = d.solid[0][shut]
+                for k_ in d.m:
+                    d.m[k_] = np.where(shut, d.solid[1].get(k_, 0), d.m[k_]).astype(np.float32)
+        plain(d, s, cx, cy, h, *a, **k)
 
     def line_of(self, plain, d, sd, pitch, *a, **k):
         d.paint("decal", np.maximum(np.abs(sd + .0022) - .0005, sd))
@@ -460,6 +473,7 @@ class Vesper(Maker):
                 d.paint("decal", np.abs(d.rim - .0030) - .00032)
             if d.w > .070 and d.t > .024 and not k.get("solid"):                                             # weight cut out of the shell: a row of raked windows
                 n = int(d.w / .030)
+                d.solid, d.windows = (d.h.copy(), {k_: np.copy(m_) for k_, m_ in d.m.items()}), []
                 for a in range(n):
                     cx = (a - (n - 1) / 2) * d.w * .80 / n
                     q = np.maximum(d.box(cx + d.y * .55, d.t * -.02, d.w * .80 / n * .56, d.t * .30, 0, .0022), .0062 - d.rim)
@@ -467,6 +481,7 @@ class Vesper(Maker):
                     d.sink(q, .0028, .0010)
                     d.paint("cut", q + .0003, 1.0)
                     d.paint("decal", np.abs(q - .0009) - .00030, .9)
+                    d.windows.append(q)
             elif bolts != 0:
                 d.bolts(.0060, self.bolt)
         return fn

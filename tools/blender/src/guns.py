@@ -299,6 +299,7 @@ def counter(M, S, d, t, v, w=.034, h=.017, txt="36", side=1, bone=GB, x=0.0):
     """Ammunition counter: a hooded glass set into the flank."""
     s = SideOf(d, x)
     p, ex, ey, n = on(s, v, -t, 0)
+    p = p + n * max(0, .0036 * (S.th - 1.10))                                  # thick panels: lift the glass clear of them
     box(M, (p + n * .0022, ex, ey, n), (w * 1.24, h * 1.42, .0062), S.mat("dark"), bone, .0016, 2, mirror="R" if side < 0 else False)
     plate(M, Flat((p + n * .0050, ex, ey, n)), (-h / 2, h / 2), (-w / 2, w / 2), .0002, .0010, S.mat("dark"), bone, bev=.0005, step=.012, lip=.001, mirror="R" if side < 0 else False,
           art=digits(txt, h * .62, extra=lambda q: [q.paint("glow", q.box(q.w * (-.40 + .072 * i), -q.t * .40, q.w * .045, q.t * .07), 1.0 if i < 9 else .25) for i in range(12)]))
@@ -474,7 +475,7 @@ def build_gun(name, make, bones, S=None, **colours):
     for o in every:
         o.data.transform(Matrix.Scale(ZOOM, 4))
         o.data.update()
-    return dict(rig=rig, sets=sets, ready=ready, mats=mats, parts=every, detail=[], shrink=1 / ZOOM)
+    return dict(rig=rig, sets=sets, ready=ready, mats=mats, power={k: 2.6 for k in sets}, parts=every, detail=[], shrink=1 / ZOOM)
 
 
 def flank(M, S, d, f0, f1, z0, z1, role, art=None, top=None, bot=None, front=None, back=None, **k):
