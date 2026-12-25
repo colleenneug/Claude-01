@@ -40,10 +40,10 @@ class Person:
         move = vec(0, .034, 0)                                          # ankles where the shared boots expect them
         self.P, self.hairline, self.J = self.P + move, self.hairline + move, {n: q + move for n, q in self.J.items()}
         self.eyes[:, 1] += .034
-        self.close_lips()
+        self.shape_lips(*self.close_lips())
 
-    def close_lips(self, left=.0007):
-        """Bring the lips together at rest, leaving only a fine line. The jaw bone still opens the mouth."""
+    def close_lips(self, left=0.0):
+        """Bring the lips together at rest. The jaw bone still opens the mouth."""
         u = self.tex[self.corner].mean(1)
         inside = (u[:, 0] > .75) & (u[:, 1] < .14) & (self.P[self.F].mean(1)[:, 2] > 1.44)
         rim = np.array(sorted(set(self.F[inside].ravel()) & set(self.F[~inside].ravel())))
@@ -61,6 +61,49 @@ class Person:
         d = z - m
         fall = lambda far: 1 - smooth(.003, far, np.abs(d) - gap / 2)
         self.P[:, 2] = z - np.where(d > 0, .40 * gap * fall(.016), -.60 * gap * fall(.030))
+        mid = np.where(q[:, 2] > mid, mid + .60 * np.maximum(hi - lo - left, 0) * .5 - .40 * np.maximum(hi - lo - left, 0) * .5, mid + .10 * np.maximum(hi - lo - left, 0))
+        return q[:, 0], q[:, 1], mid
+
+    def shape_lips(self, rx, ry, rz):
+        """Lips at rest: they press together right behind the front, meet in a soft wave, dip in the middle of the upper edge and thin out into the corners."""
+        x, y, z = self.P.T.copy()
+        cx, cy, cz = self.C.T * 1000                                     # the average face, in millimetres: tells which part of the mouth a point is
+        a = np.abs(cx)
+        order = np.argsort(rx)
+        wide = np.ptp(rx) / 2
+        bins = np.linspace(rx.min(), rx.max(), 13)
+        soft = lambda v: np.interp(x, bins, np.array([np.median(v[np.argsort(np.abs(rx - b))[:4]]) for b in bins]))
+        m, back = soft(rz), soft(ry)                                     # height of the line between the lips, and how deep it lies
+        seam = np.interp(a, (0, 15, 20, 26), (1664.1, 1664.0, 1663.3, 1662.4))
+        top = np.interp(a, (0, 5, 8.3, 11.3, 14.8, 17.7, 20.7, 23.2, 25.5, 40), (1670.9, 1671.7, 1671.4, 1670.8, 1669.8, 1668.6, 1667.0, 1665.4, 1663.9, 1663.0))
+        low = np.interp(a, (0, 7, 14.4, 19.4, 23.5, 25.5, 40), (1653.0, 1653.0, 1654.4, 1655.8, 1657.9, 1660.5, 1661.0))
+        area = (a < 40) & (cy < -140) & (cz > 1630) & (cz < 1695)
+        front = area & (y < back + .0004)
+        up, dn = z > m + 1e-5, z < m - 1e-5
+        lip = front & (cz < top + 1) & (cz > low - 1) & (a < 25)
+        k = np.flatnonzero(lip & dn)
+        fore = np.interp(np.abs(x), np.linspace(0, wide, 9), [y[k][np.argsort(np.abs(np.abs(x[k]) - b))[:14]].min() for b in np.linspace(0, wide, 9)])      # front of the lower lip
+        meet = np.minimum(fore + .0011 + .0012 * smooth(.75, 1, np.abs(x) / wide), back)
+        run = np.where(up, .0042, .0018) * np.clip((back - fore) / .006, .25, 1)
+        near = front & (np.abs(z - m) < .0065) & (a < 26)
+        z = np.where(near, m + (z - m) * smooth(0, 1, (meet - y) / run), z)
+        # the line between the lips, as a wave that turns up a little in the corners
+        q = np.abs(x) / wide
+        wave = -.0010 * np.exp(-(q / .17) ** 2) + .0005 * np.exp(-((q - .40) / .18) ** 2) + .0006 * smooth(.78, 1.02, q) * smooth(1.5, 1.05, q)
+        z = z + wave * area * (1 - smooth(.002, .010, np.abs(z - m)))
+        # upper edge: two peaks with a dip between them, falling away to the corners; lower edge: slimmer at the sides
+        u, v = (cz - seam) / np.maximum(top - seam, .8), (seam - cz) / np.maximum(seam - low, .8)
+        g = area * smooth(.15, 1, u) * smooth(3.0, 1.1, u)
+        z = z + g * (-.0009 * np.exp(-(cx / 2.8) ** 2) + .0008 * np.exp(-((a - 6.0) / 3.2) ** 2) - .0011 * np.exp(-((a - 16.5) / 5.0) ** 2))
+        g = area * smooth(.15, 1, v) * smooth(2.4, 1.1, v)
+        z = z + g * (.0013 * np.exp(-((a - 18.0) / 5.5) ** 2) - .0004 * np.exp(-(a / 6.0) ** 2))
+        # lower lip rests a little further back; the corners sink in
+        y = y + .0009 * area * np.exp(-((v - .55) / .55) ** 2) * smooth(26, 14, a)
+        y = y + .0013 * area * np.exp(-((a - 25.0) / 3.6) ** 2 - ((cz - 1662.5) / 4.0) ** 2) * (cy < -148)
+        # groove from nose to lip
+        g = area * smooth(1.0, 1.5, u) * smooth(3.4, 2.0, u)
+        y = y + g * (.0006 * np.exp(-(cx / 2.4) ** 2) - .0004 * np.exp(-((a - 5.4) / 2.2) ** 2))
+        self.P = np.stack([x, y, z], 1)
 
     def weight(self, *names):
         """How much of every point belongs to these bones."""
@@ -251,9 +294,12 @@ def paint_face(F, lips, spec):
         col = mixc(col, v * s["veins"] * .20 * (f.blob(5.6, 3.4, 1.5, 2.2) + f.blob(3.3, 1.0, 1.6, .5) + .4 * np.clip((-11 - f.z) / 2, 0, 1)), tone * (.72, .86, 1.02))
     # ---- lips
     lc = np.array(s["lip"])
-    lz = np.clip(np.abs(n2 - .5) * 3, 0, 1)
-    col = mixc(col, lip * s.get("lips", .60), lc * (.86 + .3 * n1[..., None]))
-    col = mixc(col, lip * np.exp(-(((f.z + 6.25) / .16) ** 2)) * .45, lc * .45)
+    mx = np.interp(f.a, (0, 1.5, 2.0, 2.6), (-6.09, -6.10, -6.17, -6.26))                    # where the lips meet
+    ut, lt = np.interp(f.a, (0, .5, 1.1, 1.8, 2.3, 2.6), (.68, .77, .69, .50, .28, .10)), np.interp(f.a, (0, .7, 1.4, 1.9, 2.35, 2.6), (1.11, 1.11, .96, .80, .52, .15))
+    deep = np.clip(np.where(f.z > mx, 1 - (f.z - mx) / ut, 1 - (mx - f.z) / lt), 0, 1)       # 0 at the outer edge of a lip, 1 where they meet
+    upper = smooth(-.05, .05, f.z - mx)
+    lip = lip * smooth(0, .10 + .22 * (1 - upper), deep + .10 * (n1 - .5) + .05) * smooth(2.62, 2.15, f.a)                    # the edge melts into the skin, most of all below and in the corners
+    col = mixc(col, lip * s.get("lips", .60) * (.68 + .46 * deep) * (.92 + .20 * upper), lc * ((.86 + .3 * n1) * (1.10 - .17 * upper) * (1.06 - .26 * deep))[..., None] * (1.08, .98, .96))
     # ---- brown marks
     if s["freckles"]:
         k = np.clip((.30 - cell) * 6, 0, 1) * np.clip((n1 - .42) * 6, 0, 1) * (f.blob(3.2, -1.8, 4.0, 2.4) + .35 * face)
@@ -384,9 +430,12 @@ def paint_face(F, lips, spec):
         d = d * (1 - .75 * f.blob(3.1, .1, 1.7, 1.0)) * (1 - .55 * lip)
         col = mixc(col, np.clip(d, 0, 1) * s["ash"], s.get("ash_colour", (.330, .310, .285)))
     # the wet inner edge of the lips lies in shade: no hard glint there
-    seam = lip * np.exp(-(((f.z + 6.42) / .24) ** 2))
-    shut = np.clip((.80 - F["shade"][..., 0]) / .45, 0, 1) * smooth(3.4, 2.9, f.a) * smooth(1.5, 1.0, np.abs(f.z + 6.4)) * face     # where the lips meet
-    col = mixc(col, shut * .93, lc * .05)
+    seam = lip * smooth(.70, .95, deep)
+    line = smooth(2.75, 2.1, f.a) * face
+    shut = np.clip((.80 - F["shade"][..., 0]) / .45, 0, 1) * smooth(.55, .25, np.abs(f.z - mx)) * line              # where the lips meet: deep red, never black
+    col = mixc(col, shut * .80, lc * .20)
+    col = mixc(col, np.exp(-(((f.z - mx) / .09) ** 2)) * line * .50, lc * .30)
+    col = mixc(col, .22 * np.exp(-((f.a - 2.62) / .20) ** 2 - ((f.z - mx) / .16) ** 2) * face, tone * (.50, .36, .32))      # shade in the corners
     rough = .47 + .30 * seam + .10 * (n1 - .5) - .09 * f.blob(0, -1.5, 1.6, 3.0) - .06 * f.blob(0, 4.5, 3.4, 2.2) - .08 * lip - .05 * s["shine"] + .10 * brow + .20 * (n2 - .5) + .16 * np.clip((.34 - pore) / .34, 0, 1) * (1 - lip)
     rough = rough + .06 * jaw * min(1, s["stubble"])
     rough = rough + (.98 - rough) * np.maximum(scalp * min(1, s["scalp"] * 1.5), shut)     # skin under hair is matt
