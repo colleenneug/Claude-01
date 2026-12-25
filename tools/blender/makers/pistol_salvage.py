@@ -6102,7 +6102,7 @@ def pistol(M, S, glasses):
     sl.mesh(M, g, SL)
     k = dict(th=.0036, bone=SL)
     flank(M, S, sl, .064, .170, .0545, .0810, "panel", **k, top=[(.064, .0745), (.082, .0745), (.092, .0810), (.152, .0810), (.170, .0770)], bot=[(.064, .0600), (.076, .0545), (.170, .0545)], front=[(.0545, .170), (.0680, .170), (.0810, .160)], back=[(.0545, .074), (.0810, .066)],
-          art=lambda d: (S.art(line=.0040, bolts=.0018, cuts=[[(-.96 * d.side, -.10), (-.30 * d.side, -.10), (-.16 * d.side, .26), (.36 * d.side, .26)]], accent=((.44 * d.side, -1), (.60 * d.side, 1), .0024))(d), d.text(S.words[0], -.13 * d.w * d.side, -.17 * d.t, .0030), d.text("02", -.62 * d.side * d.w / 2, .34 * d.t / 2, .0062), d.scuffs(3, (.006, .020))))
+          art=lambda d: (S.art(line=.0040, bolts=.0018, cuts=[[(-.96 * d.side, -.10), (-.30 * d.side, -.10), (-.16 * d.side, .26), (.36 * d.side, .26)]], accent=((.44 * d.side, -1), (.60 * d.side, 1), .0024))(d), d.text(S.words[0], (.05 if len(S.words[0]) > 9 else -.13) * d.w * d.side, -.17 * d.t, .0030), d.text("02", -.62 * d.side * d.w / 2, .34 * d.t / 2, .0062), d.scuffs(3, (.006, .020))))
     flank(M, S, sl, -.052, .016, .0545, .0810, "gun", **k, top=[(-.052, .0760), (-.044, .0810), (.004, .0810), (.016, .0740)], bot=[(-.052, .0545), (.016, .0545)], art=lambda d: (S.art(line=0, bolts=0)(d), [d.groove(np.abs(d.x + .30 * d.y * d.side - .16 * d.w * d.side - i * .0060) + 1 * (d.rim < .0035), .0024, .0016) for i in range(-3, 4)], d.scuffs(2, (.006, .018))))
     flank(M, S, sl, .018, .062, .0545, .0805, "gun", side=1, th=.0026, bone=SL, art=lambda d: (S.art(line=.0034, bolts=0)(d), d.text(".50 KC", 0, 0, .0056), d.scuffs(2, (.006, .018))))
     def well(q):

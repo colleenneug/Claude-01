@@ -123,6 +123,7 @@ def long_braid(L, s):
     G, n = hair_tied(L, s, (0, 8.9, -1.0), volume=.0046, loose=.035, wisps=9, over=True)
     path = [G - n * .004, G + vec(0, .022, -.012), G + vec(.002, .042, -.060), G + vec(-.002, .052, -.130), G + vec(.002, .056, -.210), G + vec(0, .052, -.290)]
     hair_braid(L, path, .0170, 7.5, out=(0, 1, .1), bone=FALL)
+    hair_wrap(L, G + n * .012 + vec(0, 0, -.004), n + vec(0, 0, -.35), .0130)
 
 
 def cornrows(L, s):

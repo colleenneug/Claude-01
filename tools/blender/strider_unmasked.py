@@ -4896,7 +4896,7 @@ def hair_tied(L, s, to=(0, 9.5, 2.0), gap=.0078, volume=.0050, wide=.0165, seed=
         x = c[0]
         pts, ns = L.grow(p, vec(.25 * np.sign(x), -.25, -.6), g.uniform(.03, .065), 6, lambda t: .002 + .006 * t, lambda q, t, x=x: vec(.12 * np.sign(x), .15, -1), fall=.3, stiff=.6, hug=.3)
         L.card(pts, ns, .0075, .0035, 7, soft=.8)
-    log("tied hair: %d locks" % len(R))
+    log("tied hair: %d locks, gathered at %s" % (len(R), np.round(G, 3)))
     return G, gn
 
 
@@ -4963,6 +4963,19 @@ def hair_braid(L, path, r=.017, turns=5.5, seed=6, bone="DEF-spine.006", out=(0,
         pts = [e + q * tail * t + d * tail * .1 * t + o * .0035 * math.sin(t * 2) for t in np.linspace(-.1, 1, 6)]
         L.card(pts, [o] * 6, .012, .009, int(g.choice((3, 4, 5, 6))), arch=.15, soft=.4, bone=bone)
     return e, d
+
+
+def hair_wrap(L, c, d, r=.010, seed=5, bone="DEF-spine.006", rows=4, step=.0034):
+    """A lock wound round the start of a tail or plait, where it leaves the head. c: where, d: the way the tail goes."""
+    g = np.random.default_rng(seed)
+    d = unit(vec(*d))
+    a = unit(np.cross(d, vec(1, .1, .02)))
+    b = np.cross(d, a)
+    for i in range(rows * 3):
+        t0, o = i * 2.2 + g.uniform(0, .4), (i // 3 - (rows - 1) / 2) * step
+        ns = [a * math.cos(t0 + t) + b * math.sin(t0 + t) for t in np.linspace(0, 2.7, 9)]
+        pts = [vec(*c) + d * (o + .0012 * math.sin(k * .7 + i)) + n * r * g.uniform(.98, 1.03) for k, n in enumerate(ns)]
+        L.card(pts, ns, step * 2.4, step * 2.2, int(g.choice((1, 2, 3))), arch=.14, soft=.6, bone=bone, v0=.15, v1=.80)
 
 
 def hair_crop(L, s, ln=.012, gap=.0062, seed=3, stand=.9, wide=.0085, curl=.6, top=1.5, only=None):
