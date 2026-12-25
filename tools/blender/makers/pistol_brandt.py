@@ -4026,7 +4026,7 @@ class Maker:
         if pts is None or self.edge == "jog" or len(pts) < 3:
             return pts
         if self.edge == "plain":
-            return [pts[0], pts[-1]] if abs(pts[0][1] - pts[-1][1]) < .012 else pts
+            return [pts[0], pts[-1]] if abs(pts[0][1] - pts[-1][1]) < .012 and max(abs(p[1] - pts[0][1]) for p in pts) < .022 else pts
         x, y = np.array([p[0] for p in pts]), np.array([p[1] for p in pts])
         q = np.linspace(0, 1, 15)
         if self.edge == "round":
@@ -4319,10 +4319,25 @@ def loose(d, q, draw, gap=False):
     return d
 
 
+def make_room(d, area):
+    """Close every window and take away every loose piece that reaches into area (< 0), for a dial or an emblem."""
+    bits = getattr(d, "loose", [])
+    for q, was_h, was_m in [(q, h0, m0) for q, gap, h0, m0 in reversed(bits)] + [(q - .0006, *d.solid) for q in getattr(d, "windows", ())]:
+        if (np.maximum(area, q) < .0010).any():
+            gone = q < .0018
+            d.h[gone] = was_h[gone]
+            for k in d.m:
+                d.m[k] = np.where(gone, was_m.get(k, 0), d.m[k]).astype(np.float32)
+    d.loose = [b for b in bits if not (np.maximum(area, b[0]) < .0010).any()]
+    d.windows = [q for q in getattr(d, "windows", ()) if not (np.maximum(area, q - .0006) < .0010).any()]
+
+
 def clear_words(d, s, cx, cy, h):
     """Take away every loose piece that lettering s would run into."""
     near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0006), np.abs(d.y - cy) - (h * .5 + .0006))
-    for q, gap, h0, m0 in reversed(getattr(d, "loose", [])):
+    bits = getattr(d, "loose", [])
+    for n in reversed(range(len(bits))):
+        q, gap, h0, m0 = bits[n]
         if (np.maximum(near, q) < 0).any():
             gone = q < .0018
             if gap:                                                              # a line opens for the word; short ends left over go too
@@ -4332,6 +4347,17 @@ def clear_words(d, s, cx, cy, h):
             d.h[gone] = h0[gone]
             for k in d.m:
                 d.m[k] = np.where(gone, m0.get(k, 0), d.m[k]).astype(np.float32)
+            bits[n] = (np.where(gone, 1.0, q), gap, h0, m0)                      # gone once is gone: never wipe it again
+
+
+def inside(d, s, cx, cy, h):
+    """Nudge a line of lettering up or down until it stands clear of the worn rim."""
+    for k in range(11):
+        for y in (cy - .0008 * k, cy + .0008 * k):
+            box_ = (np.abs(d.x - cx) < len(s) * h * .40) & (np.abs(d.y - y) < h * .5)
+            if box_.any() and d.rim[box_].min() > .0052:
+                return y
+    return cy
 
 
 def build_gun(name, make, bones, S=None, **colours):
@@ -4343,7 +4369,7 @@ def build_gun(name, make, bones, S=None, **colours):
     for stroke, own in S.ink.items():
         setattr(Canvas, stroke, lambda d, *a, _own=own, _plain=getattr(Canvas, stroke), **k: (_own(_plain, d, *a, **k), d)[1])
     write = Canvas.text                                                        # bolts and trim lines keep off the words
-    Canvas.text = lambda d, s, cx, cy, h, rot=0.0, name="decal", *a, **k: (name == "decal" and clear_words(d, s, cx, cy, h), write(d, s, cx, cy, h, rot, name, *a, **k), d)[2]
+    Canvas.text = lambda d, s, cx, cy, h, rot=0.0, name="decal", *a, **k: ([(clear_words(d, s, cx, y, h) if name == "decal" else None, write(d, s, cx, y, h, rot, name, *a, **k)) for y in (inside(d, s, cx, cy, h) if S.name and name == "decal" and not rot else cy,)], d)[1]
     Canvas.bolts = lambda d, inset=.011, r=.0036, turn=24: ([loose(d, d.disc(x, y, r * 1.45), lambda: d.bolt(x, y, r)) for x, y in d.corners(inset, turn)], d)[1]
     for part, own in S.parts.items():
         globals()[part] = lambda M, S, *a, _own=own, _plain=globals()[part], **k: _own(_plain, M, S, *a, **k)
@@ -4934,7 +4960,6 @@ class Halcyon(Maker):
     def engrave(self, plain, d, s, cx, cy, h, rot=0.0, name="decal", *a, **k):
         if name != "decal":
             return plain(d, s, cx, cy, h, rot, name, *a, **k)
-        s = "HALCYON" if len(s) > 7 and not any(c.isdigit() for c in s) else s
         plain(d, s, cx, cy, min(h, .0056), rot, "trim", .11)
 
     def art(self, line=None, trim=None, bolts=None, cuts=(), slots=(), **k):

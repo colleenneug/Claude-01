@@ -273,7 +273,6 @@ class Halcyon(Maker):
     def engrave(self, plain, d, s, cx, cy, h, rot=0.0, name="decal", *a, **k):
         if name != "decal":
             return plain(d, s, cx, cy, h, rot, name, *a, **k)
-        s = "HALCYON" if len(s) > 7 and not any(c.isdigit() for c in s) else s
         plain(d, s, cx, cy, min(h, .0056), rot, "trim", .11)
 
     def art(self, line=None, trim=None, bolts=None, cuts=(), slots=(), **k):
