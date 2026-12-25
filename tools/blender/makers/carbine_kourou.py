@@ -2819,7 +2819,7 @@ def sole(M, FT, TO, kx=1.0, dx=0.0, tread=.019, ky=1.0, outline=None):
 
 
 # ---------------------------------------------------------------- materials ---
-PALETTE = dict(paint=((.60, .575, .515), (.46, .435, .380)), second=((.030, .085, .160), (.018, .052, .100)), mark=(.055, .058, .065), mark2=(.62, .60, .53), mark3=None,
+PALETTE = dict(paint=((.60, .575, .515), (.46, .435, .380)), second=((.030, .085, .160), (.018, .052, .100)), mark=(.055, .058, .065), mark2=(.62, .60, .53), mark3=None, holds=0.0,
                accent=((.022, .070, .140), (.040, .105, .190)), steel=((.085, .090, .102), (.150, .155, .168)), dark=((.028, .030, .035), (.056, .059, .068)),
                primer=(.070, .060, .052), streak=(.34, (.17, .130, .092)), grime=1.0, dust=.72, aged=(.70, .66, .58), rust=((.150, .048, .014), (.050, .024, .012)), third=None, chip=((.10, .10, .105), (.36, .36, .37)), wear=0.0, burnt=False,
                glow=(.18, .78, 1.0), visor=((.03, .34, .62), (.42, .92, 1.0), (.05, .42, .66)),
@@ -2864,6 +2864,8 @@ def soldier_materials(**colours):
                 # crisp chips in the open field, gathered in patches; scraped lines go to bare metal
                 f = N.add(f, N.mul(N.mul(N.step(.40, .85, N.mx(chip, chip2)), N.step(.47, .60, N.noise(6.5, 4, .6))), .15))
                 f = N.mx(f, N.mul(scuff, N.add(.56, N.mul(fine, .11))))
+            if G["holds"]:                                                  # stencil enamel outlasts the coat under it
+                f = N.sub(f, N.mul(decal, G["holds"]))
             bare = N.step(.590, .608, f)
             prim = N.step(.560, .575, f)
             worn = N.step(.50, .60, f)
@@ -4301,7 +4303,7 @@ def glass_panes(glasses, tint=((.10, .32, .40), .13)):
     return ob
 
 
-HOUSE = dict(dust=0.0, grime=.60, wear=-.022, steel=((.060, .064, .074), (.118, .123, .136)), dark=((.022, .024, .028), (.046, .049, .057)), third=((.030, .031, .034), (.018, .019, .021)))
+HOUSE = dict(holds=.075, dust=0.0, grime=.60, wear=-.022, steel=((.060, .064, .074), (.118, .123, .136)), dark=((.022, .024, .028), (.046, .049, .057)), third=((.030, .031, .034), (.018, .019, .021)))
 
 
 def maker_materials(S, **colours):
@@ -4351,13 +4353,17 @@ def clear_words(d, s, cx, cy, h):
 
 
 def inside(d, s, cx, cy, h):
-    """Nudge a line of lettering up or down until it stands clear of the worn rim."""
+    """Nudge a line of lettering up or down until it stands clear of the worn rim; failing that, take the best place there is."""
+    want, best = getattr(STYLE, "calm", .0052), (-1, cy)
     for k in range(11):
         for y in (cy - .0008 * k, cy + .0008 * k):
             box_ = (np.abs(d.x - cx) < len(s) * h * .40) & (np.abs(d.y - y) < h * .5)
-            if box_.any() and d.rim[box_].min() > .0052:
+            room = d.rim[box_].min() if box_.any() else -1
+            if room > want:
                 return y
-    return cy
+            if room > best[0] + .0004:
+                best = (room, y)
+    return best[1]
 
 
 def build_gun(name, make, bones, S=None, **colours):
@@ -5048,6 +5054,7 @@ class Brandt(Maker):
         super().__init__("Brandt", th=1.75, wide=1.10, edge="big", line=.0064, trim=.0032, bolt=.0040, bev=.0030, bevk=1.5, seg=2, words=("BRANDT", "B 88"),
                          colours=dict(paint=((.150, .014, .011), (.098, .009, .007)), second=((.060, .062, .068), (.040, .042, .047)), accent=((.52, .47, .36), (.40, .36, .27)), mark=(.62, .56, .43), mark2=(.62, .59, .52), glow=(1.0, .155, .020), primer=(.075, .070, .068), wear=-.004,
                                       steel=((.078, .080, .086), (.150, .153, .162)), dark=((.030, .031, .034), (.062, .064, .070)), brass=((.120, .118, .115), (.250, .245, .238), (.52, .51, .49))))
+        self.calm = .0078                                                                                     # its paint wears far in from the edge
         self.warp = self.swell
         self.parts = dict(brake=self.hammer, prongs=self.hammer_p, holo=self.cowl, red_dot=self.cowl, guard=self.thick, panel=painted(2))
         self.extras = self.fit

@@ -427,7 +427,7 @@ def glass_panes(glasses, tint=((.10, .32, .40), .13)):
     return ob
 
 
-HOUSE = dict(dust=0.0, grime=.60, wear=-.022, steel=((.060, .064, .074), (.118, .123, .136)), dark=((.022, .024, .028), (.046, .049, .057)), third=((.030, .031, .034), (.018, .019, .021)))
+HOUSE = dict(holds=.075, dust=0.0, grime=.60, wear=-.022, steel=((.060, .064, .074), (.118, .123, .136)), dark=((.022, .024, .028), (.046, .049, .057)), third=((.030, .031, .034), (.018, .019, .021)))
 
 
 def maker_materials(S, **colours):
@@ -477,13 +477,17 @@ def clear_words(d, s, cx, cy, h):
 
 
 def inside(d, s, cx, cy, h):
-    """Nudge a line of lettering up or down until it stands clear of the worn rim."""
+    """Nudge a line of lettering up or down until it stands clear of the worn rim; failing that, take the best place there is."""
+    want, best = getattr(STYLE, "calm", .0052), (-1, cy)
     for k in range(11):
         for y in (cy - .0008 * k, cy + .0008 * k):
             box_ = (np.abs(d.x - cx) < len(s) * h * .40) & (np.abs(d.y - y) < h * .5)
-            if box_.any() and d.rim[box_].min() > .0052:
+            room = d.rim[box_].min() if box_.any() else -1
+            if room > want:
                 return y
-    return cy
+            if room > best[0] + .0004:
+                best = (room, y)
+    return best[1]
 
 
 def build_gun(name, make, bones, S=None, **colours):

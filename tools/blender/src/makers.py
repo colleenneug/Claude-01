@@ -361,6 +361,7 @@ class Brandt(Maker):
         super().__init__("Brandt", th=1.75, wide=1.10, edge="big", line=.0064, trim=.0032, bolt=.0040, bev=.0030, bevk=1.5, seg=2, words=("BRANDT", "B 88"),
                          colours=dict(paint=((.150, .014, .011), (.098, .009, .007)), second=((.060, .062, .068), (.040, .042, .047)), accent=((.52, .47, .36), (.40, .36, .27)), mark=(.62, .56, .43), mark2=(.62, .59, .52), glow=(1.0, .155, .020), primer=(.075, .070, .068), wear=-.004,
                                       steel=((.078, .080, .086), (.150, .153, .162)), dark=((.030, .031, .034), (.062, .064, .070)), brass=((.120, .118, .115), (.250, .245, .238), (.52, .51, .49))))
+        self.calm = .0078                                                                                     # its paint wears far in from the edge
         self.warp = self.swell
         self.parts = dict(brake=self.hammer, prongs=self.hammer_p, holo=self.cowl, red_dot=self.cowl, guard=self.thick, panel=painted(2))
         self.extras = self.fit
