@@ -792,6 +792,20 @@ class Decoder {
 
 // --- Decode (worker thread) -----------------------------------------------------
 
+Result<render::ImageData> decodeImageFile(std::span<const std::byte> file, const std::filesystem::path& path) {
+  int width = 0, height = 0, channels = 0;
+  stbi_uc* pixels = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(file.data()), static_cast<int>(file.size()),
+                                          &width, &height, &channels, 4);
+  if (pixels == nullptr) {
+    return fail(Errc::InvalidArgument, "image \"{}\" could not be read: {}", path.generic_string(), stbi_failure_reason());
+  }
+  render::ImageData image{.width = static_cast<u32>(width), .height = static_cast<u32>(height)};
+  image.rgba.resize(static_cast<usize>(width) * static_cast<usize>(height) * 4);
+  std::memcpy(image.rgba.data(), pixels, image.rgba.size());
+  stbi_image_free(pixels);
+  return image;
+}
+
 render::ImageData halveImage(const render::ImageData& image) {
   if (image.width <= 1 && image.height <= 1) return image;
   render::ImageData out{.width = std::max(image.width / 2, 1u), .height = std::max(image.height / 2, 1u)};

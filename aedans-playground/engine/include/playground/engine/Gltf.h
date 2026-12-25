@@ -146,6 +146,11 @@ struct GltfOptions {
 // row or column folds into its neighbour). Used for GltfOptions::maxTextureSize.
 [[nodiscard]] render::ImageData halveImage(const render::ImageData& image);
 
+// An image file's bytes (PNG, JPEG, ...: whatever stb_image reads) as RGBA8.
+// Errc::InvalidArgument naming `path` and the reason if it cannot be read.
+// Thread-safe.
+[[nodiscard]] Result<render::ImageData> decodeImageFile(std::span<const std::byte> file, const std::filesystem::path& path);
+
 // A model on the GPU: meshes, textures and materials, owned. Move-only.
 class Model {
  public:

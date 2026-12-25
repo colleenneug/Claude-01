@@ -165,6 +165,17 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
     break;
   }
   erebus::appendSiteMeshes(site, unitBox_, siteMeshes_, terrain_);
+  // The mission's ground texture over its floors (Grounds.h): its own, or
+  // the Cradle's deck plates.
+  if (!desc.skies.empty()) {
+    const std::string groundId = !mission->ground.empty() ? mission->ground : mission->layout == "cradle" ? "deck" : "";
+    if (!groundId.empty()) {
+      auto grounds = std::make_unique<Grounds>(renderer_);
+      if (grounds->lay(groundId, desc.skies.parent_path() / "grounds", site, quality() == Quality::Low ? 1024u : 0u)) {
+        grounds_ = std::move(grounds);
+      }
+    }
+  }
   lamps_ = erebus::sitePointLights(world_->site(), kMaxLamps);
 
   motes_ = particles_.addEmitter(engine::particles::dustMotes(300, 12.0f));
@@ -978,17 +989,23 @@ void MissionScene::extractSite(render::FrameData& frame) const {
   // The site's boxes, but where a prop's 3D model is ready (PropModels.h),
   // the model in place of the boxes that stand for it (they still collide).
   const erebus::Site& site = world_->site();
-  if (props_ == nullptr || site.props.empty() || siteMeshes_.size() != site.parts.size()) {
+  if (grounds_ != nullptr) grounds_->extract(frame);
+  const bool hasProps = props_ != nullptr && !site.props.empty();
+  if ((!hasProps && grounds_ == nullptr) || siteMeshes_.size() != site.parts.size()) {
     frame.meshes.insert(frame.meshes.end(), siteMeshes_.begin(), siteMeshes_.end());
     return;
   }
   std::vector<bool> ready(site.props.size(), false);
-  for (usize i = 0; i < site.props.size(); ++i) ready[i] = props_->get(site.props[i].id) != nullptr;
+  if (hasProps) {
+    for (usize i = 0; i < site.props.size(); ++i) ready[i] = props_->get(site.props[i].id) != nullptr;
+  }
   for (usize i = 0; i < siteMeshes_.size(); ++i) {
     const i32 prop = site.parts[i].prop;
     if (prop >= 0 && ready[static_cast<usize>(prop)]) continue;
+    if (grounds_ != nullptr && grounds_->replaces(i)) continue;  // an arena's terrain, under its ground texture
     frame.meshes.push_back(siteMeshes_[i]);
   }
+  if (!hasProps) return;
   for (usize i = 0; i < site.props.size(); ++i) {
     if (!ready[i]) continue;
     const erebus::SiteProp& p = site.props[i];

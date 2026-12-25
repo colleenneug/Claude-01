@@ -32,6 +32,7 @@
 #include "CharacterModels.h"
 #include "GunModels.h"
 #include "PropModels.h"
+#include "Grounds.h"
 #include "Scene.h"
 #include "Quality.h"
 #include "Figures.h"
@@ -259,6 +260,7 @@ class MissionScene final : public Scene {
   CharacterModels* characters_ = nullptr;
   GunModels* guns_ = nullptr;
   PropModels* props_ = nullptr;
+  std::unique_ptr<Grounds> grounds_;  // the ground texture over the floors, where the mission names one
   std::vector<CharacterRig> operativeRigs_, crewRigs_, hostileRigs_;
   std::vector<f32> operativeSpeed_;
   std::vector<bool> crewAsModel_;

@@ -37,3 +37,9 @@ mission's `sky =` line; space uses `sky_cradle`.
 
 A station part stands in for a prop by naming it (`Part::prop`, set with
 `dressAsProp`): the box still collides, and is drawn only until the model loads.
+
+The ground textures are in `assets/grounds` (app/Grounds.h): `<id>_color`,
+`<id>_normal`, `<id>_mr` (roughness in green, metal in blue) and, for the
+cave, `<id>_glow`. A mission's `ground =` line lays one over its floors,
+repeating at its real size (pad, city, cobbles, snow, sand, clay, cave,
+deck); the Cradle always has its deck plates.
