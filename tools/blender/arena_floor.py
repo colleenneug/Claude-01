@@ -9088,7 +9088,7 @@ def build_arena_floor():
                     paints={"yellow_": ((.52, .33, .045), (.40, .24, .03)), "white_": ((.62, .61, .57), (.50, .49, .45)), "red_": ((.40, .060, .035), (.30, .040, .025)), "sp_": ((.3, .3, .3), (.2, .2, .2))},
                     alien=dict(glow=MAGENTA_, core=(1.0, .62, .86), fire=((.060, .001, .030), MAGENTA_, (1.0, .50, .78)), gem=((.018, .006, .032), (.090, .026, .130), (.400, .170, .500), .18), gemscale=.8, shell=((.019, .017, .032), (.060, .054, .090)), deep=((.0085, .0078, .0128), (.027, .024, .038)), bronze=((.135, .055, .105), (.300, .145, .240)), oil=(.080, .020, .110), scale=.5),
                     glow=MAGENTA_, rock=((.050, .046, .052), (.112, .103, .108), (.023, .021, .026)), strata=.5, dusty=.30, dustcol=(.150, .135, .122), paint=((.075, .150, .105), (.055, .110, .078)))
-    R["power"] = {"arena_metal": 2.8, "arena_pylons": 2.8}                       # bright, but the runes and veins stay readable
+    R["power"] = {"arena_metal": 1.7, "arena_pylons": 1.7, "arena_rock": 3, "arena_wreck": 3}
     return R
 
 
