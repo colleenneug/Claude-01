@@ -4853,6 +4853,8 @@ def build_gun(name, make, bones, S=None, **colours):
     new_scene(name)
     CANVASES.reset()
     CANVASES.res = float(os.environ.get("KIT_RES", globals().get("RES", 3600)))
+    if S.name and ID.startswith("pistol") and "wear" in S.colours:              # small panels: the same knocks would strip them bare
+        S.colours = {**S.colours, "wear": S.colours["wear"] - .030}
     mats = (S.materials or maker_materials)(S, **colours)
     M, glasses = Mesh(), []
     M.fine = 1.0
