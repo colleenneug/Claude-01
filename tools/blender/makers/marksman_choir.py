@@ -5347,6 +5347,7 @@ class CradleWorks(Maker):
         super().__init__("Cradle Works", th=1.05, edge="hand", line=.0050, bolt=.0024, bev=.0017, words=("CRADLE WORKS", "NO 12 OF 12"),
                          colours=dict(paint=((.50, .43, .30), (.36, .30, .21)), second=((.055, .155, .150), (.034, .100, .100)), accent=((.52, .150, .030), (.38, .100, .020)), mark=(.055, .050, .045), mark2=(.62, .60, .53), mark3=(.64, .59, .47), glow=(.95, .46, .09), primer=(.21, .062, .028), wear=-.012, burnt=True, aged=(.62, .55, .42), rust=((.150, .048, .014), (.050, .024, .012)), grime=1.0,
                                       steel=((.070, .062, .056), (.140, .124, .110)), dark=((.030, .027, .025), (.060, .054, .050)), third=((.40, .115, .024), (.27, .075, .017)), brass=((.24, .125, .048), (.46, .280, .115), (.80, .58, .29))))
+        self.calm = .0072
         self.turn = 0
         self.ink = dict(text=self.stencil, scuffs=lambda plain, d, n, *a, **k: plain(d, max(1, n // 5), *a, **k))
         self.parts = dict(brake=self.pipe, grip=self.wrapped, magazine=self.taped, panel=painted(2))
