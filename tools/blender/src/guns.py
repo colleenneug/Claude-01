@@ -299,6 +299,7 @@ def counter(M, S, d, t, v, w=.034, h=.017, txt="36", side=1, bone=GB, x=0.0):
     """Ammunition counter: a hooded glass set into the flank."""
     s = SideOf(d, x)
     p, ex, ey, n = on(s, v, -t, 0)
+    S.screen = True                                                             # nothing may hang in front of it
     p = p + n * max(0, .0036 * (S.th - 1.10))                                  # thick panels: lift the glass clear of them
     box(M, (p + n * .0022, ex, ey, n), (w * 1.24, h * 1.42, .0062), S.mat("dark"), bone, .0016, 2, mirror="R" if side < 0 else False)
     plate(M, Flat((p + n * .0050, ex, ey, n)), (-h / 2, h / 2), (-w / 2, w / 2), .0002, .0010, S.mat("dark"), bone, bev=.0005, step=.012, lip=.001, mirror="R" if side < 0 else False,

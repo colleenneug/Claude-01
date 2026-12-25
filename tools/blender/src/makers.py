@@ -560,9 +560,13 @@ def _notes(plain, d, s, cx, cy, h, rot=0.0, name="decal", *a, **k):
         if name == "decal":
             d.sink(q, .0005, .0004)
             d.paint("cut", q, .8)
-        else:
-            d.paint(name, q, 1.0)
-            d.paint(name, np.hypot(d.x - x, d.y - y - h * .40) - h * .06, .7)
+        else:                                                                                                  # lit: a stem with as many strokes as there are left
+            x, k = cx + (i - (len(s) - 1) / 2) * h * 1.35, int(ch) if ch.isdigit() else 3
+            d.paint(name, d.box(x, cy, h * .085, h * 1.06, 0, h * .04), 1.0)
+            for j in range(k):
+                y = cy + h * (.42 - .84 * (j + .5) / k)
+                sx = 1 if j % 2 else -1
+                d.paint(name, d.box(x + sx * h * .25, y + h * .05, h * .42, h * .080, 24 * sx, h * .035), 1.0)
 
 
 def alien_metal(S, **colours):
@@ -672,7 +676,10 @@ class Salvage(Maker):
                 if e is None:
                     continue
                 lift = .0010 if q in (0, 1) else .0078 + .0034 * math.sin(q * 9 + i * 2.1)
-                P.append(around(e, f, a + 10 * math.sin(q * 5 + i * 1.7), lift))
+                b = a + 10 * math.sin(q * 5 + i * 1.7)
+                if getattr(S, "screen", False) and i in (1, 2):                                                 # one under the display, one over it
+                    b = min(b, 77) if i == 1 else max(b, 97)
+                P.append(around(e, f, b, lift))
             if len(P) > 3:
                 cable(M, P, .0022 + .0007 * (i % 2), "hose", GB, 6, .0030, .6, mirror=True, light=.95 if i == 1 else 0.0)
         for q in (.24, .66):                                                                                    # staples that hold them down
@@ -798,6 +805,7 @@ class Choir(Maker):
                 continue
             for i in range(n):
                 f = e.f0 + e.L * (.10 + .74 * i / max(1, n - 1))
+                f -= .022 if key == "up" and i == 1 and getattr(S, "screen", False) else 0                       # not across the display
                 P = [around(e, f + .030 * q ** 1.3, a, o) for q, a, o in ((0, 14, .0004), (.25, 46, .0052), (.5, 84, .0066), (.75, 124, .0052), (1.0, 156, .0024))]
                 if key == "up":
                     P.append(P[-1] - MUZZLE * .016 + Z_ * .010)
