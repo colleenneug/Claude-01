@@ -5,7 +5,7 @@ ID = "rook"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
-LOOK = dict(tone=(.53, .335, .245), warm=(.42, .125, .095), cool=(.24, .150, .150), age=.50, pores=1.1, hair=(.0150, .0120, .0115), brow=.75, brow_width=.65, brow_arch=1.25, lips=.5, blush=.55, hairline=8.8, peak=1.1)
+LOOK = dict(tone=(.53, .335, .245), warm=(.42, .125, .095), cool=(.24, .150, .150), age=.50, pores=1.1, hair=(.0150, .0120, .0115), brow=.75, brow_width=.65, brow_arch=1.25, lips=0.75, blush=.55, hairline=8.8, peak=1.1)
 IRIS = ((.055, .085, .045), (.27, .33, .16))
 COAT = dict(base=((.0190, .0200, .0270), (.0340, .0355, .0460)), trim=((.034, .021, .040), (.056, .035, .064)), third=((.012, .012, .014), (.022, .022, .026)), band=((.34, .20, .06), (.46, .29, .09)), mark=(.40, .31, .16), thread=(.15, .11, .17), soil=.65, lift=2.0)
 LINING = dict(base=((.070, .018, .040), (.112, .034, .064)), trim=((.040, .012, .026), (.062, .022, .040)), thread=(.42, .30, .14), soil=.35, lift=1.5)

@@ -5,7 +5,7 @@ ID = "bright"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
-LOOK = dict(tone=(.52, .295, .200), age=.24, pores=1.0, freckles=.30, hair=(.150, .080, .034), brow=.75, brow_width=.85, brow_arch=.6, brow_colour=(.085, .046, .022), lips=.6, stubble=0.0, blush=1.2)
+LOOK = dict(tone=(.52, .295, .200), age=.24, pores=1.0, freckles=.30, hair=(.150, .080, .034), brow=.75, brow_width=.85, brow_arch=.6, brow_colour=(.085, .046, .022), lips=.85, stubble=0.0, blush=1.2)
 IRIS = ((.030, .095, .170), (.15, .31, .43))
 SHIRT = dict(base=((.330, .245, .150), (.440, .335, .215)), trim=((.200, .140, .078), (.270, .195, .115)), third=((.016, .016, .018), (.030, .030, .033)), band=((.52, .13, .020), (.64, .19, .035)), mark=(.030, .028, .026), thread=(.46, .38, .27), soil=.45, lift=1.35)
 CUFF, HEM, BELT = .196, .205, 1.040

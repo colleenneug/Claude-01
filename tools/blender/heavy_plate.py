@@ -3826,6 +3826,10 @@ class Person:
         # even the thinnest lip keeps some height, so its skin never folds over itself
         line = m + wave
         thin = .0024 * np.interp(a, (0, 13, 19, 23.5), (1, 1, .5, 0))
+        rolled = smooth(.85, .35, full_up) * area                         # a smile rolls the upper lip under: bring some of it back into view
+        bow = 1 + .16 * np.exp(-((a - 5.5) / 3.0) ** 2) - .10 * np.exp(-(cx / 2.4) ** 2)
+        z = np.where(front & (u > .15) & (a < 23.5), np.maximum(z, line + rolled * bow * thin * 2.1 * np.clip(u - .15, 0, 1.25)), z)
+        y = y - rolled * .0016 * np.exp(-((u - .55) / .45) ** 2) * smooth(24, 12, a) * front
         z = np.where(front & (u > .35) & (a < 23.5), np.maximum(z, line + thin * np.clip(u - .35, 0, 1.4)), z)
         z = np.where(front & (v > .35) & (a < 23.5), np.minimum(z, line - thin * np.clip(v - .35, 0, 1.4)), z)
         # lower lip rests a little further back; the corners sink in
@@ -4821,6 +4825,8 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         h = float(smooth(2.6, 6.4, z)) * float(smooth(5.5, .5, y))
         bk = float(smooth(-3.0, 1.0, y)) * (1 - h)
         ln = (side + (top - side) * h + (back - side) * bk) * g.uniform(.78, 1.18) * (.55 + .45 * min(1, e / 1.2))
+        if e < .35 and c[1] < -5.8 and c[2] < 3.4:                       # no lone tuft in front of the ear
+            continue
         if over_ear(c):
             ln = min(ln, g.uniform(.009, .013))
         sd = 1.0 if x > part + g.normal(0, .5) else -1.0
@@ -6817,8 +6823,13 @@ def spectacles(D, w=.0245, h=.0205, mat="steel", out=.0165, thick=.0013, round_=
         ring.append(ring[0])
         tube(M, ring, thick, mat, H, 6, 40)
         k0 = len(V)
-        V += [tuple(p) for p in ring[:-1]] + [tuple(c + vec(0, -.0012, 0))]
-        F += [[k0 + k, k0 + (k + 1) % 28, k0 + (k + 2) % 28, k0 + 28] for k in range(0, 28, 2)]
+        for s_ in (1.0, .80, .55, .28):                                  # ring within ring, so that the glass is one smooth curve
+            for p in ring[:-1]:
+                px, pz = float(p[0] - c[0]) * s_, float(p[2] - c[2]) * s_
+                V.append(tuple(c + vec(px, 5.0 * (px * sd > 0) * (px * sd) ** 2 * .9 - .0012 * (1 - s_ * s_), pz)))
+        V.append(tuple(c + vec(0, -.0012, 0)))
+        F += [[k0 + r * 28 + k, k0 + r * 28 + (k + 1) % 28, k0 + (r + 1) * 28 + (k + 1) % 28, k0 + (r + 1) * 28 + k] for r in range(3) for k in range(28)]
+        F += [[k0 + 84 + k, k0 + 84 + k + 1, k0 + 84 + (k + 2) % 28, k0 + 112] for k in range(0, 28, 2)]
         ear, pts = ear_spot(P, sd)
         top = pts[pts[:, 2].argmax()]
         hx = c + vec(sd * w * 1.02, .0025, h * .35)
@@ -6833,6 +6844,7 @@ def spectacles(D, w=.0245, h=.0205, mat="steel", out=.0165, thick=.0013, round_=
     tube(M, [vec(a[0] - w * .96, front + .0015, z), vec(0, front - .0030, z + .0030), vec(b[0] + w * .96, front + .0015, z)], thick, mat, H, 6, 9)
     me = bpy.data.meshes.new("Lenses")
     me.from_pydata(V, [], F)
+    me.shade_smooth()
     me.uv_layers.new(name="UVMap")
     ob = bpy.data.objects.new("Lenses", me)
     bpy.context.scene.collection.objects.link(ob)
@@ -6973,7 +6985,10 @@ def peaked_cap(D, mat, band, peak="glossy", gap=.012, badge=None):
             mid = vec(top[0], top[1], p[2] if k == 1 else ring(0, .066, 0)[2] * .5 + ring(180, .066, 0)[2] * .5 + .004)
             r_.append(p if k == 1 else mid + (p - mid) * vec(k, k, k * .7))
         rows.append(r_)
-    c = Lap(Net(rows, ROUND, K.C(0, 0)), .0030)
+    c = Net(rows, ROUND, K.C(0, 0))
+    c.way = 1
+    c.way = 1 if c.N(.5, 90) @ (c.P(.5, 90) - top * vec(1, 1, 0) - c.P(.5, 90) * vec(0, 0, 1)) > 0 else -1      # the crown folds under itself: one outside all the way
+    c = Lap(c, .0032)
     plate(M, c, (0, 1), (-180, 188), 0, .0030, mat, H, bev=.0010, step=.014, lip=.003, h=lambda a, b_: .0022 * math.sin(2 * math.pi * b_ * 5 + 3 * a) * math.sin(math.pi * a), art=lambda d: [d.groove(np.abs(d.y - d.t * (-.5 + .40)), .0009, .0012, .5), d.stitch(np.abs(d.y - d.t * (-.5 + .40) - .004), d.x, pitch=.005, r=.0005)])
     us = np.linspace(-64, 64, 13)
     rows = [[ring(u, .001 - .030 * t ** 1.15 * (1 - .25 * (u / 64) ** 2), .003) + unit(vec(math.sin(rad(u)) * .5, -math.cos(rad(u)), 0)) * (.056 * math.cos(rad(u) * 1.38) ** .6 if abs(u) < 65 else 0) * t for u in us] for t in np.linspace(0, 1, 6)]
@@ -8070,6 +8085,26 @@ def shoulder_cape(D, parts, lens=(.13, .18, .26, .34, .42, .47, .48, .46, .40), 
             w = amp * (math.sin(e * 43 + seed) + .5 * math.sin(e * 83 + 1)) * min(1, d / .18)
             verts[j, i] = L[i] + O[i] * (o_ + .010 + w) + flare * d * d * route.get("flare", 1.0) + vec(0, 0, .010 + z_ + route.get("arch", 0) * math.sin(math.pi * min(1.0, d / .24)))
     proxy = cloth_proxy(parts)
+    if route.get("free"):                                                # a big shoulder plate: the cloth has to begin outside it
+        from mathutils.bvhtree import BVHTree
+        T = BVHTree.FromPolygons([q.co[:] for q in proxy.data.vertices], [f.vertices[:] for f in proxy.data.polygons])
+        side, add = unit(vec(1, 0, .45)), np.zeros((nv, nu))             # seen from the shoulder joint every point has just one way out
+        for j in range(1, nv):
+            for i in range(nu):
+                q = verts[j, i] - SH
+                r = float(np.linalg.norm(q))
+                k = float(smooth(.15, .60, q @ side / r)) * float(smooth(.02, .13, ln[i] * j / (nv - 1)))
+                h = T.ray_cast(Vector(SH + q / r * .30), Vector(-q / r), .30) if k > 0 and r < .30 else (None,)
+                if h[0] is not None:
+                    add[j, i] = max(0.0, .30 - h[3] + .016 - r) * k
+        far = add.copy()
+        for _ in range(26):                                              # and its neighbours come along
+            g = np.pad(add, 1, mode="edge")
+            add = np.maximum((g[:-2, 1:-1] + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:]) / 4, far)
+        add *= smooth(.0, .10, np.array(ln)[None] * np.arange(nv)[:, None] / (nv - 1))
+        q = verts - SH
+        verts = verts + q / np.linalg.norm(q, axis=2, keepdims=True) * add[..., None]
+        log("cape: started up to %.0f mm further out" % (add.max() * 1000))
     pins = np.zeros((nv, nu))
     e, v = np.arange(nu) / (nu - 1), np.arange(nv)[:, None] / (nv - 1)
     pins[:] = .30 * smooth(.62, .40, e)[None] * smooth(.80, .25, v)      # friction of the shoulder holds it from sliding off
@@ -12157,7 +12192,7 @@ def build_heavy_plate():
     kit = settle_kit(D)
     route = dict(raw=[vec(.104, -.130, 1.510), vec(.124, -.100, 1.550), vec(.150, -.056, 1.600), vec(.160, -.006, 1.625), vec(.162, .036, 1.620), vec(.160, .074, 1.600), vec(.154, .110, 1.565), vec(.146, .136, 1.530), vec(.138, .150, 1.500)],
                  out=[vec(.70, -.90, 0), vec(.90, -.55, 0), vec(1, -.25, 0), vec(1, 0, 0), vec(1, .18, 0), vec(.95, .38, 0), vec(.88, .55, 0), vec(.80, .70, 0), vec(.72, .80, 0)],
-                 reach=[.12, .16, .190, .200, .200, .185, .16, .14, .12], slope=[62, 55, 49, 46, 46, 50, 57, 64, 70], x=.19, flare=.25, arch=.050)
+                 reach=[.12, .16, .190, .200, .200, .185, .16, .14, .12], slope=[62, 55, 49, 46, 46, 50, 57, 64, 70], x=.19, flare=.25, arch=.050, free=True)
     shoulder_cape(D, [suit] + kit, lens=(.20, .32, .48, .62, .72, .78, .79, .73, .62), W=.66, seed=8, route=route, tie=.050)
     heavy_gloves(D, D.X)
     heavy_boots(D)

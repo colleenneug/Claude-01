@@ -3826,6 +3826,10 @@ class Person:
         # even the thinnest lip keeps some height, so its skin never folds over itself
         line = m + wave
         thin = .0024 * np.interp(a, (0, 13, 19, 23.5), (1, 1, .5, 0))
+        rolled = smooth(.85, .35, full_up) * area                         # a smile rolls the upper lip under: bring some of it back into view
+        bow = 1 + .16 * np.exp(-((a - 5.5) / 3.0) ** 2) - .10 * np.exp(-(cx / 2.4) ** 2)
+        z = np.where(front & (u > .15) & (a < 23.5), np.maximum(z, line + rolled * bow * thin * 2.1 * np.clip(u - .15, 0, 1.25)), z)
+        y = y - rolled * .0016 * np.exp(-((u - .55) / .45) ** 2) * smooth(24, 12, a) * front
         z = np.where(front & (u > .35) & (a < 23.5), np.maximum(z, line + thin * np.clip(u - .35, 0, 1.4)), z)
         z = np.where(front & (v > .35) & (a < 23.5), np.minimum(z, line - thin * np.clip(v - .35, 0, 1.4)), z)
         # lower lip rests a little further back; the corners sink in
@@ -4821,6 +4825,8 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         h = float(smooth(2.6, 6.4, z)) * float(smooth(5.5, .5, y))
         bk = float(smooth(-3.0, 1.0, y)) * (1 - h)
         ln = (side + (top - side) * h + (back - side) * bk) * g.uniform(.78, 1.18) * (.55 + .45 * min(1, e / 1.2))
+        if e < .35 and c[1] < -5.8 and c[2] < 3.4:                       # no lone tuft in front of the ear
+            continue
         if over_ear(c):
             ln = min(ln, g.uniform(.009, .013))
         sd = 1.0 if x > part + g.normal(0, .5) else -1.0
@@ -6817,8 +6823,13 @@ def spectacles(D, w=.0245, h=.0205, mat="steel", out=.0165, thick=.0013, round_=
         ring.append(ring[0])
         tube(M, ring, thick, mat, H, 6, 40)
         k0 = len(V)
-        V += [tuple(p) for p in ring[:-1]] + [tuple(c + vec(0, -.0012, 0))]
-        F += [[k0 + k, k0 + (k + 1) % 28, k0 + (k + 2) % 28, k0 + 28] for k in range(0, 28, 2)]
+        for s_ in (1.0, .80, .55, .28):                                  # ring within ring, so that the glass is one smooth curve
+            for p in ring[:-1]:
+                px, pz = float(p[0] - c[0]) * s_, float(p[2] - c[2]) * s_
+                V.append(tuple(c + vec(px, 5.0 * (px * sd > 0) * (px * sd) ** 2 * .9 - .0012 * (1 - s_ * s_), pz)))
+        V.append(tuple(c + vec(0, -.0012, 0)))
+        F += [[k0 + r * 28 + k, k0 + r * 28 + (k + 1) % 28, k0 + (r + 1) * 28 + (k + 1) % 28, k0 + (r + 1) * 28 + k] for r in range(3) for k in range(28)]
+        F += [[k0 + 84 + k, k0 + 84 + k + 1, k0 + 84 + (k + 2) % 28, k0 + 112] for k in range(0, 28, 2)]
         ear, pts = ear_spot(P, sd)
         top = pts[pts[:, 2].argmax()]
         hx = c + vec(sd * w * 1.02, .0025, h * .35)
@@ -6833,6 +6844,7 @@ def spectacles(D, w=.0245, h=.0205, mat="steel", out=.0165, thick=.0013, round_=
     tube(M, [vec(a[0] - w * .96, front + .0015, z), vec(0, front - .0030, z + .0030), vec(b[0] + w * .96, front + .0015, z)], thick, mat, H, 6, 9)
     me = bpy.data.meshes.new("Lenses")
     me.from_pydata(V, [], F)
+    me.shade_smooth()
     me.uv_layers.new(name="UVMap")
     ob = bpy.data.objects.new("Lenses", me)
     bpy.context.scene.collection.objects.link(ob)
@@ -6973,7 +6985,10 @@ def peaked_cap(D, mat, band, peak="glossy", gap=.012, badge=None):
             mid = vec(top[0], top[1], p[2] if k == 1 else ring(0, .066, 0)[2] * .5 + ring(180, .066, 0)[2] * .5 + .004)
             r_.append(p if k == 1 else mid + (p - mid) * vec(k, k, k * .7))
         rows.append(r_)
-    c = Lap(Net(rows, ROUND, K.C(0, 0)), .0030)
+    c = Net(rows, ROUND, K.C(0, 0))
+    c.way = 1
+    c.way = 1 if c.N(.5, 90) @ (c.P(.5, 90) - top * vec(1, 1, 0) - c.P(.5, 90) * vec(0, 0, 1)) > 0 else -1      # the crown folds under itself: one outside all the way
+    c = Lap(c, .0032)
     plate(M, c, (0, 1), (-180, 188), 0, .0030, mat, H, bev=.0010, step=.014, lip=.003, h=lambda a, b_: .0022 * math.sin(2 * math.pi * b_ * 5 + 3 * a) * math.sin(math.pi * a), art=lambda d: [d.groove(np.abs(d.y - d.t * (-.5 + .40)), .0009, .0012, .5), d.stitch(np.abs(d.y - d.t * (-.5 + .40) - .004), d.x, pitch=.005, r=.0005)])
     us = np.linspace(-64, 64, 13)
     rows = [[ring(u, .001 - .030 * t ** 1.15 * (1 - .25 * (u / 64) ** 2), .003) + unit(vec(math.sin(rad(u)) * .5, -math.cos(rad(u)), 0)) * (.056 * math.cos(rad(u) * 1.38) ** .6 if abs(u) < 65 else 0) * t for u in us] for t in np.linspace(0, 1, 6)]
@@ -10990,7 +11005,7 @@ ID = "voss"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
-LOOK = dict(beard=.85, tone=(.50, .295, .220), warm=(.48, .13, .09), age=.92, pores=1.3, spots=.85, hair=(.80, .785, .750), grey=.12, brow=1.0, brow_width=1.15, brow_length=1.35, brow_colour=(.56, .545, .515), lips=.40, hairline=10.2, peak=.2, recede=2.2, scalp=.35, beard_line=-1.1, veins=.6)
+LOOK = dict(beard=.85, tone=(.50, .295, .220), warm=(.48, .13, .09), age=.92, pores=1.3, spots=.85, hair=(.60, .585, .555), grey=.12, brow=1.0, brow_width=1.15, brow_length=1.35, brow_colour=(.56, .545, .515), lips=.40, hairline=10.2, peak=.2, recede=2.2, scalp=.35, beard_line=-1.1, veins=.6)
 IRIS = ((.060, .095, .120), (.25, .33, .37))
 COAT = dict(base=((.120, .078, .044), (.185, .126, .074)), trim=((.058, .066, .058), (.092, .102, .088)), band=((.150, .040, .028), (.205, .064, .042)), third=((.036, .052, .080), (.058, .080, .114)), mark=(.46, .42, .34),
             thread=(.36, .31, .22), soil=.85, lift=1.6)

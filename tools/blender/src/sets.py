@@ -242,6 +242,26 @@ def shoulder_cape(D, parts, lens=(.13, .18, .26, .34, .42, .47, .48, .46, .40), 
             w = amp * (math.sin(e * 43 + seed) + .5 * math.sin(e * 83 + 1)) * min(1, d / .18)
             verts[j, i] = L[i] + O[i] * (o_ + .010 + w) + flare * d * d * route.get("flare", 1.0) + vec(0, 0, .010 + z_ + route.get("arch", 0) * math.sin(math.pi * min(1.0, d / .24)))
     proxy = cloth_proxy(parts)
+    if route.get("free"):                                                # a big shoulder plate: the cloth has to begin outside it
+        from mathutils.bvhtree import BVHTree
+        T = BVHTree.FromPolygons([q.co[:] for q in proxy.data.vertices], [f.vertices[:] for f in proxy.data.polygons])
+        side, add = unit(vec(1, 0, .45)), np.zeros((nv, nu))             # seen from the shoulder joint every point has just one way out
+        for j in range(1, nv):
+            for i in range(nu):
+                q = verts[j, i] - SH
+                r = float(np.linalg.norm(q))
+                k = float(smooth(.15, .60, q @ side / r)) * float(smooth(.02, .13, ln[i] * j / (nv - 1)))
+                h = T.ray_cast(Vector(SH + q / r * .30), Vector(-q / r), .30) if k > 0 and r < .30 else (None,)
+                if h[0] is not None:
+                    add[j, i] = max(0.0, .30 - h[3] + .016 - r) * k
+        far = add.copy()
+        for _ in range(26):                                              # and its neighbours come along
+            g = np.pad(add, 1, mode="edge")
+            add = np.maximum((g[:-2, 1:-1] + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:]) / 4, far)
+        add *= smooth(.0, .10, np.array(ln)[None] * np.arange(nv)[:, None] / (nv - 1))
+        q = verts - SH
+        verts = verts + q / np.linalg.norm(q, axis=2, keepdims=True) * add[..., None]
+        log("cape: started up to %.0f mm further out" % (add.max() * 1000))
     pins = np.zeros((nv, nu))
     e, v = np.arange(nu) / (nu - 1), np.arange(nv)[:, None] / (nv - 1)
     pins[:] = .30 * smooth(.62, .40, e)[None] * smooth(.80, .25, v)      # friction of the shoulder holds it from sliding off

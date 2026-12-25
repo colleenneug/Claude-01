@@ -107,6 +107,10 @@ class Person:
         # even the thinnest lip keeps some height, so its skin never folds over itself
         line = m + wave
         thin = .0024 * np.interp(a, (0, 13, 19, 23.5), (1, 1, .5, 0))
+        rolled = smooth(.85, .35, full_up) * area                         # a smile rolls the upper lip under: bring some of it back into view
+        bow = 1 + .16 * np.exp(-((a - 5.5) / 3.0) ** 2) - .10 * np.exp(-(cx / 2.4) ** 2)
+        z = np.where(front & (u > .15) & (a < 23.5), np.maximum(z, line + rolled * bow * thin * 2.1 * np.clip(u - .15, 0, 1.25)), z)
+        y = y - rolled * .0016 * np.exp(-((u - .55) / .45) ** 2) * smooth(24, 12, a) * front
         z = np.where(front & (u > .35) & (a < 23.5), np.maximum(z, line + thin * np.clip(u - .35, 0, 1.4)), z)
         z = np.where(front & (v > .35) & (a < 23.5), np.minimum(z, line - thin * np.clip(v - .35, 0, 1.4)), z)
         # lower lip rests a little further back; the corners sink in
@@ -1102,6 +1106,8 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         h = float(smooth(2.6, 6.4, z)) * float(smooth(5.5, .5, y))
         bk = float(smooth(-3.0, 1.0, y)) * (1 - h)
         ln = (side + (top - side) * h + (back - side) * bk) * g.uniform(.78, 1.18) * (.55 + .45 * min(1, e / 1.2))
+        if e < .35 and c[1] < -5.8 and c[2] < 3.4:                       # no lone tuft in front of the ear
+            continue
         if over_ear(c):
             ln = min(ln, g.uniform(.009, .013))
         sd = 1.0 if x > part + g.normal(0, .5) else -1.0

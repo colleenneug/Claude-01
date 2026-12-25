@@ -5,7 +5,7 @@ ID = "voss"
 TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
-LOOK = dict(beard=.85, tone=(.50, .295, .220), warm=(.48, .13, .09), age=.92, pores=1.3, spots=.85, hair=(.80, .785, .750), grey=.12, brow=1.0, brow_width=1.15, brow_length=1.35, brow_colour=(.56, .545, .515), lips=.40, hairline=10.2, peak=.2, recede=2.2, scalp=.35, beard_line=-1.1, veins=.6)
+LOOK = dict(beard=.85, tone=(.50, .295, .220), warm=(.48, .13, .09), age=.92, pores=1.3, spots=.85, hair=(.60, .585, .555), grey=.12, brow=1.0, brow_width=1.15, brow_length=1.35, brow_colour=(.56, .545, .515), lips=.40, hairline=10.2, peak=.2, recede=2.2, scalp=.35, beard_line=-1.1, veins=.6)
 IRIS = ((.060, .095, .120), (.25, .33, .37))
 COAT = dict(base=((.120, .078, .044), (.185, .126, .074)), trim=((.058, .066, .058), (.092, .102, .088)), band=((.150, .040, .028), (.205, .064, .042)), third=((.036, .052, .080), (.058, .080, .114)), mark=(.46, .42, .34),
             thread=(.36, .31, .22), soil=.85, lift=1.6)
