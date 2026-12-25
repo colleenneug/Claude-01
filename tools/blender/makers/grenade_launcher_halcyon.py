@@ -4324,7 +4324,7 @@ def clear_words(d, s, cx, cy, h):
     near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0006), np.abs(d.y - cy) - (h * .5 + .0006))
     for q, gap, h0, m0 in reversed(getattr(d, "loose", [])):
         if (np.maximum(near, q) < 0).any():
-            gone = (q < .0018) & (near < .0012) if gap else q < .0018
+            gone = (q < .0018) & (np.abs(d.x - cx) < len(s) * h * .43 + .0020) if gap else q < .0018
             d.h[gone] = h0[gone]
             for k in d.m:
                 d.m[k] = np.where(gone, m0.get(k, 0), d.m[k]).astype(np.float32)
@@ -4380,6 +4380,8 @@ def build_gun(name, make, bones, S=None, **colours):
 def flank(M, S, d, f0, f1, z0, z1, role, art=None, top=None, bot=None, front=None, back=None, **k):
     """panel() for a straight Duct, with everything in plain f and z."""
     o, c = d.f0, float(d.v[0, 1])
+    if role == "dark":                                                          # lights sit here: loose wires pass above
+        S.lit = getattr(S, "lit", []) + [(f0, f1, z0, z1)]
     lv = lambda e: [(f - o, z - c) for f, z in e] if e else None
     st = lambda e: [(z - c, f - o) for z, f in e] if e else None
     return panel(M, S, d, f0 - o, f1 - o, z0 - c, z1 - c, role, art, top=lv(top), bot=lv(bot), front=st(front), back=st(back), **k)
@@ -4677,6 +4679,11 @@ def around(d, f, a, off=0.0):
     return at((abs(s) ** (2 / n) * q[2] + off * s) * (1 if s >= 0 else -1), f, q[1] + m + math.copysign(abs(k) ** (2 / n), k) * r + off * k)
 
 
+def clear_of(d, f, z, off):
+    """Point on the left flank of a duct at f, at or above height z."""
+    return next((p for p in (around(d, f, a, off) for a in range(80, 172, 2)) if p[2] >= z), around(d, f, 170, off))
+
+
 def band(M, d, f, w, mat, grow=.0062, bone=GB, e=.0012):
     t = f - d.f0
     d.mesh(M, mat, bone, max(0, t - w / 2), min(d.L, t + w / 2), grow=grow, e=e)
@@ -4876,6 +4883,9 @@ class CradleWorks(Maker):
         for i, (m, sag) in enumerate((("hose", .008), (S.mat("steel"), .003), ("rubber", .006))):
             za, zb = around(d, a0 + i * .010, 128 - i * 10, .001), around(r, a1 - i * .012, 100 - i * 6, .001)
             mid = [around(d, a0 + (d.f0 + d.L - a0) * q, 118 - i * 9, .0076 + .0024 * i) - Z_ * sag * math.sin(math.pi * q) for q in (.18, .5, .85)]
+            for f0, f1, v0, v1 in getattr(S, "lit", ()):                                                       # over the lights, not across them
+                if d.f0 < f0 and f1 < d.f0 + d.L:
+                    mid = [clear_of(d, f, v1 + .0052 + .0034 * (2 - i), .0040 + .0010 * i) for f in (f0 - .006, (f0 + f1) / 2, f1 + .006)] + mid[2:]
             tube(M, [za, *mid, zb + X_ * .006, zb], .0016 + .0003 * i, m, GB, 8, 40)
         q = d.f0 + d.L * .55
         p = around(d, q, 112, .0076)
@@ -4910,6 +4920,7 @@ class Halcyon(Maker):
                                       steel=((.56, .335, .105), (.70, .445, .165)), dark=((.030, .032, .038), (.050, .053, .062)), third=((.040, .041, .046), (.028, .029, .033)), brass=((.52, .305, .090), (.72, .455, .165), (.95, .72, .38)), shine=((.95, .72, .38), (.80, .58, .28)), chip=((.45, .40, .30), (.70, .55, .30))))
         self.ink = dict(scuffs=lambda *a, **k: None, scrapes=lambda *a, **k: None, dents=lambda *a, **k: None, stripes=self.pinstripe, text=self.engrave)
         self.parts = dict(brake=self.muzzle, prongs=self.muzzle, tank_brake=self.big_muzzle, holo=self.ring, red_dot=self.ring, rail=self.spine, grip=self.smooth, magazine=self.window, guard=self.loop)
+        self.parts["panel"] = lambda plain, M, S, d, t0, t1, v0, v1, role, *a, **k: plain(M, S, d, t0, t1, v0, v1, "panel" if role == "panel2" else role, *a, **k)
         self.extras = self.fit
 
     def pinstripe(self, plain, d, sd, pitch, *a, **k):
@@ -5107,7 +5118,9 @@ class Vesper(Maker):
         plain(d, s, cx, cy, h, *a, **k)
 
     def line_of(self, plain, d, sd, pitch, *a, **k):
-        d.paint("decal", np.maximum(np.abs(sd + .0022) - .0005, sd))
+        q = np.maximum(np.abs(sd + .0022) - .0005, sd)
+        if not any((np.maximum(q, w) < .0012).any() for w in getattr(d, "windows", ())):
+            d.paint("decal", q)
 
     def art(self, line=None, trim=None, bolts=None, cuts=(), slots=(), **k):
         def fn(d):
@@ -5122,7 +5135,7 @@ class Vesper(Maker):
             if m > .010:
                 d.raise_(d.rim - .0012, .0003, .0008)
                 d.paint("decal", np.abs(d.rim - .0030) - .00032)
-            if d.w > .070 and d.t > .024 and not k.get("solid"):                                             # weight cut out of the shell: a row of raked windows
+            if d.w > .070 and d.t > .024 and line != 0:                                                  # weight cut out of the shell: a row of raked windows
                 n = int(d.w / .030)
                 d.solid, d.windows = (d.h.copy(), {k_: np.copy(m_) for k_, m_ in d.m.items()}), []
                 for a in range(n):

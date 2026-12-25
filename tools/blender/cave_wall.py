@@ -4853,7 +4853,7 @@ def clear_words(d, s, cx, cy, h):
     near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0006), np.abs(d.y - cy) - (h * .5 + .0006))
     for q, gap, h0, m0 in reversed(getattr(d, "loose", [])):
         if (np.maximum(near, q) < 0).any():
-            gone = (q < .0018) & (near < .0012) if gap else q < .0018
+            gone = (q < .0018) & (np.abs(d.x - cx) < len(s) * h * .43 + .0020) if gap else q < .0018
             d.h[gone] = h0[gone]
             for k in d.m:
                 d.m[k] = np.where(gone, m0.get(k, 0), d.m[k]).astype(np.float32)
@@ -4909,6 +4909,8 @@ def build_gun(name, make, bones, S=None, **colours):
 def flank(M, S, d, f0, f1, z0, z1, role, art=None, top=None, bot=None, front=None, back=None, **k):
     """panel() for a straight Duct, with everything in plain f and z."""
     o, c = d.f0, float(d.v[0, 1])
+    if role == "dark":                                                          # lights sit here: loose wires pass above
+        S.lit = getattr(S, "lit", []) + [(f0, f1, z0, z1)]
     lv = lambda e: [(f - o, z - c) for f, z in e] if e else None
     st = lambda e: [(z - c, f - o) for z, f in e] if e else None
     return panel(M, S, d, f0 - o, f1 - o, z0 - c, z1 - c, role, art, top=lv(top), bot=lv(bot), front=st(front), back=st(back), **k)
