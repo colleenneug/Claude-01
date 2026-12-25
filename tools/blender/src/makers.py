@@ -158,11 +158,7 @@ class CradleWorks(Maker):
                     if g(0, 1) < .42:
                         cx, cy, w, h = g(-.7, .7) * W, g(-.5, .5) * H, g(.010, .020), g(.008, .014)
                         q = np.maximum(d.box(cx, cy, w, h, g(-12, 12), .002), .0040 - d.rim)
-                        d.raise_(q, .0008, .0008)
-                        d.paint("trim", q)
-                        for sx in (1, -1):
-                            for sy in (1, -1):
-                                d.bolt(cx + sx * w * .34, cy + sy * h * .32, .0011)
+                        loose(d, q, lambda: (d.raise_(q, .0008, .0008), d.paint("trim", q), [d.bolt(cx + sx * w * .34, cy + sy * h * .32, .0011) for sx in (1, -1) for sy in (1, -1)]))
                 d.bolts((line or .004) + .0060, .0022)
                 d._mask("tone", np.full_like(d.x, g(.2, .8)))
         return fn
@@ -284,8 +280,8 @@ class Halcyon(Maker):
                 W, H = d.w / 2 - .0030, d.t / 2 - .0030
                 P = [(-W * .92, -H * .30), (-W * .3, -H * .62), (W * .25, -H * .10), (W * .92, -H * .42)]
                 q = d.path([tuple(p) for p in path_points([np.array(p) for p in P], 40)]) - .00062
-                d.sink(np.maximum(q, .0030 - d.rim), .0003, .0004)
-                d.paint("trim", np.maximum(q, .0030 - d.rim))
+                q = np.maximum(q, .0030 - d.rim)
+                loose(d, q, lambda: (d.sink(q, .0003, .0004), d.paint("trim", q)), d.w > .050)
         return fn
 
     def smooth(self, plain, M, S, *a, **k):

@@ -4311,6 +4311,25 @@ def maker_materials(S, **colours):
     return m
 
 
+def loose(d, q, draw, gap=False):
+    """Draw something small that makes way for lettering. q: distance to its outline; gap: only the stretch beside the words goes."""
+    was = d.h.copy(), {k: np.copy(m) for k, m in d.m.items()}
+    draw()
+    d.loose = getattr(d, "loose", []) + [(q, gap, *was)]
+    return d
+
+
+def clear_words(d, s, cx, cy, h):
+    """Take away every loose piece that lettering s would run into."""
+    near = np.maximum(np.abs(d.x - cx) - (len(s) * h * .43 + .0006), np.abs(d.y - cy) - (h * .5 + .0006))
+    for q, gap, h0, m0 in reversed(getattr(d, "loose", [])):
+        if (np.maximum(near, q) < 0).any():
+            gone = (q < .0018) & (near < .0012) if gap else q < .0018
+            d.h[gone] = h0[gone]
+            for k in d.m:
+                d.m[k] = np.where(gone, m0.get(k, 0), d.m[k]).astype(np.float32)
+
+
 def build_gun(name, make, bones, S=None, **colours):
     """make(M, S, glasses) adds the parts; bones: [(name, parent, head (f, z) or (x, f, z), tail), ...]."""
     global STYLE
@@ -4319,6 +4338,9 @@ def build_gun(name, make, bones, S=None, **colours):
     joint = lambda q: at(*q) if len(q) == 3 else at(0, *q)                    # (f, z), or (x, f, z) for parts off the middle line
     for stroke, own in S.ink.items():
         setattr(Canvas, stroke, lambda d, *a, _own=own, _plain=getattr(Canvas, stroke), **k: (_own(_plain, d, *a, **k), d)[1])
+    write = Canvas.text                                                        # bolts and trim lines keep off the words
+    Canvas.text = lambda d, s, cx, cy, h, rot=0.0, name="decal", *a, **k: (name == "decal" and clear_words(d, s, cx, cy, h), write(d, s, cx, cy, h, rot, name, *a, **k), d)[2]
+    Canvas.bolts = lambda d, inset=.011, r=.0036, turn=24: ([loose(d, d.disc(x, y, r * 1.45), lambda: d.bolt(x, y, r)) for x, y in d.corners(inset, turn)], d)[1]
     for part, own in S.parts.items():
         globals()[part] = lambda M, S, *a, _own=own, _plain=globals()[part], **k: _own(_plain, M, S, *a, **k)
     new_scene(name)
