@@ -624,7 +624,7 @@ def build_warden():
                 even_normals(o)
     rig = make_rig("Warden", joints, extra)
     skin_suit(sinew, rig)
-    return dict(rig=rig, sets=sets, mats=mats, cull=("none",), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
+    return dict(rig=rig, sets=sets, mats=mats, power={k: 2.8 for k in sets}, cull=("none",), parts=[o for ps in sets.values() for o, _ in ps], detail=[h for ps in sets.values() for _, h in ps if h])
 
 
 if __name__ == "__main__":
