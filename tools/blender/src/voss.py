@@ -15,7 +15,7 @@ HEM, BELT = .420, 1.045
 
 def hair(L, s):
     hair_short(L, s, top=.070, side=.048, part=0, sweep=.45, volume=.009, mess=.22, fringe=-1.0, back=.060, seed=5)
-    hair_beard(L, s, .055, gap=.0051, wide=.0118)
+    hair_beard(L, s, .055, gap=.0047, wide=.0095, mess=.18)
 
 
 def patch(d, x, y, w, h, rot, m, seed=1):

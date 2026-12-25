@@ -3997,7 +3997,7 @@ def brow_line(t, s):
 def hair_edge(x, y, z, s=SKIN):
     """Centimetres inside the hairline (negative on bare skin), anywhere on the average head."""
     a = np.abs(x)
-    top = z - (s["hairline"] - s["peak"] * np.exp(-(x / 1.6) ** 2) + .45 * np.clip(1 - np.abs(a - 4.3) / 1.9, 0, 1) * (1 + s.get("recede", 0)) + s.get("bald", 0))
+    top = z - (s["hairline"] - s["peak"] * np.exp(-(x / 1.6) ** 2) + .45 * np.clip(1 - np.abs(a - 4.3) / 1.9, 0, 1) * (1 + s.get("recede", 0)) + s.get("bald", 0) - s.get("arch", 0) * x * x)
     fore = np.interp(z, (-3, 0, 2.2, 3.6, 5.0, 6.6, 8.5), (-7.7, -7.9, -8.3, -9.5, -10.6, -11.4, -12.2)) + s.get("recede", 0) * .8 * np.clip((z - 3) / 3, 0, 1)
     low = np.interp(y, (-9.0, -7.5, -7.1, -3.5, -2.9, -1.5, .6, 6), (s.get("burns", -1.6), s.get("burns", -1.6), 2.0, 2.1, .9, -4.0, -5.6, -6.0))
     side = np.minimum(y - fore, z - low)
@@ -4854,6 +4854,25 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
     log("hair: %d locks" % len(R))
 
 
+def close_part(L, s, part, half=1.5, seed=77, ln=.026, wide=.0068, out=.55, deep=2.2):
+    """Fine hairs combed back from the hairline where a parting starts, so that no bare notch is left there."""
+    g = np.random.default_rng(seed)
+    inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
+    n_ = 0
+    for p, n, c in L.roots(inside, .0030, seed):
+        e = float(inside(c[None])[0])
+        if abs(c[0] - part) > half or c[1] > -4.0 or c[2] < 4 or e > deep:
+            continue
+        sd = float(np.clip((c[0] - part) / min(half * .5, 1.2), -1, 1))
+        d = unit(vec(sd * out + g.normal(0, .10), .9, .25))
+        q = ln * g.uniform(.75, 1.2)
+        pts, ns = L.grow(p, unit(d + n * .10), q, 6, lambda t: .0011 + .0016 * math.sin(math.pi * min(1, t + .1)), lambda q_, t, d=d: d + vec(0, 0, -.2 * t), fall=.05, stiff=.6, hug=.8)
+        w = wide * g.uniform(.75, 1.25)
+        L.card(pts, ns, w * (.6 if e < .4 else 1), w * .5, int(g.choice((1, 2, 2, 3))), soft=.70, flip=g.random() < .5, tilt=g.normal(0, .12), v0=.02, pinch=.45 if e < .5 else 0)
+        n_ += 1
+    log("parting closed with %d fine locks" % n_)
+
+
 def scalp_spot(L, x, y, z):
     """The place on this head that sits at (x, y, z) cm on the average one, and the way out of it."""
     loc, n, i, d = L.Tc.find_nearest(Vector((x, y, z)))
@@ -5011,19 +5030,23 @@ def hair_wrap(L, c, d, r=.010, seed=5, bone="DEF-spine.006", rows=4, step=.0034)
         L.card(pts, ns, step * 2.4, step * 2.2, int(g.choice((1, 2, 3))), arch=.14, soft=.6, bone=bone, v0=.15, v1=.80)
 
 
-def hair_crop(L, s, ln=.012, gap=.0062, seed=3, stand=.9, wide=.0085, curl=.6, top=1.5, only=None):
-    """Very short or tightly curled hair standing close to the head."""
+def hair_crop(L, s, ln=.012, gap=.0062, seed=3, stand=.9, wide=.0085, curl=.6, top=1.5, only=None, deep=.95):
+    """Very short or tightly curled hair standing close to the head. deep: how far inside the hairline (cm) the solid mat under it begins;
+    less than .9 also fills the strip in front of it with fine short tufts, for heads without painted hair roots."""
     L.both = True
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     R = [q for q in L.roots(inside, gap, seed) if (q[2][2] > s.get("sideburn", 1.2) or q[2][1] > -4.2) and (only is None or only(q[2]))]
-    L.underlay(lambda c: np.where((c[:, 2] > s.get("sideburn", 1.2)) | (c[:, 1] > -4.2), inside(c), -1) if only is None else np.array([float(inside(q[None])[0]) if only(q) else -1 for q in c]), g)
+    L.underlay(lambda c: np.where((c[:, 2] > s.get("sideburn", 1.2)) | (c[:, 1] > -4.2), inside(c), -1) if only is None else np.array([float(inside(q[None])[0]) if only(q) else -1 for q in c]), g, deep=deep)
+    fine = deep < .9
+    if fine:
+        R += [q for q in L.roots(inside, gap * .55, seed + 7) if (q[2][2] > 1.6 or q[2][1] > -4.2) and (only is None or only(q[2])) and float(inside(q[2][None])[0]) < 1.1]
     for p, n, c in R:
         e = float(inside(c[None])[0])
         if e < .18 and c[1] < -3.0 and c[2] < 4.5:                       # no loose tufts round the ear
             continue
         h = float(smooth(0, 8, c[2]))
-        w = wide * g.uniform(.8, 1.25)
+        w = wide * g.uniform(.8, 1.25) * (min(1, .45 + .5 * e) if fine else 1)
         q = ln * (1 + (top - 1) * h) * g.uniform(.7, 1.2) * min(1, .45 + .4 * e)
         d = unit(n * stand + vec(0, .25 if c[1] > -5 else -.25, -.45 * (1 - h)) + g.normal(0, curl * .6, 3))
         sd = unit(np.cross(d, n) + g.normal(0, .2, 3))
@@ -5071,6 +5094,7 @@ def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55,
     R = [q for q in L.roots(lambda c: beard_edge(c, s), gap, seed) if q[2][1] < -4.6 and q[1][1] < .75]
     soft = [q for q in L.roots(lambda c: beard_edge(c, s) + .45, gap * .62, seed + 5) if q[2][1] < -4.6 and q[1][1] < .75 and float(beard_edge(q[2][None], s)[0]) < .55]
     R = R + soft                                                         # the edge thins out into single hairs
+    R += [q for q in L.roots(lambda c: beard_edge(c, s), gap * .70, seed + 11) if q[2][1] < -4.6 and q[2][2] > -6.0 and abs(q[2][0]) < 3.4]      # a dense moustache
     R.sort(key=lambda q: q[2][2])
     for p, n, c in R:
         x, y, z = c
@@ -11103,6 +11127,11 @@ def under(L, s, deep=.55):
     L.underlay(lambda c: np.where((c[:, 2] > 1.6) | (c[:, 1] > -4.0), hair_edge(c[:, 0], c[:, 1], c[:, 2], s), -1), np.random.default_rng(3), deep=deep)
 
 
+def soft_front(L, s, ln=.022):
+    """Fine short hairs combed back along the whole brow, so that the hairline is not a row of blunt ends."""
+    close_part(L, s, 0, 5.4, seed=78, ln=ln, wide=.0042, out=0, deep=.55)
+
+
 def eased(pts, times=2):
     """Takes the kinks out of a long lock."""
     p = np.array(pts)
@@ -11112,7 +11141,7 @@ def eased(pts, times=2):
 
 
 def buzz(L, s):
-    hair_crop(L, s, ln=.0055, gap=.0046, wide=.0050, curl=.25, stand=.60)
+    hair_crop(L, s, ln=.0055, gap=.0046, wide=.0050, curl=.25, stand=.60, deep=.40)
 
 
 def short_messy(L, s):
@@ -11123,11 +11152,13 @@ def short_messy(L, s):
 def side_part(L, s):
     under(L, s, .95)
     hair_short(L, s, top=.078, side=.022, part=3.4, sweep=1.1, volume=.012, mess=.09, fringe=-.40, back=.034, seed=21, lift=.55, hug=.80, wide=.0150, only=lambda c: not SIDES(c))
+    close_part(L, s, 3.4, 1.3)
 
 
 def swept_back(L, s):
     under(L, s, 1.2)
     hair_short(L, s, top=.100, side=.040, part=0, sweep=.22, volume=.014, mess=.09, fringe=-1.0, back=.062, seed=7, lift=.75, hug=.75, only=lambda c: not SIDES(c))
+    soft_front(L, s, .030)
 
 
 def tight_curls(L, s):
@@ -11145,13 +11176,16 @@ def afro(L, s):
 def top_knot(L, s):
     top = lambda c: c[2] > 5.0 and abs(c[0]) < 5.2 + .18 * c[2]
     G, n = hair_tied(L, s, (0, 5.0, 9.5), volume=.0062, loose=.05, wisps=5, only=top)
+    soft_front(L, s)
     hair_bun(L, G, n, .027, seed=5)
-    hair_crop(L, s, ln=.0048, gap=.0046, wide=.0048, curl=.25, stand=.55, only=lambda c: not (c[2] > 6.4 and abs(c[0]) < 4.0 + .18 * c[2]))
+    hair_crop(L, s, ln=.0048, gap=.0046, wide=.0048, curl=.25, stand=.55, deep=.40, only=lambda c: not (c[2] > 6.4 and abs(c[0]) < 4.0 + .18 * c[2]))
     L.both = False
 
 
 def low_bun(L, s):
-    G, n = hair_tied(L, s, (0, 9.0, -2.0), volume=.0044, loose=.03, wisps=6, part=0)
+    under(L, s, .95)
+    G, n = hair_tied(L, s, (0, 9.0, -2.0), volume=.0044, loose=.03, wisps=6, over=True)
+    soft_front(L, s)
     hair_bun(L, G, n + vec(0, 0, -.1), .031)
 
 
@@ -11185,11 +11219,13 @@ def tail_of(L, G, n, way, r, seed=5, many=46, spread=1.5):
 
 def ponytail(L, s):
     G, n = hair_tied(L, s, (0, 9.0, 5.0), volume=.0048, loose=.04, wisps=9)
+    soft_front(L, s)
     tail_of(L, G, n, lambda t: vec(.006 * math.sin(t * 4), .012 + .052 * math.sin(min(1, t * 1.6) * math.pi / 2) + .004 * t, .016 * math.sin(min(1, t * 3) * math.pi) - .215 * t ** 1.35), .0155, many=54)
 
 
 def long_braid(L, s):
     G, n = hair_tied(L, s, (0, 8.9, -1.0), volume=.0046, loose=.035, wisps=9, over=True)
+    soft_front(L, s)
     path = [G - n * .004, G + vec(0, .022, -.012), G + vec(.002, .042, -.060), G + vec(-.002, .052, -.130), G + vec(.002, .056, -.210), G + vec(0, .052, -.290)]
     hair_braid(L, path, .0170, 7.5, out=(0, 1, .1), bone=FALL)
     hair_wrap(L, G + n * .012 + vec(0, 0, -.004), n + vec(0, 0, -.35), .0130)
@@ -11197,7 +11233,7 @@ def long_braid(L, s):
 
 def cornrows(L, s):
     """Eleven rows plaited flat on the head, meeting low at the back."""
-    hair_crop(L, s, ln=.0026, gap=.0062, wide=.0042, curl=.2, stand=.35)
+    hair_crop(L, {**s, "hairline": 8.25, "recede": -1, "peak": 0, "arch": .094}, ln=.0026, gap=.0046, wide=.0042, curl=.2, stand=.35, deep=.45)
     rows = (-6.2, -5.1, -3.9, -2.65, -1.35, 0, 1.35, 2.65, 3.9, 5.1, 6.2)
     for i, x in enumerate(rows):
         a = abs(x)
@@ -11276,13 +11312,15 @@ def shoulder_long(L, s):
     """Falls from a soft parting past the jaw, tucked behind one ear."""
     L.both = True
     g = np.random.default_rng(41)
-    inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
+    inside = lambda c: np.minimum(hair_edge(c[:, 0], c[:, 1], c[:, 2], s), np.where((np.abs(c[:, 0]) > 4.0) & (c[:, 1] < -4), c[:, 2] - 8.6 + 1.9 * (np.abs(c[:, 0]) - 4.2), 99))      # rounded corners
     L.underlay(lambda c: np.where((c[:, 2] > 1.2) | (c[:, 1] > -4.2), inside(c), -1), g, deep=.70, flow=lambda c: vec(1 if c[0] > 1.2 else -1, .15, -.15 * abs(c[0])))
-    R = L.roots(inside, .0084, 5) + [q for q in L.roots(inside, .0040, 6) if abs(q[2][0] - 1.2) < 1.3 and q[2][2] > 4] + [q for q in L.roots(inside, .0046, 7) if inside(q[2][None])[0] < 1.3 and q[2][2] > 4.5]
+    R = L.roots(inside, .0084, 5) + [q for q in L.roots(inside, .0040, 6) if abs(q[2][0] - 1.2) < 1.3 and q[2][2] > 4] + [q for q in L.roots(inside, .0034, 7) if inside(q[2][None])[0] < 1.3 and q[2][2] > 4.5]
+    rim = lambda c: min(float(inside((c + vec(*o))[None])[0]) for o in ((0, 0, 0), (-.9, 0, 0), (.9, 0, 0), (0, 0, -.7), (0, -.7, 0)))      # also sees a corner of the hairline
+    R += [q for q in L.roots(inside, .0034, 8) if q[2][2] > 3.6 and q[2][1] < -4 and abs(q[2][0]) > 3.2 and rim(q[2]) < .5]
     for p, n, c in R:
         if SIDES(c) or (abs(c[0]) > 6.6 and -7.6 < c[1] < -2.8 and c[2] < 3.0):
             continue
-        e = float(inside(c[None])[0])
+        e = rim(c)
         sd = 1 if c[0] > 1.2 + g.normal(0, .35) else -1
         z1 = g.uniform(1.520, 1.560)
         ln = (p[2] - z1) * 1.10 + .040 * float(smooth(5, 11, c[2]))
@@ -11296,9 +11334,13 @@ def shoulder_long(L, s):
         lift = g.uniform(.004, .016)
         pts, ns = L.grow(p, unit(aim(p, 0) + n * (.55 - .30 * near) + g.normal(0, .07, 3)), ln, 16, lambda t, k=lift: .0014 + k * float(smooth(0, .30, t)), bend, fall=.12, stiff=.60, hug=.12)
         pts = eased(pts, 9)
-        edge = e < .32
+        for i in range(6):                                               # the smoothing pulls the roots into the head: out again
+            q, n_ = L.skin(pts[i])
+            pts[i] = pts[i] + n_ * max(0.0, (.0016 if i == 0 else .0030) - float((pts[i] - q) @ n_))
+        edge = e < (1.0 if c[2] > 4.5 and c[1] < -4 else .32)                # fine, pointed roots along the whole front
         w = .0165 * g.uniform(.75, 1.2) * (.70 if edge else 1)
-        L.card(pts, ns, w, w * .70, int(g.choice((4, 5, 6))) if edge else int(g.choice((0, 1, 1, 2, 2, 3, 4))), soft=.72, flip=g.random() < .5, tilt=g.normal(0, .14), pinch=.4 if edge else 0, bone=FALL)
+        L.card(pts, ns, w, w * .70, int(g.choice((4, 5, 6))) if edge else int(g.choice((0, 1, 1, 2, 2, 3, 4))), soft=.72, flip=g.random() < .5, tilt=g.normal(0, .14), pinch=.88 if edge else 0, bone=FALL)
+    close_part(L, s, 1.2, 4.6, ln=.040, wide=.0062, out=3.2, deep=1.5)
 
 
 def mohawk(L, s):
@@ -11307,7 +11349,7 @@ def mohawk(L, s):
     g = np.random.default_rng(9)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     mid = lambda c: abs(c[0]) < 1.9 and (c[2] > 3.5 or c[1] > 0) and c[2] > -3.0
-    hair_crop(L, s, ln=.0045, gap=.0046, wide=.0048, curl=.25, stand=.55)
+    hair_crop(L, s, ln=.0045, gap=.0046, wide=.0048, curl=.25, stand=.55, deep=.40)
     for p, n, c in [q for k in (1, 2) for q in L.roots(inside, .0058, 50 + k) if mid(q[2])]:
         h = .050 * float(smooth(-10.5, -5.5, c[1]) * .45 + .55) * float(smooth(12.0, 4.0, c[1]) * .5 + .5) * float(smooth(-3.0, 4.0, c[2]) * .65 + .35)
         ln = h * g.uniform(.72, 1.12) * (1 - .16 * abs(c[0]))

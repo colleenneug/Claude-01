@@ -14,7 +14,7 @@ FACES = {
     # deep brown skin, about sixty, short grey beard
     "face_02": (dict(tone=(.155, .076, .046), warm=(.235, .062, .042), cool=(.078, .040, .036), lip=(.200, .074, .064), age=.86, pores=1.25, spots=.25, hair=(.190, .182, .175), grey=.75, brow=.95, brow_width=1.0, brow_arch=.55, brow_colour=(.120, .114, .108), lips=.45, blush=.5,
                      scalp=.34, veins=.25, shine=.5, beard=.55, beard_line=-1.2, scars=(([(-3.4, 3.8), (-3.9, 1.9)], .09, .18),)),
-                ((.030, .018, .009), (.125, .072, .032)), lambda L, s: hair_beard(L, s, ln=.012, gap=.0054, wide=.0088, mess=.20, lift=.70)),
+                ((.030, .018, .009), (.125, .072, .032)), lambda L, s: hair_beard(L, s, ln=.0135, gap=.0041, wide=.0062, mess=.30, lift=.42)),
     # light tan, forties, a scar through one brow
     "face_03": (dict(tone=(.46, .285, .185), warm=(.42, .110, .076), cool=(.22, .130, .115), lip=(.37, .125, .105), age=.48, pores=1.1, hair=(.0120, .0105, .0105), brow=.85, brow_width=.85, brow_arch=.55, lips=.45, blush=.65, scalp=.42, stubble=.18, dirt=.16,
                      scars=(([(3.9, 4.4), (3.5, 2.6), (3.2, 1.8)], .12, .30), ([(3.1, -1.6), (2.8, -3.4)], .10, .24))),
@@ -22,7 +22,7 @@ FACES = {
     # weathered and broad, nose broken long ago, full beard
     "face_04": (dict(tone=(.45, .255, .170), warm=(.50, .115, .080), cool=(.23, .125, .110), lip=(.36, .115, .095), age=.62, pores=1.5, spots=.35, hair=(.088, .046, .022), brow=1.15, brow_width=1.12, brow_arch=.40, lips=.40, blush=1.35, scalp=.40, stubble=.6, dirt=.32,
                      beard=.85, beard_line=-.6, scars=(([(-1.2, -1.0), (.2, -1.4), (1.3, -1.1)], .10, .28), ([(-5.2, -2.0), (-4.2, -3.6)], .10, .20))),
-                ((.035, .050, .062), (.20, .30, .36)), lambda L, s: hair_beard(L, s, ln=.030, gap=.0057, wide=.0112, mess=.17)),
+                ((.035, .050, .062), (.20, .30, .36)), lambda L, s: hair_beard(L, s, ln=.030, gap=.0050, wide=.0088, mess=.20)),
     # warm brown, strong nose, thirties
     "face_05": (dict(tone=(.315, .172, .104), warm=(.36, .090, .058), cool=(.160, .084, .070), lip=(.31, .092, .078), age=.32, pores=.95, hair=(.0130, .0100, .0088), brow=1.15, brow_width=.92, brow_arch=1.05, lips=.72, blush=.75, scalp=.42, dirt=.08, moles=3),
                 ((.034, .022, .010), (.175, .108, .042)), None),
