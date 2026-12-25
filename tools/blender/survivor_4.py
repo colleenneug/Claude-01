@@ -4480,7 +4480,7 @@ def strand_sheet(root, mid, tip, seed=5, lash=(.012, .009, .008), brow=None, gre
                 to, pull = p + (to - p) * .35 + g.normal(0, .06), g.uniform(.2, .7)
             end = (fill + (1 - fill) * g.random() ** wisp) if under else min(1, fill * .8 + g.random() * (1.05 - fill * .8))
             lum = g.uniform(.45, .72) if under else g.uniform(1 - spread, 1 + spread)
-            gr = np.array((.42, .41, .40)) if g.random() < grey else None
+            gr = mid + (np.array((.42, .41, .40)) - mid) * (.30 + .55 * g.random() ** 1.3 + .15 * grey) if g.random() < grey else None      # grey hairs keep some of their old colour
             c0, c1, c2 = fur if pelt else (root, mid, tip) if gr is None else (gr * .6, gr, gr * 1.15)
             f = lambda v, p=p, to=to, pull=pull, wa=wa, wf=wf, ph=ph, e=end: x0 + W * np.clip(p + (to - p) * pull * (v * e) ** 1.5 + wa * np.sin(v * e * wf + ph) * (v * e + .1), .015, .985)
             strand(f, (g.uniform(6, 10) if under else g.uniform(2.6, 4.6)) * k if pelt else g.uniform(9, 15) * k if under else g.uniform(3.2, 7) * k, 1.2 * k, size - 1, size - 1 - (long_ - 6 * k) * end, c0, c1, c2, lum, x0 + 1, x0 + W - 1, (4 + 70 * g.random() ** 1.5 if under else 4 + 150 * g.random() ** 1.7) * k)
@@ -4928,6 +4928,7 @@ def hair_bun(L, G, n, r=.030, seed=4, flat=.72, bone="DEF-spine.006", col=(1, 2,
             P.append(c + (h * math.cos(f) + n * math.sin(f) * flat) * r * (.955 + .012 * i))
             N.append(unit(h * math.cos(f) + n * math.sin(f) / flat))
         L.card(P, N, r * .60, r * .44, int(g.choice(col)), arch=.08, soft=.75, flip=i % 2 == 0, bone=bone, v1=.85)
+    hair_wrap(L, G - n * .001, n, r * .56, seed + 1, bone, 5, .0034)       # joins the bun to the head
 
 
 def hair_braid(L, path, r=.017, turns=5.5, seed=6, bone="DEF-spine.006", out=(0, 0, 1), tail=.05, col=(1, 2, 3), start=.75):
@@ -12209,7 +12210,7 @@ TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
 TONE = (.470, .270, .180)
-LOOK = dict(tone=TONE, age=.24, pores=1.0, hair=(.0125, .0100, .0092), grey=.10, brow=1.0, brow_width=1.0, stubble=.34, blush=1.0, dirt=.48, shine=.45, spots=.25,
+LOOK = dict(tone=TONE, age=.24, pores=1.0, hair=(.0125, .0100, .0092), grey=.0, brow=1.0, brow_width=1.0, stubble=.34, blush=1.0, dirt=.48, shine=.45, spots=.25,
             ash=.78, tracks=((3.0, -.8, -4.6, .13), (-5.2, 3.4, -3.0, .18)), soot=((3.8, -3.0, 2.2, .8, -24, .60), (-3.0, 4.8, 2.4, .6, 14, .55), (0.6, -8.8, 1.6, .7, 5, .45)))
 IRIS = ((.030, .040, .022), (.120, .150, .075))
 HOOD = cloth_of((.500, .275, .035), (.620, .365, .060), trim=((.052, .054, .060), (.084, .086, .094)), third=(tuple(v * .75 for v in TONE), TONE), mark=(.62, .60, .54), thread=(.38, .22, .04), oil=(.170, .095, .030))

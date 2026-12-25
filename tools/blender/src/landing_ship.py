@@ -261,7 +261,7 @@ def build_landing_ship():
     log("ship modelled:", sum(len(o.data.polygons) for o in every), "faces")
     rig = machine_rig("LandingShip", bones)
     POSES[:] = [{}, {RP: [((1, 0, 0), 38)]}]
-    return dict(rig=rig, sets=sets, mats=mats, cull=("none",), parts=every, detail=[], shrink=SIZE)
+    return dict(rig=rig, sets=sets, mats=mats, cull=("none",), parts=every, detail=[], shrink=SIZE, power={"lander_limbs": 2.0, "lander_shell": 1.7})
 
 
 if __name__ == "__main__":

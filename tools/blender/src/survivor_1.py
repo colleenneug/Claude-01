@@ -6,7 +6,7 @@ TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
 TONE = (.300, .150, .088)
-LOOK = dict(tone=TONE, warm=(.330, .095, .060), cool=(.165, .085, .075), lip=(.270, .095, .080), age=.22, pores=.9, hair=(.0150, .0100, .0080), brow=.9, brow_width=.95, freckles=.15, blush=.8, dirt=.42, shine=.35, grey=.10,
+LOOK = dict(tone=TONE, warm=(.330, .095, .060), cool=(.165, .085, .075), lip=(.270, .095, .080), age=.22, pores=.9, hair=(.0150, .0100, .0080), brow=.9, brow_width=.95, freckles=.15, blush=.8, dirt=.42, shine=.35, grey=.0,
             ash=.72, tracks=((2.9, -.8, -5.4, .16), (-3.3, -.8, -4.2, .15), (3.6, -1.2, -6.6, .10)), soot=((4.6, -2.6, 2.0, .7, 18, .55), (-2.6, 5.0, 2.2, .6, -12, .50), (-5.4, -5.6, 1.6, .8, 40, .45)))
 IRIS = ((.020, .010, .006), (.095, .046, .020))
 HOOD = cloth_of((.150, .195, .175), (.225, .280, .250), trim=((.120, .160, .143), (.180, .226, .203)), third=((.32, .31, .29), (.44, .43, .40)), mark=(.60, .58, .50), thread=(.11, .15, .135), oil=(.075, .066, .050))

@@ -6,7 +6,7 @@ TEX = int(os.environ.get("MODEL_TEX", 2048))
 OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "strider_models", ID)
 
 TONE = (.470, .270, .180)
-LOOK = dict(tone=TONE, age=.24, pores=1.0, hair=(.0125, .0100, .0092), grey=.10, brow=1.0, brow_width=1.0, stubble=.34, blush=1.0, dirt=.48, shine=.45, spots=.25,
+LOOK = dict(tone=TONE, age=.24, pores=1.0, hair=(.0125, .0100, .0092), grey=.0, brow=1.0, brow_width=1.0, stubble=.34, blush=1.0, dirt=.48, shine=.45, spots=.25,
             ash=.78, tracks=((3.0, -.8, -4.6, .13), (-5.2, 3.4, -3.0, .18)), soot=((3.8, -3.0, 2.2, .8, -24, .60), (-3.0, 4.8, 2.4, .6, 14, .55), (0.6, -8.8, 1.6, .7, 5, .45)))
 IRIS = ((.030, .040, .022), (.120, .150, .075))
 HOOD = cloth_of((.500, .275, .035), (.620, .365, .060), trim=((.052, .054, .060), (.084, .086, .094)), third=(tuple(v * .75 for v in TONE), TONE), mark=(.62, .60, .54), thread=(.38, .22, .04), oil=(.170, .095, .030))
