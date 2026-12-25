@@ -639,6 +639,7 @@ def trapper_cap(D, L_, mat="indigo", lining="pelt", gap=.0125, antenna=True):
     # forehead flap, turned up
     plate(M, K, (15, 41), (-52, 52), .0070, .0075, lining, H, bev=.0030, step=.014, lip=.004, T1=[(0, 33), (.25, 41), (.75, 41), (1, 33)], art=art_cloth())
     way = lambda t, u: K.P(min(t + 4, 88), u) - K.P(t, u)
+    L_.append((spots_on(K, (12.2, 13.2, 14.2), np.linspace(-53, 53, 31), .0135, way, (.5, 1.2), 5), dict(ln=.020, wide=.0130, bone=H, lift=.50, droop=.0, seed=5)))      # closes the row where up meets down
     L_.append((spots_on(K, np.arange(15, 41, 2.4), np.linspace(-53, 53, 25), .0145, way, (.8, 1.2), 3), dict(ln=.024, wide=.0125, bone=H, lift=.40, droop=.0, seed=3)))
     L_.append((spots_on(K, (14, 14.5, 15), np.linspace(-54, 54, 29), .0125, lambda t, u: -way(t, u) + K.N(t, u) * .010, (.4, 1.2), 4), dict(ln=.017, wide=.0115, bone=H, lift=.60, droop=.2, seed=4)))
     # flaps over the ears

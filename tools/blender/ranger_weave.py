@@ -3828,7 +3828,9 @@ class Person:
         thin = .0024 * np.interp(a, (0, 13, 19, 23.5), (1, 1, .5, 0))
         rolled = smooth(.85, .35, full_up) * area                         # a smile rolls the upper lip under: bring some of it back into view
         bow = 1 + .16 * np.exp(-((a - 5.5) / 3.0) ** 2) - .10 * np.exp(-(cx / 2.4) ** 2)
-        z = np.where(front & (u > .15) & (a < 23.5), np.maximum(z, line + rolled * bow * thin * 2.1 * np.clip(u - .15, 0, 1.25)), z)
+        full = bow * np.interp(a, (0, 13, 19, 23.5), (1, 1, .72, .45)) * np.interp(u, (0, .17, .29, .50, .74, .98, 1.2, 1.6), (0, .0002, .0006, .0018, .0032, .0044, .0053, .0062))
+        k = rolled * front * smooth(-.30, -.02, u) * smooth(24, 17, a)
+        z = np.where(u < 1.05, z + (line + full - z) * k, np.maximum(z, line + full * np.minimum(k * 1.2, 1)))
         y = y - rolled * .0016 * np.exp(-((u - .55) / .45) ** 2) * smooth(24, 12, a) * front
         z = np.where(front & (u > .35) & (a < 23.5), np.maximum(z, line + thin * np.clip(u - .35, 0, 1.4)), z)
         z = np.where(front & (v > .35) & (a < 23.5), np.minimum(z, line - thin * np.clip(v - .35, 0, 1.4)), z)
@@ -8482,6 +8484,7 @@ def trapper_cap(D, L_, mat="indigo", lining="pelt", gap=.0125, antenna=True):
     # forehead flap, turned up
     plate(M, K, (15, 41), (-52, 52), .0070, .0075, lining, H, bev=.0030, step=.014, lip=.004, T1=[(0, 33), (.25, 41), (.75, 41), (1, 33)], art=art_cloth())
     way = lambda t, u: K.P(min(t + 4, 88), u) - K.P(t, u)
+    L_.append((spots_on(K, (12.2, 13.2, 14.2), np.linspace(-53, 53, 31), .0135, way, (.5, 1.2), 5), dict(ln=.020, wide=.0130, bone=H, lift=.50, droop=.0, seed=5)))      # closes the row where up meets down
     L_.append((spots_on(K, np.arange(15, 41, 2.4), np.linspace(-53, 53, 25), .0145, way, (.8, 1.2), 3), dict(ln=.024, wide=.0125, bone=H, lift=.40, droop=.0, seed=3)))
     L_.append((spots_on(K, (14, 14.5, 15), np.linspace(-54, 54, 29), .0125, lambda t, u: -way(t, u) + K.N(t, u) * .010, (.4, 1.2), 4), dict(ln=.017, wide=.0115, bone=H, lift=.60, droop=.2, seed=4)))
     # flaps over the ears
@@ -11849,7 +11852,7 @@ SLACKS = dict(base=((.034, .036, .042), (.060, .063, .072)), trim=((.018, .019, 
 INDIGO = dict(base=((.016, .028, .060), (.034, .054, .100)), trim=((.010, .017, .036), (.020, .032, .060)), band=((.300, .185, .055), (.430, .285, .100)), thread=(.36, .28, .14), soil=.50, lift=1.9)
 OCHRE = dict(base=((.135, .078, .030), (.220, .136, .058)), trim=((.085, .048, .018), (.140, .084, .036)), band=((.225, .028, .018), (.340, .055, .032)), thread=(.50, .42, .28), soil=.60, lift=1.5)
 SCARF = dict(base=((.120, .012, .009), (.215, .028, .019)), trim=((.080, .009, .007), (.140, .020, .014)), band=((.300, .185, .055), (.430, .285, .100)), thread=(.45, .33, .16), soil=.45, lift=1.7)
-PELT = dict(base=((.050, .038, .028), (.110, .086, .062)), trim=((.034, .026, .020), (.070, .055, .040)), thread=(.12, .10, .08), soil=.3, lift=1.4)
+PELT = dict(base=((.150, .120, .085), (.260, .210, .150)), trim=((.100, .078, .056), (.170, .136, .098)), thread=(.12, .10, .08), soil=.3, lift=1.4)
 BELT, HEM = 1.045, .640
 FURS = []
 
