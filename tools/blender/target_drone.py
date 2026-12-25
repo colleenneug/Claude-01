@@ -4147,7 +4147,7 @@ def build_target_drone():
     rig = machine_rig("TrainingDrone", [("root", None, (0, 0, 0), (0, .20, 0)), (BD, "root", big(C0), big(C0) + vec(0, 0, .25)), (FN, BD, big((0, .010, .400)), big((0, .010, .300))), (FI, BD, big(r), big(r) + unit(vec(1, .10, .16)) * .25)])
     ax = tuple(unit(vec(1, .10, .16)))
     POSES[:] = [{}, {FN: [((0, 0, 1), 20)], FI: [(ax, 28)], "fin.R": [((-ax[0], ax[1], ax[2]), 28)]}]
-    return dict(rig=rig, sets=sets, mats=mats, cull=("none",), parts=every, detail=[])
+    return dict(rig=rig, sets=sets, mats=mats, power={k: 3.0 for k in sets}, cull=("none",), parts=every, detail=[])
 
 
 if __name__ == "__main__":
