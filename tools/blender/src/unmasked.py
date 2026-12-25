@@ -224,7 +224,7 @@ def take_helmet_off(H, build):
         tuck_in(H.hair, o, np.asarray(H.P.J["head"], float) * k + vec(0, 0, .09 * k))
     who = next(iter(R["sets"])).rsplit("_", 1)[0]
     R["sets"][who + "_skin"] = [(o, None) for o in H.own]
-    R["ready"] = {**R.get("ready", {}), who + "_hair": (H.hair, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", H.sheet, out)))}
+    R["ready"] = {**R.get("ready", {}), who + "_hair": (H.hair, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", H.sheet, out), bool(H.hair.get("both"))))}
     R["parts"] += H.own + [H.hair]
     R["open"] = (np.asarray(H.at, float) * k, H.opening * k)
     if R.get("cull"):

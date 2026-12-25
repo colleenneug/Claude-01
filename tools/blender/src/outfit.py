@@ -736,7 +736,7 @@ def ready_person(who, scale, person, spec, skins, builds, garments, mats, fit, e
         R["reach"] = reach
     if hair:
         ob, tex = hair
-        R["ready"] = {who + "_hair": (ob, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", tex, out)))}
+        R["ready"] = {who + "_hair": (ob, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", tex, out), bool(ob.get("both"))))}
         R["parts"].append(ob)
     if lenses:
         R.setdefault("ready", {})[who + "_glass"] = (lenses, lambda out, m=lenses.data.materials[0]: m)
@@ -748,7 +748,7 @@ def head_of_hair(head, person, spec, mats, style=None, extra=None):
     """Brows, lashes and a hairstyle, sharing one strand texture. style: (function, arguments)."""
     s = {**SKIN, **spec}
     hc = np.array(s["hair"], float)
-    sheet = strand_sheet(hc * .45, hc * 1.25, hc * 2.0 + .01, brow=np.array(spec.get("brow_colour", hc * 1.35)) * 1.1, grey=spec.get("grey", 0.0), size=spec.get("sheet", 1024 if QUICK else 2048), fur=spec.get("fur"))
+    sheet = strand_sheet(hc * .45, hc * 1.25, hc * 2.0 + .01, brow=np.array(spec.get("brow_colour", hc * 1.35)) * 1.1, grey=spec.get("grey", 0.0), spread=spec.get("strands", .35), size=spec.get("sheet", 1024 if QUICK else 2048), fur=spec.get("fur"))
     L = Locks(head)
     if style:
         style[0](L, s, **style[1])

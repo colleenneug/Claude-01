@@ -46,6 +46,7 @@ def swept_back(L, s):
 
 def coils(L, s, layers, seed, size=(.0042, .0068), wide=.0112):
     """Layer upon layer of small round curls, each further out. layers: (gap between them, nearest, furthest)."""
+    L.both = True
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     for layer, (gap, lo, hi) in enumerate(layers):
@@ -79,6 +80,7 @@ def top_knot(L, s):
     G, n = hair_tied(L, s, (0, 5.0, 9.5), volume=.0062, loose=.05, wisps=5, only=top)
     hair_bun(L, G, n, .027, seed=5)
     hair_crop(L, s, ln=.0048, gap=.0046, wide=.0048, curl=.25, stand=.55, only=lambda c: not (c[2] > 6.4 and abs(c[0]) < 4.0 + .18 * c[2]))
+    L.both = False
 
 
 def low_bun(L, s):
@@ -205,6 +207,7 @@ def dreads(L, s):
 
 def shoulder_long(L, s):
     """Falls from a soft parting past the jaw, tucked behind one ear."""
+    L.both = True
     g = np.random.default_rng(41)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     L.underlay(lambda c: np.where((c[:, 2] > 1.2) | (c[:, 1] > -4.2), inside(c), -1), g, deep=.70, flow=lambda c: vec(1 if c[0] > 1.2 else -1, .15, -.15 * abs(c[0])))
@@ -233,6 +236,7 @@ def shoulder_long(L, s):
 
 def mohawk(L, s):
     """Shaved sides and a stiff, uneven crest."""
+    L.both = True
     g = np.random.default_rng(9)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     mid = lambda c: abs(c[0]) < 1.9 and (c[2] > 3.5 or c[1] > 0) and c[2] > -3.0
@@ -289,7 +293,7 @@ def build_kit_hair():
         sheet = strand_sheet(hc * .45, hc * 1.25, hc * 2.0 + .01, brow=hc * 1.35, grey=grey, size=1024 if QUICK else 2048)
         ob = L.build(name, hair_material(name, strand_images("shown_" + name, sheet, None)))
         log("%s: %d faces" % (name, len(ob.data.polygons)))
-        pack[name] = dict(sets={}, detail=[], parts=[ob], ready={name: (ob, lambda out, n=name, t=sheet: hair_material(n, strand_images(n, t, out)))})
+        pack[name] = dict(sets={}, detail=[], parts=[ob], ready={name: (ob, lambda out, n=name, t=sheet, b=L.both: hair_material(n, strand_images(n, t, out), b))})
     k = 0
     for name, r in pack.items():
         r["rig"] = kit_rig(name, P, fit, r["parts"] + (show if k == 0 else []))

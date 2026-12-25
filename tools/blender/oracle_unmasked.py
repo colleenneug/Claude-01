@@ -4526,6 +4526,7 @@ class Locks:
 
     def __init__(self, head):
         from mathutils.bvhtree import BVHTree
+        self.both = False                                                 # True: tufts that stand up and are seen from either side
         me = head.data
         self.co = np.array([v.co for v in me.vertices])
         self.vn = np.array([v.normal for v in me.vertices])
@@ -4688,6 +4689,8 @@ class Locks:
         ob = bpy.data.objects.new(name, me)
         bpy.context.scene.collection.objects.link(ob)
         me.materials.append(mat)
+        ob["both"] = int(self.both)
+        mat.use_backface_culling = not self.both
         G = {}
         for i, d in enumerate(self.w):
             for b, x in d.items():
@@ -4789,9 +4792,12 @@ def brows(L, spec, n=30, long=1.0, seed=8, lift=.0006):
                 L.card(pts, np.array([nn for _, nn in P]), .0044, .0030, 7 + int(g.integers(4)), True, arch=.05, soft=.9, flip=g.random() < .5)
 
 
-def hair_material(name, tex):
-    """Shared by the preview and the finished model."""
+def hair_material(name, tex, both=False):
+    """Shared by the preview and the finished model. Combed hair shows only its outside: the undersides of locks on the far side of the head
+    would stand out as black flakes along its outline. both: draw either side (tufts that stand up)."""
     m = baked_material(name, tex, 0, True)
+    m.use_backface_culling = not both
+    next(n for n in m.node_tree.nodes if n.type == "MATH").inputs[1].default_value = .38      # thin strands survive a few steps away
     p = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     p.inputs["Specular IOR Level"].default_value = .16                    # hair is matt between its strands; full shine turns dark curls white
     return m
@@ -4803,7 +4809,7 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     R = [q for q in L.roots(inside, gap, seed) if q[2][2] > .6 or q[2][1] > -4.2 or q[2][2] > s.get("sideburn", 1.2)]      # no loose tufts in front of the ears
-    R = [q for q in R if not (abs(q[2][0]) > 6.6 and -7.6 < q[2][1] < -2.8 and q[2][2] < 3.5)]           # nor any squashed on top of them
+    over_ear = lambda c: abs(c[0]) > 6.6 and -7.6 < c[1] < -2.8 and c[2] < 3.6      # only short ones there, or they are squashed on top of the ear
     R += [q for q in L.roots(inside, gap * .55, seed + 1) if abs(q[2][0] - part) < 1.1 and q[2][2] > 4]
     if only:                                                             # e.g. just what shows below a cap
         R = [q for q in R if only(q[2])]
@@ -4815,6 +4821,8 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         h = float(smooth(2.6, 6.4, z)) * float(smooth(5.5, .5, y))
         bk = float(smooth(-3.0, 1.0, y)) * (1 - h)
         ln = (side + (top - side) * h + (back - side) * bk) * g.uniform(.78, 1.18) * (.55 + .45 * min(1, e / 1.2))
+        if over_ear(c):
+            ln = min(ln, g.uniform(.009, .013))
         sd = 1.0 if x > part + g.normal(0, .5) else -1.0
         near = float(smooth(.75, .25, abs(x - part)))
         across = sd * sweep * (1 - .85 * near)                           # hair on the parting itself lies along it and hides the scalp
@@ -4832,9 +4840,9 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         k = 5 if ln < .03 else 7
         pts, ns = L.grow(p, start, ln, k, keep, bend, fall=.18, stiff=.62, hug=hug)
         edge = e < .8
-        col = int(g.choice((5, 6, 6, 7))) if edge else int(g.choice((1, 2, 2, 3, 3, 4)) if g.random() < .72 else g.choice((4, 5, 6)))
-        w = wide * g.uniform(.75, 1.2) * (.62 if edge else 1) * (.8 + .2 * h)
-        L.card(pts, ns, w, w * .62, col, flip=g.random() < .5, soft=.70, tilt=g.normal(0, .16), pinch=.7 if edge else 0)
+        col = int(g.choice((2, 3, 3, 4))) if edge else int(g.choice((1, 2, 2, 3, 3, 4)) if g.random() < .72 else g.choice((4, 5, 5)))      # sparser ones would break up into dashes from a step away
+        w = wide * g.uniform(.75, 1.2) * (.42 if edge else 1) * (.8 + .2 * h)
+        L.card(pts, ns, w, w * (.32 if edge else .62), col, flip=g.random() < .5, soft=.70, tilt=g.normal(0, .16), pinch=.45 if edge else 0)
     log("hair: %d locks" % len(R))
 
 
@@ -4887,15 +4895,18 @@ def hair_tied(L, s, to=(0, 9.5, 2.0), gap=.0078, volume=.0050, wide=.0165, seed=
             pts = pts + ns * np.clip(lift, 0, .004)[:, None]
         edge = e < .7
         w = wide * g.uniform(.8, 1.2) * (.72 if edge else 1)
-        L.card(pts, ns, w, w * .75, int(g.choice((2, 3, 4, 5))) if edge else int(g.choice((0, 1, 1, 2, 2, 3))), flip=g.random() < .5, soft=.70, tilt=g.normal(0, .10), v1=g.uniform(.72, .9), pinch=.75 if edge else 0)
+        L.card(pts, ns, w, w * .75, int(g.choice((2, 3, 4, 5))) if edge else int(g.choice((0, 1, 1, 2, 2, 3))), flip=g.random() < .5, soft=.70, tilt=g.normal(0, .10),
+               v0=max(0.0, .046 - .0035 / ln), v1=g.uniform(.72, .9), pinch=.75 if edge else .5 * abs(side))      # v0: on long locks the painted uneven start would leave a bare strip along the parting
     for _ in range(wisps):                                               # a few hairs that got away
         near = [q for q in front_ if abs(q[2][0]) > 4.5 and -2 < q[2][2] < 7.5 and q[2][1] < -1]
         if not near:
             break
         p, n, c = near[int(g.integers(len(near)))]
         x = c[0]
-        pts, ns = L.grow(p, vec(.25 * np.sign(x), -.25, -.6), g.uniform(.03, .065), 6, lambda t: .002 + .006 * t, lambda q, t, x=x: vec(.12 * np.sign(x), .15, -1), fall=.3, stiff=.6, hug=.3)
-        L.card(pts, ns, .0075, .0035, 7, soft=.8)
+        back = g.uniform(-.25, .55)                                      # each its own way, so that they do not hang in a row
+        pts, ns = L.grow(p, vec(.25 * np.sign(x), back - .2, -.6), g.uniform(.022, .055), 7, lambda t: .0016 + .005 * t, lambda q, t, x=x, back=back: vec(.12 * np.sign(x), back, -1), fall=.3, stiff=.6, hug=.3)
+        if len(pts) > 2:                                                 # a thin lock that is solid across: single hairs are finer than a pixel and would break up into dashes
+            L.card(pts, ns, g.uniform(.0011, .0019), .0005, int(g.integers(2)), soft=.8, v0=.10, v1=.55, tilt=g.normal(0, .3))
     log("tied hair: %d locks, gathered at %s" % (len(R), np.round(G, 3)))
     return G, gn
 
@@ -4907,6 +4918,19 @@ def hair_bun(L, G, n, r=.030, seed=4, flat=.72, bone="DEF-spine.006", col=(1, 2,
     a = unit(np.cross(n, vec(1, 0, .01)))
     b = np.cross(n, a)
     c = G + n * r * flat * .55
+    base, W, H = len(L.v), 18, 7                                          # a solid middle, so that nothing shines through between the ribbons
+    for i in range(H + 1):
+        for j in range(W + 1):
+            f, t = rad(-88 + 176 * i / H), 2 * math.pi * j / W
+            d = (a * math.cos(t) + b * math.sin(t)) * math.cos(f)
+            L.v.append(c + (d + n * math.sin(f) * flat) * r * .90)
+            L.n.append(unit(d + n * math.sin(f) / flat))
+            L.w.append({bone: 1.0})
+    for i in range(H):
+        for j in range(W):
+            q = base + i * (W + 1) + j
+            L.f.append([q, q + 1, q + W + 2, q + W + 1])
+            L.uv.append([((.42 + .16 * (i + y) / H) / 8, .80 + .14 * abs(((j + x) / W * 4) % 2 - 1)) for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))])
     for layer, (rr, cols, many) in enumerate(((.90, (0, 0), 16), (1.0, col, 30), (1.06, (4, 5, 6), 9))):
         for i in range(many):
             t0, turn = g.uniform(0, 7), g.uniform(1.3, 2.3)
@@ -4981,6 +5005,7 @@ def hair_wrap(L, c, d, r=.010, seed=5, bone="DEF-spine.006", rows=4, step=.0034)
 
 def hair_crop(L, s, ln=.012, gap=.0062, seed=3, stand=.9, wide=.0085, curl=.6, top=1.5, only=None):
     """Very short or tightly curled hair standing close to the head."""
+    L.both = True
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     R = [q for q in L.roots(inside, gap, seed) if (q[2][2] > s.get("sideburn", 1.2) or q[2][1] > -4.2) and (only is None or only(q[2]))]
@@ -6268,7 +6293,7 @@ def ready_person(who, scale, person, spec, skins, builds, garments, mats, fit, e
         R["reach"] = reach
     if hair:
         ob, tex = hair
-        R["ready"] = {who + "_hair": (ob, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", tex, out)))}
+        R["ready"] = {who + "_hair": (ob, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", tex, out), bool(ob.get("both"))))}
         R["parts"].append(ob)
     if lenses:
         R.setdefault("ready", {})[who + "_glass"] = (lenses, lambda out, m=lenses.data.materials[0]: m)
@@ -6280,7 +6305,7 @@ def head_of_hair(head, person, spec, mats, style=None, extra=None):
     """Brows, lashes and a hairstyle, sharing one strand texture. style: (function, arguments)."""
     s = {**SKIN, **spec}
     hc = np.array(s["hair"], float)
-    sheet = strand_sheet(hc * .45, hc * 1.25, hc * 2.0 + .01, brow=np.array(spec.get("brow_colour", hc * 1.35)) * 1.1, grey=spec.get("grey", 0.0), size=spec.get("sheet", 1024 if QUICK else 2048), fur=spec.get("fur"))
+    sheet = strand_sheet(hc * .45, hc * 1.25, hc * 2.0 + .01, brow=np.array(spec.get("brow_colour", hc * 1.35)) * 1.1, grey=spec.get("grey", 0.0), spread=spec.get("strands", .35), size=spec.get("sheet", 1024 if QUICK else 2048), fur=spec.get("fur"))
     L = Locks(head)
     if style:
         style[0](L, s, **style[1])
@@ -12164,7 +12189,7 @@ def take_helmet_off(H, build):
         tuck_in(H.hair, o, np.asarray(H.P.J["head"], float) * k + vec(0, 0, .09 * k))
     who = next(iter(R["sets"])).rsplit("_", 1)[0]
     R["sets"][who + "_skin"] = [(o, None) for o in H.own]
-    R["ready"] = {**R.get("ready", {}), who + "_hair": (H.hair, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", H.sheet, out)))}
+    R["ready"] = {**R.get("ready", {}), who + "_hair": (H.hair, lambda out: hair_material(who + "_hair", strand_images(who + "_hair", H.sheet, out), bool(H.hair.get("both"))))}
     R["parts"] += H.own + [H.hair]
     R["open"] = (np.asarray(H.at, float) * k, H.opening * k)
     if R.get("cull"):
