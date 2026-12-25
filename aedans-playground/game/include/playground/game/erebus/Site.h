@@ -54,7 +54,26 @@ struct Part {
   bool castShadow = true;
   bool terrain = false;        // an arena's floor: the Terrain surface, not Armour
   f32 anisotropy = 0.0f;       // brushed plate (DrawItem::anisoStrength)
+  // Part of a prop (Site::props[prop]): drawn as that prop's 3D model where
+  // the game has one, and as this box where it has not. It collides either way.
+  i32 prop = -1;
 };
+
+// A piece of furniture or kit with a 3D model (app/PropModels.h): a crew
+// counter, a notice board, a crate stack. The boxes it stands in for name it
+// (Part::prop); a prop no box names is only drawn when its model is there.
+struct SiteProp {
+  std::string id;                // the model's folder: "crew_counter", "crate_stack", ...
+  glm::vec3 position{0.0f};      // where it stands (the middle of its footprint, on the floor)
+  f32 yawDegrees = 0.0f;         // turns its front (+z as modelled) about up, as glm::rotate does
+  f32 size = 0.0f;               // its longest side, metres (0: as modelled)
+  bool castsShadow = true;       // small furniture does not: shadows cost a second draw
+};
+
+// Hands the parts from `first` on (in `parts`, a builder's or the site's) to
+// a new prop: drawn as its model where there is one.
+struct Site;
+void dressAsProp(Site& site, std::vector<Part>& parts, usize first, SiteProp prop);
 
 // A box that fires once when the player walks into it.
 struct SiteTrigger {
@@ -147,6 +166,7 @@ struct SiteRegion {
 
 struct Site {
   std::vector<Part> parts;
+  std::vector<SiteProp> props;
   glm::vec3 playerSpawn{0.0f};  // feet
   f32 playerYawDegrees = 0.0f;  // 0 looks down +X, 90 down +Z
   f32 floorY = 0.0f;            // the ground plane under everything

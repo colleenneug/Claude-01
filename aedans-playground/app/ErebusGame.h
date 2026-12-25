@@ -46,6 +46,7 @@
 
 #include "CharacterModels.h"
 #include "GunModels.h"
+#include "PropModels.h"
 #include "MissionScene.h"
 #include "SpaceScene.h"
 #include "ViewModel.h"
@@ -222,6 +223,8 @@ class ErebusGame final : public Scene {
   // before place_, so it goes after the scenes that draw them).
   std::unique_ptr<CharacterModels> characters_;
   std::unique_ptr<GunModels> guns_;
+  std::unique_ptr<PropModels> props_;
+  std::filesystem::path skies_;  // assets/skies (Skies.h)
   std::unique_ptr<game::erebus::ProfileStore> store_;
 
   Screen screen_ = Screen::SlotSelect;

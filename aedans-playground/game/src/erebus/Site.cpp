@@ -133,11 +133,15 @@ void buildHome(Site& s) {
   // ---------------- bedroom ----------------
   b.room(-7, 7, -34, -20, CEIL, false, true);
   // The bed you wake up beside, against the left wall: frame, mattress,
-  // pillow and headboard, so it reads as a bed and not as a crate.
+  // pillow and headboard, so it reads as a bed and not as a crate. (The bed
+  // model in their place: its foot, +z as modelled, out into the room.)
+  const usize bedFirst = b.parts.size();
   b.box(-6.6f, -3.4f, 0.0f, 0.45f, -31.0f, -27.6f, WOOD, true, 0.1f, 0.8f);
   b.box(-6.5f, -3.5f, 0.45f, 0.65f, -30.9f, -27.7f, FABRIC, true, 0.0f, 0.95f);
   b.box(-6.3f, -5.3f, 0.65f, 0.8f, -30.6f, -29.6f, glm::vec3(0.62f, 0.62f, 0.60f), false, 0.0f, 0.95f);
   b.box(-7.0f, -6.6f, 0.0f, 1.3f, -31.0f, -27.6f, WOOD, true, 0.1f, 0.8f);
+  dressAsProp(s, b.parts, bedFirst,
+              {.id = "bed", .position = {-5.2f, 0.0f, -29.3f}, .yawDegrees = 90.0f, .size = 3.2f, .castsShadow = false});
   // Wardrobe and desk on the right.
   b.box(5.2f, 7.0f, 0.0f, 2.3f, -33.6f, -30.6f, WOOD, true, 0.1f, 0.75f);
   b.box(4.8f, 7.0f, 0.0f, 0.8f, -26.0f, -23.6f, WOOD, true, 0.1f, 0.75f);
@@ -147,9 +151,12 @@ void buildHome(Site& s) {
   // far enough that getting to it is the first thing you do. Knee height on
   // purpose: anything over Level::kStepHeight is a wall, and a wall across
   // the only lane out of the room is not a lockbox.
+  const usize lockFirst = b.parts.size();
   b.box(-1.2f, 0.4f, 0.0f, 0.42f, -22.6f, -21.4f, LOCKER, true, 0.55f, 0.45f);
   b.lit(-1.2f, 0.4f, 0.42f, 0.46f, -22.62f, -22.5f, EXIT_SIGN, 0.7f);
   b.lit(-1.2f, 0.4f, 0.42f, 0.46f, -21.5f, -21.38f, EXIT_SIGN, 0.7f);
+  dressAsProp(s, b.parts, lockFirst,
+              {.id = "gun_lockbox", .position = {-0.4f, 0.0f, -22.0f}, .yawDegrees = 0.0f, .size = 1.1f, .castsShadow = false});
   // The power is out. What light there is comes from the fires outside.
   b.strips(-34, -20, CEIL, 4.5f, FIRE, 0.45f);
 
@@ -174,12 +181,21 @@ void buildHome(Site& s) {
     }
   }
   b.strips(-20, -6, CEIL, 3.5f, FIRE, 0.5f);
+  // Hall lights down its ceiling (the power is out: they only catch the fires).
+  for (const f32 z : {-17.0f, -9.0f}) {
+    s.props.push_back({.id = "hall_light", .position = {0.0f, CEIL - 1.06f, z}, .yawDegrees = 90.0f, .size = 3.0f,
+                       .castsShadow = false});
+  }
 
   // ---------------- living room and kitchen ----------------
   b.room(-8, 8, -6, 10, CEIL, true, true, 1.8f);
-  // The sofa and the bookshelf on the left...
+  // The sofa and the bookshelf on the left... (the sofa model in its place,
+  // facing into the room, its coffee table in front)
+  const usize sofaFirst = b.parts.size();
   b.box(-7.6f, -4.6f, 0.0f, 0.45f, -2.0f, 3.0f, FABRIC, true, 0.0f, 0.9f);
   b.box(-7.6f, -7.0f, 0.45f, 1.0f, -2.0f, 3.0f, FABRIC, true, 0.0f, 0.9f);
+  dressAsProp(s, b.parts, sofaFirst,
+              {.id = "sofa", .position = {-6.1f, 0.0f, 0.5f}, .yawDegrees = 90.0f, .size = 3.0f, .castsShadow = false});
   b.box(-7.6f, -7.0f, 0.0f, 2.2f, 5.0f, 9.0f, WOOD, true, 0.1f, 0.8f);
   // ...the kitchen down the right: counter, and the fridge.
   b.box(5.6f, 8.0f, 0.0f, 0.95f, -5.0f, 3.6f, PLASTER * 0.9f, true, 0.3f, 0.5f);
@@ -474,8 +490,16 @@ void buildKourou(Site& site) {
     const f32 z = -20.0f + static_cast<f32>(r) * 4.5f;
     for (int c = -1; c <= 1; c += 2) {
       const f32 x = static_cast<f32>(c) * 6.5f;
+      const usize first = b.parts.size();
       box(x - 4.0f, x + 4.0f, FLOOR + 0.30f, FLOOR + 0.42f, z - 0.35f, z + 0.35f, BENCH, true, 0.1f, 0.8f);
       box(x - 4.0f, x + 4.0f, FLOOR, FLOOR + 0.30f, z - 0.10f, z + 0.10f, TRUSS, true, 0.5f, 0.5f);
+      // Two crew benches along it, facing the range window (+z).
+      for (int k = 0; k < 2; ++k) {
+        const SiteProp bench{.id = "crew_bench", .position = {x - 2.0f + 4.0f * static_cast<f32>(k), FLOOR, z},
+                             .yawDegrees = 0.0f, .size = 1.95f, .castsShadow = false};
+        if (k == 0) dressAsProp(site, b.parts, first, bench);
+        else site.props.push_back(bench);
+      }
     }
   }
 
@@ -519,6 +543,12 @@ void buildKourou(Site& site) {
 
 }  // namespace
 
+void dressAsProp(Site& site, std::vector<Part>& parts, usize first, SiteProp prop) {
+  const auto index = static_cast<i32>(site.props.size());
+  site.props.push_back(std::move(prop));
+  for (usize i = first; i < parts.size(); ++i) parts[i].prop = index;
+}
+
 void addCrewPosts(Site& site, std::span<const CrewDef* const> crew) {
   Builder b;
   for (const CrewDef* def : crew) {
@@ -535,6 +565,7 @@ void addCrewPosts(Site& site, std::span<const CrewDef* const> crew) {
     const glm::vec3 front = def->position + forward * 1.3f;
     const glm::vec3 half = alongZ ? glm::vec3(1.3f, 0.0f, 0.45f) : glm::vec3(0.45f, 0.0f, 1.3f);
     const f32 y = def->position.y;
+    const usize deskFirst = b.parts.size();
     b.box(front.x - half.x, front.x + half.x, y, y + 1.05f, front.z - half.z, front.z + half.z,
           glm::vec3(0.19f, 0.21f, 0.25f), true, 0.75f, 0.45f);
     b.parts.back().wear = 0.7f;
@@ -542,7 +573,12 @@ void addCrewPosts(Site& site, std::span<const CrewDef* const> crew) {
     const glm::vec3 edge = front + forward * 0.40f;
     const glm::vec3 eh = alongZ ? glm::vec3(half.x * 0.92f, 0.0f, 0.05f) : glm::vec3(0.05f, 0.0f, half.z * 0.92f);
     b.lit(edge.x - eh.x, edge.x + eh.x, y + 1.02f, y + 1.08f, edge.z - eh.z, edge.z + eh.z, def->colour, 1.4f);
+    // The crew counter model, its front to whoever comes to it.
+    dressAsProp(site, b.parts, deskFirst,
+                {.id = "crew_counter", .position = {front.x, y, front.z}, .yawDegrees = yaw + 180.0f, .size = 2.6f,
+                 .castsShadow = false});
     if (!def->board) continue;
+    const usize boardFirst = b.parts.size();
     const glm::vec3 back = def->position - forward * 1.5f;
     const glm::vec3 bh = alongZ ? glm::vec3(2.3f, 0.0f, 0.125f) : glm::vec3(0.125f, 0.0f, 2.3f);
     b.box(back.x - bh.x, back.x + bh.x, y + 0.3f, y + 3.3f, back.z - bh.z, back.z + bh.z,
@@ -556,6 +592,10 @@ void addCrewPosts(Site& site, std::span<const CrewDef* const> crew) {
         b.lit(at.x - sh.x, at.x + sh.x, sy - 0.57f, sy + 0.57f, at.z - sh.z, at.z + sh.z, def->colour * 0.55f, 0.55f);
       }
     }
+    // The notice board model behind them, facing the same way they do.
+    dressAsProp(site, b.parts, boardFirst,
+                {.id = "notice_board", .position = {back.x, y + 0.3f, back.z}, .yawDegrees = yaw + 180.0f, .size = 4.2f,
+                 .castsShadow = false});
   }
   site.parts.insert(site.parts.end(), b.parts.begin(), b.parts.end());
 }
@@ -1000,6 +1040,23 @@ Site buildExpedition(const MissionDef& m) {
 // above, seeded 7: the same rules, the same counts, a portable layout.
 // ============================================================
 
+// The mission's props (its `prop` lines, in the site's own coordinates):
+// models where the game has them, each standing in a solid block if the
+// line gives one.
+void addMissionProps(Site& s, const MissionDef& m) {
+  for (const MissionProp& p : m.props) {
+    const usize first = s.parts.size();
+    if (p.block.y > 0.0f) {
+      Part box{.tint = {0.50f, 0.52f, 0.56f}, .metallic = 0.22f, .roughness = 0.46f, .wear = 0.7f};
+      box.min = glm::vec3(p.x - p.block.x, s.floorY, p.z - p.block.z);
+      box.max = glm::vec3(p.x + p.block.x, s.floorY + p.block.y, p.z + p.block.z);
+      s.parts.push_back(box);
+    }
+    dressAsProp(s, s.parts, first,
+                {.id = p.id, .position = {p.x, s.floorY, p.z}, .yawDegrees = p.yawDegrees, .size = p.size});
+  }
+}
+
 Site buildArena(const MissionDef& m) {
   Site s;
   s.arena = true;
@@ -1031,12 +1088,15 @@ Site buildArena(const MissionDef& m) {
   addBox(wallBase, glm::vec3(-half, 0, 0) + h, {kWallHalf, kWallHeight * 0.5f, half + kWallHalf});
   addBox(wallBase, glm::vec3(half, 0, 0) + h, {kWallHalf, kWallHeight * 0.5f, half + kWallHalf});
 
+  // The mission's props first, so random cover keeps clear of them.
+  const usize firstCover = s.parts.size();
+  addMissionProps(s, m);
+
   // Cover: about half blocks (chest high), a third long low barricades, the
   // rest pillars, tinted apart so you can tell at sixty metres which is which.
   Rng rng{7u};
   const f32 clearRadius = std::max(7.0f, size * 0.075f);
   const i32 attempts = std::clamp(static_cast<i32>(size * size / 190.0f * std::max(0.0f, m.coverDensity)), 0, 260);
-  const usize firstCover = s.parts.size();
   for (i32 i = 0; i < attempts; ++i) {
     const f32 x = rng.range(-half + 5.0f, half - 5.0f);
     const f32 z = rng.range(-half + 5.0f, half - 5.0f);
@@ -1111,7 +1171,11 @@ std::optional<Site> buildMissionSite(const MissionDef& m) {
     return s;
   }
   if (!m.mode.empty()) return std::nullopt;
-  if (isExpedition(m)) return buildExpedition(m);
+  if (isExpedition(m)) {
+    Site s = buildExpedition(m);
+    addMissionProps(s, m);
+    return s;
+  }
   if (!m.layout.empty()) return buildSite(m.layout);
   return buildArena(m);
 }

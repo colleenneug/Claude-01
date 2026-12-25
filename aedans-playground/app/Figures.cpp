@@ -1649,6 +1649,10 @@ void appendOperative(std::vector<render::MeshInstance>& out, const ViewModelMesh
       part(out, plate, sph, shoulder, {0, 0, -0.29f}, {0, 0, 0}, {0.10f, 0.10f, 0.10f});   // the elbow
       part(out, plate, box, shoulder, {0, 0, -0.42f}, {0, 0, 0}, {0.085f, 0.085f, 0.24f}); // the forearm, plated
       part(out, under, sph, shoulder, {0, 0, -0.55f}, {0, 0, 0}, {0.075f, 0.07f, 0.08f});  // the fist
+      if (op.daggerGuards != nullptr) {  // the dagger model goes in this hand instead
+        op.daggerGuards->push_back(glm::translate(shoulder, glm::vec3(0.0f, 0.0f, -0.62f)));
+        continue;
+      }
       part(out, grip, box, shoulder, {0, 0, -0.56f}, {0, 0, 0}, {0.032f, 0.032f, 0.11f});  // the grip
       part(out, guard, sph, shoulder, {0, 0, -0.495f}, {0, 0, 0}, {0.04f, 0.04f, 0.04f});  // the pommel
       part(out, guard, box, shoulder, {0, 0, -0.62f}, {0, 0, 0}, {0.13f, 0.022f, 0.028f}); // the guard

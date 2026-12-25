@@ -15,6 +15,7 @@
 //  E in range hands a Departure to whoever runs the game (ErebusGame).
 // =============================================================================
 
+#include "PropModels.h"
 #include "Scene.h"
 
 #include "playground/audio/AudioEngine.h"
@@ -51,6 +52,8 @@ struct SpaceSceneDesc {
   // Headless aids (the tests): fly at this body and press E when in range.
   std::string autopilot;
   bool autoEngage = false;
+  PropModels* props = nullptr;  // the ships and the Cradle as models (PropModels.h); null: the boxes
+  std::filesystem::path skies;  // assets/skies: space's sky is sky_cradle (Skies.h); empty: near-black
 };
 
 class SpaceScene final : public Scene {
@@ -98,6 +101,7 @@ class SpaceScene final : public Scene {
   render::Renderer& renderer_;
   platform::Window& window_;
   std::shared_ptr<const game::erebus::ContentLibrary> content_;
+  PropModels* props_ = nullptr;
   game::erebus::SpaceFlight flight_;
   render::MeshHandle sphere_, box_;
   std::vector<glm::vec3> stars_;   // directions, with a size and a brightness each

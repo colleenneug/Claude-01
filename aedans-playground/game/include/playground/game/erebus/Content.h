@@ -81,8 +81,25 @@ struct WaveSpawn {
   bool marsh = false;
 };
 
+// `prop <id> <x> <z> <yaw> <size> [<half width> <half depth> <height>]`: a
+// 3D model standing in an arena (app/PropModels.h; Site::props), turned
+// `yaw` degrees, its longest side `size` metres; with the last three, a solid
+// block that long and high where it stands (axis-aligned), so it is cover.
+struct MissionProp {
+  std::string id;
+  f32 x = 0.0f, z = 0.0f, yawDegrees = 0.0f, size = 0.0f;
+  glm::vec3 block{0.0f};  // half width, height, half depth; zero: nothing solid
+};
+
 struct MissionDef {
   std::string id, name;
+  std::vector<MissionProp> props;
+  // `core_model = <prop id>`: what its collect objective's items look like
+  // (app/PropModels.h: flight_recorder, guidance_core, ...); "" the data core.
+  std::string coreModel;
+  // `sky = <id>`: a 360-degree sky (app/Skies.h: sky_kourou, sky_fog, ...)
+  // in place of the zenith and horizon colours; "" those.
+  std::string sky;
   std::string objective, brief, zone;
   f32 arenaSize = 80.0f;
   std::vector<WaveSpawn> waves;

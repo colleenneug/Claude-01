@@ -273,6 +273,8 @@ void parseMissionKey(std::string_view k, std::string_view v, Reporter& report, M
     m.ambientSet = true;
   } else if (k == "fog_density") report.set(m.fogDensity, k, v);
   else if (k == "cover") report.set(m.coverDensity, k, v);
+  else if (k == "core_model") m.coreModel = std::string(v);
+  else if (k == "sky") m.sky = std::string(v);
   else if (k == "sun_intensity") report.set(m.sunIntensity, k, v);
   else if (k == "arena") report.set(m.arenaSize, k, v);
   else if (k == "reward") report.set(m.rewardChits, k, v);
@@ -624,6 +626,28 @@ MissionDef parseMission(std::string_view id, std::string_view text, std::string_
         else report.warn("unknown wave option '{}', ignored", tokens[4]);
       }
       m.waves.push_back({.enemyId = std::string(tokens[1]), .count = *count, .radius = *radius, .marsh = marsh});
+      return;
+    }
+    if (first == "prop" && tokens.size() >= 6) {
+      bool exact = true;
+      MissionProp p{.id = std::string(tokens[1])};
+      const std::optional<f32> x = leadingNumber<f32>(tokens[2], exact), z = leadingNumber<f32>(tokens[3], exact),
+                               yaw = leadingNumber<f32>(tokens[4], exact), size = leadingNumber<f32>(tokens[5], exact);
+      if (!x || !z || !yaw || !size) {
+        report.warn("malformed prop line '{}', skipped", line);
+        return;
+      }
+      p.x = *x;
+      p.z = *z;
+      p.yawDegrees = *yaw;
+      p.size = *size;
+      if (tokens.size() >= 9) {
+        const std::optional<f32> w = leadingNumber<f32>(tokens[6], exact), d = leadingNumber<f32>(tokens[7], exact),
+                                 h = leadingNumber<f32>(tokens[8], exact);
+        if (w && d && h) p.block = {*w, *h, *d};
+        else report.warn("prop '{}': its block is not three numbers, so it is not solid", tokens[1]);
+      }
+      m.props.push_back(std::move(p));
       return;
     }
     if (first == "boss" && tokens.size() >= 2) {

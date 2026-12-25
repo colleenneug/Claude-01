@@ -252,8 +252,30 @@ void buildCradle(Site& site) {
                           {16, DECK_A, 18},  {-17, DECK_A, -20}, {20, DECK_C, 20}, {-19, DECK_C, -22}};
   int n = 0;
   for (const auto& s : spots) {
-    const f32 h = 0.7f + static_cast<f32>((n++ * 37) % 8) * 0.1f;
+    const f32 h = 0.7f + static_cast<f32>((n * 37) % 8) * 0.1f;
+    const usize first = b.parts.size();
     b.box(s[0] - 0.7f, s[0] + 0.7f, s[1], s[1] + h, s[2] - 0.7f, s[2] + 0.7f, PAINT, true, 0.3f, 0.7f);
+    // The crate stack model, each one turned its own way (the same every visit).
+    dressAsProp(site, b.parts, first,
+                {.id = "crate_stack", .position = {s[0], s[1], s[2]}, .yawDegrees = static_cast<f32>((n * 3) % 4) * 90.0f,
+                 .size = 1.5f, .castsShadow = false});
+    ++n;
+  }
+
+  // ---------- a ship cradle in the ZVEZDA side bay, and vending machines
+  // along the port concourse wall (their boxes collide; their models show)
+  {
+    const usize first = b.parts.size();
+    b.box(27.6f, 34.4f, DECK_A, DECK_A + 1.2f, -4.0f, 8.0f, PAINT, true, 0.5f, 0.5f);
+    dressAsProp(site, b.parts, first,
+                {.id = "ship_cradle", .position = {31.0f, DECK_A, 2.0f}, .yawDegrees = 0.0f, .size = 12.0f});
+  }
+  for (const f32 z : {-15.0f, -13.6f, 14.0f}) {
+    const usize first = b.parts.size();
+    b.box(-29.9f, -28.9f, DECK_A, DECK_A + 1.95f, z - 0.55f, z + 0.55f, PAINT, true, 0.4f, 0.5f);
+    dressAsProp(site, b.parts, first,
+                {.id = "vending_machine", .position = {-29.4f, DECK_A, z}, .yawDegrees = 90.0f, .size = 1.95f,
+                 .castsShadow = false});
   }
 
   // ---------- strip light: the station lights itself with emissive strips

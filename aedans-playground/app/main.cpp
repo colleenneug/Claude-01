@@ -431,6 +431,7 @@ int main(int argc, char** argv) {
   // --scene erebus keeps its own. Declared before the scene, which draws them.
   std::unique_ptr<app::CharacterModels> missionCharacters;
   std::unique_ptr<app::GunModels> missionGuns;
+  std::unique_ptr<app::PropModels> sceneProps;
 
   // The scene. Declared after the Application, so it is destroyed first;
   // shutdown() also drops the callbacks below that refer to it.
@@ -468,6 +469,8 @@ int main(int argc, char** argv) {
     }
     scene = std::move(*erebusGame);
   } else if (options->scene == SceneChoice::Space) {
+    sceneProps = std::make_unique<app::PropModels>(renderer, jobs, exeDir / "assets" / "models" / "props",
+                                                   app::quality() == app::Quality::Low ? 1024u : 0u);
     auto content = game::erebus::ContentLibrary::load(exeDir / "assets" / "erebus");
     if (!content) {
       log::critical(Category::Game, "space could not start: {}", content.error().message);
@@ -477,7 +480,9 @@ int main(int argc, char** argv) {
         renderer, application.window(),
         {.content = std::make_shared<const game::erebus::ContentLibrary>(std::move(*content)),
          .autopilot = options->autopilot,
-         .autoEngage = options->autoEngage});
+         .autoEngage = options->autoEngage,
+         .props = sceneProps.get(),
+         .skies = exeDir / "assets" / "skies"});
     if (!spaceScene) {
       log::critical(Category::Game, "space could not start ({}): {}", describe(spaceScene.error().code),
                     spaceScene.error().message);
@@ -487,6 +492,8 @@ int main(int argc, char** argv) {
   } else if (options->scene == SceneChoice::Mission) {
     missionCharacters = std::make_unique<app::CharacterModels>(
         renderer, jobs, exeDir / "assets" / "models" / "characters", app::quality() == app::Quality::Low ? 1024u : 0u);
+    sceneProps = std::make_unique<app::PropModels>(renderer, jobs, exeDir / "assets" / "models" / "props",
+                                                   app::quality() == app::Quality::Low ? 1024u : 0u);
     missionGuns = std::make_unique<app::GunModels>(renderer, jobs, exeDir / "assets" / "models" / "guns",
                                                    app::quality() == app::Quality::Low ? 1024u : 0u);
     auto missionScene = app::MissionScene::create(
@@ -494,7 +501,9 @@ int main(int argc, char** argv) {
         {.contentRoot = std::filesystem::path(argv[0]).parent_path() / "assets" / "erebus",
          .missionId = options->mission,
          .characters = missionCharacters.get(),
-         .guns = missionGuns.get()});
+         .guns = missionGuns.get(),
+         .props = sceneProps.get(),
+         .skies = exeDir / "assets" / "skies"});
     if (!missionScene) {
       log::critical(Category::Game, "mission could not start ({}): {}", describe(missionScene.error().code),
                     missionScene.error().message);
@@ -525,6 +534,7 @@ int main(int argc, char** argv) {
     (void)assets.update();  // finish a few loaded files; never waits for one
     if (missionCharacters) missionCharacters->update();
     if (missionGuns) missionGuns->update();
+    if (sceneProps) sceneProps->update();
     if (!welcomeShown && assets.state(welcome) != engine::AssetState::Loading) {
       welcomeShown = true;
       if (const engine::TextAsset* text = assets.get(welcome)) {

@@ -31,6 +31,7 @@
 
 #include "CharacterModels.h"
 #include "GunModels.h"
+#include "PropModels.h"
 #include "Scene.h"
 #include "Quality.h"
 #include "Figures.h"
@@ -82,7 +83,9 @@ struct MissionSceneDesc {
   // The 3D models for players, crew and Cybers (null: everyone in boxes).
   // Must outlive the scene.
   CharacterModels* characters = nullptr;
-  GunModels* guns = nullptr;  // the guns and arms as models (GunModels.h); null: the boxes
+  GunModels* guns = nullptr;
+  PropModels* props = nullptr;  // crates, cores, furniture as models (PropModels.h); null: the boxes
+  std::filesystem::path skies;  // assets/skies (Skies.h); empty: the procedural sky always  // the guns and arms as models (GunModels.h); null: the boxes
 };
 
 // Which Strider model another player is drawn as: their doctrine's, known by
@@ -255,11 +258,14 @@ class MissionScene final : public Scene {
   // anyone whose model does not exist (yet) keeps their boxes.
   CharacterModels* characters_ = nullptr;
   GunModels* guns_ = nullptr;
+  PropModels* props_ = nullptr;
   std::vector<CharacterRig> operativeRigs_, crewRigs_, hostileRigs_;
   std::vector<f32> operativeSpeed_;
   std::vector<bool> crewAsModel_;
   std::vector<glm::vec3> crewLast_;
   void updateCharacters(f32 dt);
+  void extractSite(render::FrameData& frame) const;
+  bool drawGunItem(render::FrameData& frame, const std::string& weaponId, glm::vec3 at, f32 bob) const;
   void extractCharacters(render::FrameData& frame, f32 alpha) const;
   StationGuide stationGuide_;
   bool talking_ = false;

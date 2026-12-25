@@ -3,6 +3,7 @@
 // =============================================================================
 
 #include "MissionScene.h"
+#include "Skies.h"
 #include "ErebusAudio.h"
 #include "PlayerSettings.h"
 
@@ -15,6 +16,7 @@
 #include "playground/render/Primitives.h"
 
 #include <algorithm>
+#include <numbers>
 #include <cctype>
 #include <cmath>
 #include <format>
@@ -92,6 +94,7 @@ MissionScene::~MissionScene() {
 Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   characters_ = desc.characters;
   guns_ = desc.guns;
+  props_ = desc.props;
   content_ = desc.content;
   if (!content_) {
     auto loaded = erebus::ContentLibrary::load(desc.contentRoot);
@@ -132,7 +135,9 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   // the site says: a station has its own).
   const erebus::Site& site = world_->site();
   sunDirection_ = glm::length(site.sunDirection) > 0.5f ? site.sunDirection : kSunDirection;
-  if (Status s = renderer_.setEnvironment(render::ProceduralSky{.zenith = mission->skyZenith,
+  // The mission's 360-degree sky where it names one (Skies.h); else its two colours.
+  const bool panorama = !desc.skies.empty() && setSkyPanorama(renderer_, desc.skies, mission->sky, quality() == Quality::Low);
+  if (Status s = panorama ? Status{} : renderer_.setEnvironment(render::ProceduralSky{.zenith = mission->skyZenith,
                                                                 .horizon = mission->skyHorizon,
                                                                 .ground = mission->floorColour,
                                                                 .sunDirection = sunDirection_,
@@ -704,6 +709,9 @@ void MissionScene::extractCharacters(render::FrameData& frame, f32 alpha) const 
     const bool friendly = self || !world_->pvp() || (op.team != 0 && op.team == world_->operative(local_).team);
     const erebus::Weapon* gun = op.active >= 0 ? &op.guns[static_cast<usize>(op.active)] : nullptr;
     const bool daggers = op.phase.stage == erebus::PhaseStage::Dash;  // PHASE STEP: daggers out
+    // The Wraith's throwing dagger model in each hand, where it is made.
+    std::vector<glm::mat4> guards;
+    const bool daggerModel = daggers && props_ != nullptr && props_->get("throwing_dagger") != nullptr;
     appendOperative(frame.meshes, viewModel_,
                     {.feet = self ? phaseBody(alpha) : op.feet,
                      .yaw = daggers ? op.phase.facing() : op.yaw,
@@ -725,12 +733,16 @@ void MissionScene::extractCharacters(render::FrameData& frame, f32 alpha) const 
                      .daggers = daggers,
                      .slash = phaseSlash(op.phase),
                      .bladeGlow = kPhaseGlow,
+                     .daggerGuards = daggerModel ? &guards : nullptr,
                      // AEGIS BARRIER: the see-through armour, climbing or held.
                      .aegis = aegisShell(i).x,
                      .aegisGlow = aegisShell(i).y,
                      .aegisTime = static_cast<f32>(world_->missionSeconds()),
                      .aegisTint = kAegisGlow,
                      .armour = self ? ownArmour_ : u8{0}});
+    for (const glm::mat4& guard : guards) {  // its blade (+z as modelled) along the hand's -z
+      (void)props_->draw(frame, "throwing_dagger", glm::rotate(guard, std::numbers::pi_v<f32>, glm::vec3(0, 1, 0)), 0.57f);
+    }
   }
   const auto& people = crew_.people();
   for (usize i = 0; i < people.size() && i < crewAsModel_.size(); ++i) {
@@ -962,6 +974,48 @@ bool MissionScene::scoped() const noexcept {
   return aim_ > 0.85f && w != nullptr && w->def != nullptr && w->def->zoom > 1.0f;
 }
 
+void MissionScene::extractSite(render::FrameData& frame) const {
+  // The site's boxes, but where a prop's 3D model is ready (PropModels.h),
+  // the model in place of the boxes that stand for it (they still collide).
+  const erebus::Site& site = world_->site();
+  if (props_ == nullptr || site.props.empty() || siteMeshes_.size() != site.parts.size()) {
+    frame.meshes.insert(frame.meshes.end(), siteMeshes_.begin(), siteMeshes_.end());
+    return;
+  }
+  std::vector<bool> ready(site.props.size(), false);
+  for (usize i = 0; i < site.props.size(); ++i) ready[i] = props_->get(site.props[i].id) != nullptr;
+  for (usize i = 0; i < siteMeshes_.size(); ++i) {
+    const i32 prop = site.parts[i].prop;
+    if (prop >= 0 && ready[static_cast<usize>(prop)]) continue;
+    frame.meshes.push_back(siteMeshes_[i]);
+  }
+  for (usize i = 0; i < site.props.size(); ++i) {
+    if (!ready[i]) continue;
+    const erebus::SiteProp& p = site.props[i];
+    const glm::mat4 place = glm::rotate(glm::translate(glm::mat4(1.0f), p.position), glm::radians(p.yawDegrees),
+                                        glm::vec3(0.0f, 1.0f, 0.0f));
+    (void)props_->draw(frame, p.id, place, p.size, p.castsShadow);
+  }
+}
+
+bool MissionScene::drawGunItem(render::FrameData& frame, const std::string& weaponId, glm::vec3 at, f32 bob) const {
+  // A weapon waiting to be picked up, as its shape's gun model, level and
+  // turning (GunModels.h). False while there is none: draw the box.
+  if (guns_ == nullptr) return false;
+  const erebus::WeaponDef* def = content_->weapon(weaponId);
+  if (def == nullptr) return false;
+  const GunModel* gun = guns_->gun(erebus::gunShape(*def));
+  if (gun == nullptr) return false;
+  const engine::Bounds& b = gun->model->bounds();
+  glm::mat4 t = glm::translate(glm::mat4(1.0f), at + glm::vec3(0.0f, std::sin(bob) * 0.12f, 0.0f));
+  t = glm::rotate(t, bob * 0.8f, glm::vec3(0.0f, 1.0f, 0.0f));
+  t = glm::translate(t, -(b.min + b.max) * 0.5f);
+  const usize first = frame.meshes.size();
+  gun->model->extract(t, frame);
+  for (usize k = first; k < frame.meshes.size(); ++k) frame.meshes[k].castsShadow = false;
+  return true;
+}
+
 void MissionScene::extract(render::FrameData& frame, f64 alpha) {
   ++frames_;
   const auto blend = static_cast<f32>(alpha);
@@ -998,13 +1052,14 @@ void MissionScene::extract(render::FrameData& frame, f64 alpha) {
                            lamps_.begin() + static_cast<std::ptrdiff_t>(std::min(lampCap, lamps_.size())));
   if (q != Quality::Low) particles_.extract(frame.particles);
 
-  frame.meshes.insert(frame.meshes.end(), siteMeshes_.begin(), siteMeshes_.end());
+  extractSite(frame);
 
   extractGun(frame, pose);
   render::Material glow{.type = render::MaterialType::Emissive, .baseColourFactor = glm::vec4(kPickupTint, 1.0f)};
   glow.emissiveFactor = kPickupTint * kPickupGlow;
   for (const erebus::MissionWorld::Pickup& p : world_->pickups()) {
     if (p.takenBy(local_)) continue;
+    if (drawGunItem(frame, p.weaponId, p.drop.position, p.bob)) continue;
     const glm::vec3 at = p.drop.position + glm::vec3(0.0f, std::sin(p.bob) * 0.12f, 0.0f);
     glm::mat4 transform = glm::translate(glm::mat4(1.0f), at);
     transform = glm::rotate(transform, p.bob * 0.8f, glm::normalize(glm::vec3(0.2f, 1.0f, 0.1f)));
@@ -1273,19 +1328,38 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
   auto beam = [&](glm::vec3 at, f32 height, f32 width, glm::vec3 tint, f32 strength) {
     box(at + glm::vec3(0.0f, height * 0.5f, 0.0f), {width, height, width}, 0.0f, emissive(tint, strength), false);
   };
+  // The same items as 3D models, where they are made (PropModels.h): they
+  // bob and turn upright, so a crate stays a crate. False: draw the box.
+  auto prop = [&](std::string_view id, glm::vec3 at, f32 bob, f32 size) {
+    if (props_ == nullptr) return false;
+    glm::mat4 t = glm::translate(glm::mat4(1.0f), at + glm::vec3(0.0f, std::sin(bob) * 0.12f, 0.0f));
+    t = glm::rotate(t, bob * 0.8f, glm::vec3(0.0f, 1.0f, 0.0f));
+    return props_->draw(frame, id, t, size);
+  };
   // A data core: a cyan block with a tall beam, the reason you are in the room.
   for (usize i = 0; i < world_->cores().size(); ++i) {
     const erebus::MissionWorld::Core& c = world_->cores()[i];
     if (c.taken) continue;
     const f32 bob = time * 2.0f + static_cast<f32>(i) * 1.7f;
-    item(c.pos, bob, {0.3f, 0.48f, 0.3f}, {0.35f, 0.95f, 1.0f}, 3.8f);
+    // The mission's own item where it names one (core_model: a flight
+    // recorder, a guidance core, ...), at its own size within reason.
+    const std::string& coreModel = world_->mission().coreModel;
+    const std::string_view coreId = coreModel.empty() ? std::string_view("data_core") : std::string_view(coreModel);
+    f32 coreSize = 0.55f;
+    if (const engine::Model* m = props_ != nullptr ? props_->get(coreId) : nullptr) {
+      const glm::vec3 e = m->bounds().max - m->bounds().min;
+      coreSize = std::clamp(std::max({e.x, e.y, e.z}), 0.45f, 1.4f);
+    }
+    if (!prop(coreId, c.pos - glm::vec3(0.0f, 0.26f, 0.0f), bob, coreSize)) {
+      item(c.pos, bob, {0.3f, 0.48f, 0.3f}, {0.35f, 0.95f, 1.0f}, 3.8f);
+    }
     beam(c.pos, 6.0f, 0.06f, {0.35f, 0.95f, 1.0f}, 1.8f);
   }
   // A weapon a kill dropped: a gold slab with a beam, so one that fell
   // behind cover in a fight can still be found.
   for (const erebus::MissionWorld::Loot& l : world_->loot()) {
     if (((l.takenMask >> local_) & 1u) != 0) continue;
-    item(l.pos, l.bob, kPickupSize, {1.0f, 0.78f, 0.28f}, 3.4f);
+    if (!drawGunItem(frame, l.weaponId, l.pos, l.bob)) item(l.pos, l.bob, kPickupSize, {1.0f, 0.78f, 0.28f}, 3.4f);
     beam(l.pos, 4.4f, 0.07f, {1.0f, 0.78f, 0.28f}, 2.2f);
   }
   // Objective markers: lit and pulsing while they are the objective, a dim
@@ -1298,6 +1372,10 @@ void MissionScene::extractCombat(render::FrameData& frame, f32 alpha) const {
   }
   // Resupply: a small cube, amber for rounds, green for integrity.
   for (const erebus::MissionWorld::Supply& s : world_->supplies()) {
+    // The ammo crate and the health pack, where they are made.
+    if (prop(s.health ? "health_pack" : "ammo_crate", s.pos - glm::vec3(0.0f, 0.17f, 0.0f), s.bob, s.health ? 0.5f : 0.62f)) {
+      continue;
+    }
     item(s.pos, s.bob, glm::vec3(0.34f), s.health ? glm::vec3(0.4f, 0.95f, 0.55f) : glm::vec3(0.95f, 0.8f, 0.35f), 3.2f);
   }
   // Where you are meant to be going: a gold chevron on a stem, bobbing and

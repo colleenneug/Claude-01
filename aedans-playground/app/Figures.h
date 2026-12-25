@@ -87,6 +87,9 @@ struct OperativeLook {
   bool daggers = false;
   f32 slash = -1.0f;
   glm::vec3 bladeGlow{0.72f, 0.42f, 1.0f};
+  // When set, the daggers' boxes are not drawn: where each guard is (its
+  // blade along -z) goes here instead, for the dagger model (PropModels.h).
+  std::vector<glm::mat4>* daggerGuards = nullptr;
   // > 0: drawn as a glowing after-image in bladeGlow, this bright (0..1),
   // where a teleport left from.
   f32 ghost = 0.0f;

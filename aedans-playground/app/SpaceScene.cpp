@@ -3,6 +3,7 @@
 // =============================================================================
 
 #include "SpaceScene.h"
+#include "Skies.h"
 #include "PlayerSettings.h"
 
 #include "playground/game/erebus/MissionWorld.h"
@@ -58,6 +59,7 @@ Result<std::unique_ptr<SpaceScene>> SpaceScene::create(render::Renderer& rendere
                                                        const SpaceSceneDesc& desc) {
   if (!desc.content) return fail(Errc::InvalidArgument, "space: no content");
   std::unique_ptr<SpaceScene> scene(new SpaceScene(renderer, window, desc.content));
+  scene->props_ = desc.props;
   if (Status s = scene->build(desc); !s) return tl::unexpected(std::move(s.error()));
   return scene;
 }
@@ -73,7 +75,9 @@ Status SpaceScene::build(const SpaceSceneDesc& desc) {
   if (audio_ != nullptr && desc.undocked) audio_->play(erebus::Sfx::Undock);
   if (flight_.empty()) return fail(Errc::InvalidArgument, "space: no planets in content/planets - nowhere to fly");
   // Out here the environment is all but black: the only light is the sun.
-  if (Status s = renderer_.setEnvironment(render::ProceduralSky{.zenith = {0.0016f, 0.0018f, 0.0035f},
+  // The sky: the Cradle's nebula and stars where the picture is there.
+  const bool panorama = !desc.skies.empty() && setSkyPanorama(renderer_, desc.skies, "sky_cradle", quality() == Quality::Low);
+  if (Status s = panorama ? Status{} : renderer_.setEnvironment(render::ProceduralSky{.zenith = {0.0016f, 0.0018f, 0.0035f},
                                                                 .horizon = {0.0016f, 0.0018f, 0.0035f},
                                                                 .ground = {0.0016f, 0.0018f, 0.0035f},
                                                                 .sunDirection = kSunDirection,
@@ -254,7 +258,15 @@ void SpaceScene::extract(render::FrameData& frame, f64 alpha) {
       frame.meshes.push_back({.mesh = sphere_, .material = planetSurface(b), .transform = m, .castsShadow = false});
       continue;
     }
-    // The Cradle: a lit ring of blocks round a long core (Space::collect).
+    // The Cradle, as its model (PropModels.h): its long spine along x, as
+    // the blocks lay. Until it loads, a lit ring of blocks round a long core
+    // (Space::collect).
+    if (props_ != nullptr &&
+        props_->draw(frame, "cradle_station",
+                     glm::rotate(glm::translate(glm::mat4(1.0f), b.pos), std::numbers::pi_v<f32> * 0.5f, glm::vec3(0, 1, 0)),
+                     b.radius * 2.6f, false, true)) {
+      continue;
+    }
     render::Material hull{.type = MaterialType::Armour, .baseColourFactor = glm::vec4(b.tint, 1.0f),
                           .metallicFactor = 0.9f, .roughnessFactor = 0.34f};
     hull.wear = 0.5f;
@@ -283,6 +295,13 @@ void SpaceScene::extract(render::FrameData& frame, f64 alpha) {
     const erebus::ShipDef* def = content_->ship(o.shipId);
     const glm::vec3 colour = def != nullptr ? def->colour : glm::vec3(0.6f, 0.65f, 0.7f);
     const glm::mat4 at = glm::rotate(glm::translate(glm::mat4(1.0f), o.pos), -o.yaw, glm::vec3(0, 1, 0));
+    // Their ship's model where it is made (ship_<id>): its nose (+z as
+    // modelled) turned to the boxes' front (+x), as big as it was built.
+    if (props_ != nullptr &&
+        props_->draw(frame, "ship_" + o.shipId, glm::rotate(at, std::numbers::pi_v<f32> * 0.5f, glm::vec3(0, 1, 0)), 0.0f,
+                     false, true)) {
+      continue;
+    }
     render::Material hull{.type = MaterialType::Armour, .baseColourFactor = glm::vec4(colour, 1.0f),
                           .metallicFactor = 0.8f, .roughnessFactor = 0.35f};
     frame.meshes.push_back({.mesh = box_, .material = hull, .transform = glm::scale(at, glm::vec3(9.0f, 2.4f, 4.0f)),

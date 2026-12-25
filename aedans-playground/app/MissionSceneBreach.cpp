@@ -81,8 +81,23 @@ void drawDigit(const Shapes& s, int digit, glm::vec3 c, glm::vec3 x, glm::vec3 y
 
 // The disc: a dark metal puck, its rim lit, a hot core, three notches that
 // turn with it.
-void drawDisc(const Shapes& s, glm::vec3 centre, glm::vec3 normal, f32 spin, f32 scale, f32 heat) {
+// With `props`, the Oracle's hacking disc model where it is made (flat in
+// its own x and z, as the puck lies), at the puck's size, spinning with it.
+void drawDisc(const Shapes& s, glm::vec3 centre, glm::vec3 normal, f32 spin, f32 scale, f32 heat,
+              PropModels* props = nullptr) {
   const f32 dia = 0.075f * scale, thick = 0.016f * scale;
+  if (props != nullptr) {
+    const glm::vec3 a0 = orthoTo(std::abs(normal.y) < 0.9f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f),
+                                 normal);
+    const glm::vec3 b0 = glm::cross(a0, normal);
+    const glm::vec3 x = a0 * std::cos(spin) + b0 * std::sin(spin);
+    glm::mat4 place(1.0f);
+    place[0] = glm::vec4(x, 0.0f);
+    place[1] = glm::vec4(normal, 0.0f);
+    place[2] = glm::vec4(glm::cross(x, normal), 0.0f);
+    place[3] = glm::vec4(centre, 1.0f);
+    if (props->draw(s.frame, "hacking_disc", place, dia * 1.25f, false, true)) return;
+  }
   s.limb(centre - normal * (thick * 0.5f), centre + normal * (thick * 0.5f), dia, plate());
   s.limb(centre + normal * (thick * 0.5f), centre + normal * (thick * 0.62f), dia * 0.62f, glass());
   s.ring(centre, normal, dia * 0.5f, 0.004f * scale, glowing(3.0f * heat), 24);
@@ -245,7 +260,7 @@ void MissionScene::extractBreach(render::FrameData& frame, const engine::CameraP
       // It flies flat, spinning fast, tipped a little the way it goes.
       const glm::vec3 v = glm::length(run.discVel) > 1e-3f ? glm::normalize(run.discVel) : up;
       const glm::vec3 n = glm::normalize(up * 0.9f - v * 0.25f);
-      drawDisc(s, run.disc, n, clock * 30.0f, 1.0f, 1.3f);
+      drawDisc(s, run.disc, n, clock * 30.0f, 1.0f, 1.3f, props_);
       frame.pointLights.push_back({.position = run.disc, .colour = kBreachGlow, .intensity = 1.4f, .range = 4.5f});
     } else if (run.stage == erebus::BreachStage::Burst) {
       const f32 a = std::clamp(run.t / std::max(1e-3f, k.burstSeconds), 0.0f, 1.0f);  // 0 .. 1
@@ -517,7 +532,7 @@ void MissionScene::extractBreach(render::FrameData& frame, const engine::CameraP
     drawArm(s, down, false, v.dir({-0.3f, -0.85f, -0.4f}));
   }
   if (discScale > 0.0f) {
-    drawDisc(s, discAt, discN, clock * 9.0f, discScale, 0.6f + 0.6f * discScale);
+    drawDisc(s, discAt, discN, clock * 9.0f, discScale, 0.6f + 0.6f * discScale, props_);
     frame.pointLights.push_back({.position = discAt + discN * 0.03f, .colour = kBreachGlow,
                                  .intensity = 0.3f * discScale, .range = 0.8f});
   }
