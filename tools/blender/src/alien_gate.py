@@ -202,7 +202,7 @@ def build_alien_gate():
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), ("field", RT, c, (0, 1, CZ)), ("claws", RT, c, (0, 1, CZ)), ("shards", RT, c, (0, 0, CZ + 1))]
     R = build_place("Alien Gate", 6.2, {"gate_ring": lambda M, S: (ring(M, S), crystals(M, S)), "gate_field": lambda M, S: (field_(M, S), claws(M, S)), "gate_foot": ground}, bones, res=700,
                        alien=dict(glow=MAGENTA_, core=(1.0, .62, .86), fire=((.060, .001, .030), MAGENTA_, (1.0, .50, .78)), gem=((.012, .006, .024), (.062, .022, .100), (.400, .170, .500), .18), gemscale=.9, shell=((.019, .017, .032), (.060, .054, .090)), deep=((.0085, .0078, .0128), (.027, .024, .038)), bronze=((.135, .055, .105), (.300, .145, .240)), oil=(.080, .020, .110), scale=.5))
-    R["power"] = {"gate_field": 1.7}                                           # the whirlpool: strong, but its magenta must not wash out to white
+    R["power"] = {"gate_field": 1.7, "gate_foot": 3.0, "gate_ring": 3.0}                                           # the whirlpool: strong, but its magenta must not wash out to white
     return R
 
 

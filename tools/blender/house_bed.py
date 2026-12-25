@@ -6287,6 +6287,57 @@ def sheet_grid(w, l, nx, ny, keep=None):
     return [P[v] for v in used], [tuple(m[v] for v in f) for f in F]
 
 
+def iron(pts, faces, rounds=60, above=()):
+    """Press out the tight pinches where settled cloth folds back on itself. above: [(x0, x1, f0, f1, z)] tops it must stay on."""
+    P = np.array(pts, float)
+    F = np.array(faces)
+    n = len(P)
+    side, pairs = {}, []
+    for i, f in enumerate(faces):
+        for a, b in zip(f, f[1:] + f[:1]):
+            e = (min(a, b), max(a, b))
+            if e in side:
+                pairs.append((side[e], i))
+            else:
+                side[e] = i
+    pairs = np.array(pairs)
+    E = np.array(sorted(side))
+    A, B = np.concatenate([E[:, 0], E[:, 1]]), np.concatenate([E[:, 1], E[:, 0]])
+    count = np.bincount(A, minlength=n)[:, None] + 1e-9
+    unit = lambda v: v / (np.linalg.norm(v, axis=1)[:, None] + 1e-12)
+
+    def tight():
+        a, b, c, d = (P[F[:, k]] for k in range(4))
+        N = unit(np.cross(c - a, d - b))
+        bad = np.zeros(len(F), bool)
+        for u, v, w in ((a, b, c), (a, c, d), (b, c, d), (a, b, d)):          # any half of a square that leans far off its own square
+            bad |= np.einsum("ij,ij->i", unit(np.cross(v - u, w - u)), N) < .55
+        k = np.einsum("ij,ij->i", N[pairs[:, 0]], N[pairs[:, 1]]) < .30        # two neighbours more than 70 degrees apart
+        bad[pairs[k].ravel()] = True
+        return bad
+    first = tight().sum()
+    heat = np.zeros(n)
+    for r in range(rounds):
+        bad = tight()
+        if not bad.any():
+            break
+        h = np.zeros(n)
+        h[F[bad].ravel()] = 1.0
+        for _ in range(2):
+            m = h.copy()
+            np.maximum.at(m, A, h[B] * .7)
+            h = m
+        heat = np.maximum(heat * .8, h)
+        mean = np.zeros_like(P)
+        np.add.at(mean, A, P[B])
+        P += (mean / count - P) * (heat * .6)[:, None]
+        for x0, x1, f0, f1, z in above:
+            on = (P[:, 0] > x0) & (P[:, 0] < x1) & (P[:, 1] > f0) & (P[:, 1] < f1) & (P[:, 2] > z - .06)
+            P[on, 2] = np.maximum(P[on, 2], z)
+    log("cloth pressed: %d tight squares -> %d" % (first, tight().sum()))
+    return P
+
+
 def cloth_part(M, pts, faces, flat, mat, th=.004, bone=RT):
     """Settled cloth with thickness: outside, inside and hems. flat: each point's place on the uncut cloth."""
     P = np.array([g3(*p) for p in pts])
@@ -7866,9 +7917,9 @@ def bedding(M, S):
     b2 = cushion(M, p1, .68, .45, .225, "sheet2", .10, ("sheet2", .0034), 5, ((.05, .00, .130, .062), (-.17, .06, .07, .018)), .0088, 44, ears=.030)
     # rumpled top sheet: gathered, then dropped on the bed until it settles; half of it goes over the side
     P, F, flat = crumpled(2.10, 2.10, 84, 84, (BX + .15, .20), (.74, .69), TOP + .17, 4, .085, 14)
-    body = [b1, b2, *[solid_box(BX + e * (BW / 2 + .022), 0, .25, .040, BL + .06, .155) for e in (-1, 1)], solid_box(BX, BL / 2 + .035, .23, BW + .10, .070, .47), solid_box(TX, TF, TH_ / 2, TW + .02, TD + .02, TH_)]
+    body = [b1, b2, *[solid_box(BX + e * (BW / 2 + .022), 0, .25, .040, BL + .06, .155) for e in (-1, 1)], solid_box(BX, BL / 2 + .035, .23, BW + .10, .070, .47), solid_box(TX, TF, TH_ / 2, TW + .02, TD + .02, TH_), solid_box(.36, .10, .036, .112, .266, .072, 24)]
     P = drop_cloth(P, F, body, 70, stiff=2.4, weight=.40, gap=.007, floor=0.0, seed=4)
-    V = P
+    V = iron(P, F, 60, [(BX - BW / 2 + .03, BX + BW / 2 - .03, -BL / 2, BL / 2 - .03, TOP + .006)])
     cloth_part(M, V, F, flat, "sheet3", .0050)
 
 

@@ -44,9 +44,9 @@ def bedding(M, S):
     b2 = cushion(M, p1, .68, .45, .225, "sheet2", .10, ("sheet2", .0034), 5, ((.05, .00, .130, .062), (-.17, .06, .07, .018)), .0088, 44, ears=.030)
     # rumpled top sheet: gathered, then dropped on the bed until it settles; half of it goes over the side
     P, F, flat = crumpled(2.10, 2.10, 84, 84, (BX + .15, .20), (.74, .69), TOP + .17, 4, .085, 14)
-    body = [b1, b2, *[solid_box(BX + e * (BW / 2 + .022), 0, .25, .040, BL + .06, .155) for e in (-1, 1)], solid_box(BX, BL / 2 + .035, .23, BW + .10, .070, .47), solid_box(TX, TF, TH_ / 2, TW + .02, TD + .02, TH_)]
+    body = [b1, b2, *[solid_box(BX + e * (BW / 2 + .022), 0, .25, .040, BL + .06, .155) for e in (-1, 1)], solid_box(BX, BL / 2 + .035, .23, BW + .10, .070, .47), solid_box(TX, TF, TH_ / 2, TW + .02, TD + .02, TH_), solid_box(.36, .10, .036, .112, .266, .072, 24)]
     P = drop_cloth(P, F, body, 70, stiff=2.4, weight=.40, gap=.007, floor=0.0, seed=4)
-    V = P
+    V = iron(P, F, 60, [(BX - BW / 2 + .03, BX + BW / 2 - .03, -BL / 2, BL / 2 - .03, TOP + .006)])
     cloth_part(M, V, F, flat, "sheet3", .0050)
 
 

@@ -6816,6 +6816,57 @@ def sheet_grid(w, l, nx, ny, keep=None):
     return [P[v] for v in used], [tuple(m[v] for v in f) for f in F]
 
 
+def iron(pts, faces, rounds=60, above=()):
+    """Press out the tight pinches where settled cloth folds back on itself. above: [(x0, x1, f0, f1, z)] tops it must stay on."""
+    P = np.array(pts, float)
+    F = np.array(faces)
+    n = len(P)
+    side, pairs = {}, []
+    for i, f in enumerate(faces):
+        for a, b in zip(f, f[1:] + f[:1]):
+            e = (min(a, b), max(a, b))
+            if e in side:
+                pairs.append((side[e], i))
+            else:
+                side[e] = i
+    pairs = np.array(pairs)
+    E = np.array(sorted(side))
+    A, B = np.concatenate([E[:, 0], E[:, 1]]), np.concatenate([E[:, 1], E[:, 0]])
+    count = np.bincount(A, minlength=n)[:, None] + 1e-9
+    unit = lambda v: v / (np.linalg.norm(v, axis=1)[:, None] + 1e-12)
+
+    def tight():
+        a, b, c, d = (P[F[:, k]] for k in range(4))
+        N = unit(np.cross(c - a, d - b))
+        bad = np.zeros(len(F), bool)
+        for u, v, w in ((a, b, c), (a, c, d), (b, c, d), (a, b, d)):          # any half of a square that leans far off its own square
+            bad |= np.einsum("ij,ij->i", unit(np.cross(v - u, w - u)), N) < .55
+        k = np.einsum("ij,ij->i", N[pairs[:, 0]], N[pairs[:, 1]]) < .30        # two neighbours more than 70 degrees apart
+        bad[pairs[k].ravel()] = True
+        return bad
+    first = tight().sum()
+    heat = np.zeros(n)
+    for r in range(rounds):
+        bad = tight()
+        if not bad.any():
+            break
+        h = np.zeros(n)
+        h[F[bad].ravel()] = 1.0
+        for _ in range(2):
+            m = h.copy()
+            np.maximum.at(m, A, h[B] * .7)
+            h = m
+        heat = np.maximum(heat * .8, h)
+        mean = np.zeros_like(P)
+        np.add.at(mean, A, P[B])
+        P += (mean / count - P) * (heat * .6)[:, None]
+        for x0, x1, f0, f1, z in above:
+            on = (P[:, 0] > x0) & (P[:, 0] < x1) & (P[:, 1] > f0) & (P[:, 1] < f1) & (P[:, 2] > z - .06)
+            P[on, 2] = np.maximum(P[on, 2], z)
+    log("cloth pressed: %d tight squares -> %d" % (first, tight().sum()))
+    return P
+
+
 def cloth_part(M, pts, faces, flat, mat, th=.004, bone=RT):
     """Settled cloth with thickness: outside, inside and hems. flat: each point's place on the uncut cloth."""
     P = np.array([g3(*p) for p in pts])
@@ -8028,7 +8079,7 @@ def build_alien_gate():
     bones = [(RT, None, (0, 0, 0), (0, 0, 1)), ("field", RT, c, (0, 1, CZ)), ("claws", RT, c, (0, 1, CZ)), ("shards", RT, c, (0, 0, CZ + 1))]
     R = build_place("Alien Gate", 6.2, {"gate_ring": lambda M, S: (ring(M, S), crystals(M, S)), "gate_field": lambda M, S: (field_(M, S), claws(M, S)), "gate_foot": ground}, bones, res=700,
                        alien=dict(glow=MAGENTA_, core=(1.0, .62, .86), fire=((.060, .001, .030), MAGENTA_, (1.0, .50, .78)), gem=((.012, .006, .024), (.062, .022, .100), (.400, .170, .500), .18), gemscale=.9, shell=((.019, .017, .032), (.060, .054, .090)), deep=((.0085, .0078, .0128), (.027, .024, .038)), bronze=((.135, .055, .105), (.300, .145, .240)), oil=(.080, .020, .110), scale=.5))
-    R["power"] = {"gate_field": 1.7}                                           # the whirlpool: strong, but its magenta must not wash out to white
+    R["power"] = {"gate_field": 1.7, "gate_foot": 3.0, "gate_ring": 3.0}                                           # the whirlpool: strong, but its magenta must not wash out to white
     return R
 
 
