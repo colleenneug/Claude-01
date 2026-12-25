@@ -275,6 +275,7 @@ void parseMissionKey(std::string_view k, std::string_view v, Reporter& report, M
   else if (k == "cover") report.set(m.coverDensity, k, v);
   else if (k == "core_model") m.coreModel = std::string(v);
   else if (k == "sky") m.sky = std::string(v);
+  else if (k == "ground") m.ground = std::string(v);
   else if (k == "sun_intensity") report.set(m.sunIntensity, k, v);
   else if (k == "arena") report.set(m.arenaSize, k, v);
   else if (k == "reward") report.set(m.rewardChits, k, v);

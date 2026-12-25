@@ -100,6 +100,9 @@ struct MissionDef {
   // `sky = <id>`: a 360-degree sky (app/Skies.h: sky_kourou, sky_fog, ...)
   // in place of the zenith and horizon colours; "" those.
   std::string sky;
+  // `ground = <id>`: a ground texture over its floors (app/Grounds.h: pad,
+  // city, cobbles, snow, sand, clay, cave, deck); "" the floors as they are.
+  std::string ground;
   std::string objective, brief, zone;
   f32 arenaSize = 80.0f;
   std::vector<WaveSpawn> waves;
