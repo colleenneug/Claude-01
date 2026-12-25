@@ -274,7 +274,7 @@ def hair_edge(x, y, z, s=SKIN):
     a = np.abs(x)
     top = z - (s["hairline"] - s["peak"] * np.exp(-(x / 1.6) ** 2) + .45 * np.clip(1 - np.abs(a - 4.3) / 1.9, 0, 1) * (1 + s.get("recede", 0)) + s.get("bald", 0))
     fore = np.interp(z, (-3, 0, 2.2, 3.6, 5.0, 6.6, 8.5), (-7.7, -7.9, -8.3, -9.5, -10.6, -11.4, -12.2)) + s.get("recede", 0) * .8 * np.clip((z - 3) / 3, 0, 1)
-    low = np.interp(y, (-9.0, -7.5, -7.1, -3.5, -2.9, -1.5, .6, 6), (s.get("burns", -1.6), s.get("burns", -1.6), 2.6, 2.8, 1.2, -4.0, -5.6, -6.0))
+    low = np.interp(y, (-9.0, -7.5, -7.1, -3.5, -2.9, -1.5, .6, 6), (s.get("burns", -1.6), s.get("burns", -1.6), 2.0, 2.1, .9, -4.0, -5.6, -6.0))
     side = np.minimum(y - fore, z - low)
     return np.where(a > 5.6, side, np.where(y > -5.5, z - low, np.maximum(top, np.where(a > 4.4, side, -9))))
 
@@ -288,7 +288,7 @@ def paint_face(F, lips, spec):
     pore, cell, crackle = f.v[..., 0], f.v[..., 1], f.v[..., 2]
     age, tone, warm, cool = s["age"], np.array(s["tone"]), np.array(s["warm"]), np.array(s["cool"])
     mixc = lambda c, k, t: c + (np.asarray(t, np.float32) - c) * np.clip(k, 0, 1)[..., None].astype(np.float32)
-    ear = np.clip((f.a - 7.15) / .5, 0, 1) * np.clip((f.y + 9.5) / 1.5, 0, 1) * (f.z > -6.2) * np.clip((3.1 - f.z) / .6, 0, 1)
+    ear = np.clip((f.a - 7.15) / .5, 0, 1) * np.clip((f.y + 9.5) / 1.5, 0, 1) * (f.z > -6.2) * np.clip((2.3 - f.z) / .7, 0, 1) * np.clip((-1.7 - f.y) / .9, 0, 1)
     lip = np.clip((lips - .28) / .40, 0, 1)
     face = f.front
     # ---- colour, from deep to shallow
@@ -336,7 +336,7 @@ def paint_face(F, lips, spec):
         col = mixc(col, jaw * dots * .80 * min(1.2, s["stubble"]), np.array(s["hair"]) * 1.4)
         f.h += (jaw * dots * .05 * s["stubble"]).astype(np.float32)
     # ---- skin of the scalp under the hair, and the hair's own soft edge
-    scalp = np.clip((hair_edge(f.x, f.y, f.z, s) + s.get("fill", 0) + (n2 - .5) * .9 + (n1 - .5) * .5) / .85, 0, 1) * (1 - ear)
+    scalp = np.clip((hair_edge(f.x, f.y, f.z, s) + s.get("fill", 0) + (n2 - .5) * .9 + (n1 - .5) * .5) / (.85 + 1.9 * min(1.0, max(0.0, (.75 - s["scalp"]) / .3))), 0, 1) * (1 - ear)      # a shaved head fades out, it has no drawn edge
     if s["scalp"]:
         st = np.clip((.40 - pore) * 5, 0, 1)
         hc = np.array(s["hair"])
@@ -1153,7 +1153,7 @@ def hair_tied(L, s, to=(0, 9.5, 2.0), gap=.0078, volume=.0050, wide=.0165, seed=
         ln = math.acos(max(-1, min(1, float(a @ b)))) * .5 * (np.linalg.norm(p - mid) + np.linalg.norm(G - mid)) * 1.04
         if ln < .012:
             continue
-        side = 0.0 if part is None else float(smooth(5.0, 0, abs(c[0] - part))) * float(smooth(0, 5, c[2])) * (1 if c[0] > part else -1)
+        side = 0.0 if part is None else float(smooth(5.0, 0, abs(c[0] - part))) * float(smooth(0, 5, c[2])) * float(smooth(3.5, -1.5, c[1])) * (1 if c[0] > part else -1)      # it closes again behind the crown
         aim = lambda q, t, sd=side: unit(G - q) + vec(sd * .9 * (1 - t) ** 2, 0, 0)
         if over:                                                         # a low tail: hair from the brow first goes back over the crown
             k_ = float(smooth(-1.0, -6.0, c[1])) * float(smooth(3.0, 6.0, c[2]))
@@ -1293,6 +1293,8 @@ def hair_crop(L, s, ln=.012, gap=.0062, seed=3, stand=.9, wide=.0085, curl=.6, t
     L.underlay(lambda c: np.where((c[:, 2] > s.get("sideburn", 1.2)) | (c[:, 1] > -4.2), inside(c), -1) if only is None else np.array([float(inside(q[None])[0]) if only(q) else -1 for q in c]), g)
     for p, n, c in R:
         e = float(inside(c[None])[0])
+        if e < .18 and c[1] < -3.0 and c[2] < 4.5:                       # no loose tufts round the ear
+            continue
         h = float(smooth(0, 8, c[2]))
         w = wide * g.uniform(.8, 1.25)
         q = ln * (1 + (top - 1) * h) * g.uniform(.7, 1.2) * min(1, .45 + .4 * e)
@@ -1312,6 +1314,28 @@ def beard_edge(c, s):
     chin = np.where(z > -8.1, np.minimum(chin, -lip * 1.6), chin)
     tash = np.minimum(np.minimum(z + 5.5 + .25 * x, -3.62 - .28 * x - z), 3.3 - x) * 2.0
     return np.maximum(chin, tash)
+
+
+SIDES = lambda c: abs(c[0]) > 5.8 and c[1] < -6.4 and c[2] < 3.6              # no stray tufts in front of the ears
+
+
+def coils(L, s, layers, seed, size=(.0042, .0068), wide=.0112):
+    """Layer upon layer of small round curls, each further out. layers: (gap between them, nearest, furthest)."""
+    L.both = True
+    g = np.random.default_rng(seed)
+    inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
+    for layer, (gap, lo, hi) in enumerate(layers):
+        for p, n, c in L.roots(inside, gap, seed + 9 + layer):
+            if SIDES(c):
+                continue
+            e = min(1.0, .30 + .45 * float(inside(c[None])[0]))
+            r = g.uniform(lo, hi) * e * (.72 + .28 * float(smooth(0, 7, c[2])))
+            o = p + unit(n + vec(0, .10, .15)) * r
+            a = unit(np.cross(n, g.normal(0, 1, 3)))
+            b = np.cross(n, a)
+            k, t0 = g.uniform(*size), g.uniform(0, 7)
+            pts = [o + (a * math.cos(t0 + t * 5.2) + b * math.sin(t0 + t * 5.2)) * k + n * (.0100 * t - .004) for t in np.linspace(0, 1, 5)]
+            L.card(pts, [n] * 5, wide, wide * .82, int(g.choice((0, 0, 1, 1, 2, 2, 3))), True, arch=.2, soft=.80, flip=g.random() < .5, tilt=g.normal(0, .4))
 
 
 def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55, mess=.16, only=None):

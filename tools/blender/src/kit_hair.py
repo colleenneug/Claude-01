@@ -9,7 +9,6 @@ OUT_DIR = os.environ.get("MODEL_OUT") or os.path.join(os.path.expanduser("~"), "
 HAIRLINE = dict(hairline=8.3, peak=.35)
 DUMMY = dict(tone=(.300, .235, .200), warm=(.32, .20, .17), cool=(.25, .20, .19), lip=(.29, .19, .17), age=.25, hair=(.10, .085, .078), scalp=.80, brow=.6, blush=.3, **HAIRLINE)      # a plain head to show them on
 FALL = lambda p, s=0: (lambda w: {"DEF-spine.006": 1 - w, "DEF-spine.003": w} if w > .01 else {"DEF-spine.006": 1.0})(.62 * float(smooth(1.600, 1.480, p[2])))      # long hair half follows the shoulders
-SIDES = lambda c: abs(c[0]) > 5.8 and c[1] < -6.4 and c[2] < 3.6              # no stray tufts in front of the ears
 
 
 def under(L, s, deep=.55):
@@ -42,25 +41,6 @@ def side_part(L, s):
 def swept_back(L, s):
     under(L, s, 1.2)
     hair_short(L, s, top=.100, side=.040, part=0, sweep=.22, volume=.014, mess=.09, fringe=-1.0, back=.062, seed=7, lift=.75, hug=.75, only=lambda c: not SIDES(c))
-
-
-def coils(L, s, layers, seed, size=(.0042, .0068), wide=.0112):
-    """Layer upon layer of small round curls, each further out. layers: (gap between them, nearest, furthest)."""
-    L.both = True
-    g = np.random.default_rng(seed)
-    inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
-    for layer, (gap, lo, hi) in enumerate(layers):
-        for p, n, c in L.roots(inside, gap, seed + 9 + layer):
-            if SIDES(c):
-                continue
-            e = min(1.0, .30 + .45 * float(inside(c[None])[0]))
-            r = g.uniform(lo, hi) * e * (.72 + .28 * float(smooth(0, 7, c[2])))
-            o = p + unit(n + vec(0, .10, .15)) * r
-            a = unit(np.cross(n, g.normal(0, 1, 3)))
-            b = np.cross(n, a)
-            k, t0 = g.uniform(*size), g.uniform(0, 7)
-            pts = [o + (a * math.cos(t0 + t * 5.2) + b * math.sin(t0 + t * 5.2)) * k + n * (.0100 * t - .004) for t in np.linspace(0, 1, 5)]
-            L.card(pts, [n] * 5, wide, wide * .82, int(g.choice((0, 0, 1, 1, 2, 2, 3))), True, arch=.2, soft=.80, flip=g.random() < .5, tilt=g.normal(0, .4))
 
 
 def tight_curls(L, s):

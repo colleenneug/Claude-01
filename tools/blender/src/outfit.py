@@ -1362,6 +1362,17 @@ def cap(D, mat, turned=False, gap=.012, badge=None, under=None):
     return K
 
 
+class Lap:
+    """A closed surface whose far end climbs over its beginning: cloth sewn with a lap seam at the back, with no gap."""
+
+    def __init__(self, net, up, at=(176, 181)):
+        self.net, self.up, self.at, self.C, self.N = net, up, at, net.C, net.N
+
+    def P(self, t, u):
+        k = float(smooth(self.at[0], self.at[1], u))
+        return self.net.P(t, u) + (self.net.N(t, u) * self.up * k if k > 0 else 0)
+
+
 def peaked_cap(D, mat, band, peak="glossy", gap=.012, badge=None):
     """Officer's cap: stiff band, wide soft crown and a polished peak."""
     M, H = D.X, "DEF-spine.006"
@@ -1381,8 +1392,8 @@ def peaked_cap(D, mat, band, peak="glossy", gap=.012, badge=None):
             mid = vec(top[0], top[1], p[2] if k == 1 else ring(0, .066, 0)[2] * .5 + ring(180, .066, 0)[2] * .5 + .004)
             r_.append(p if k == 1 else mid + (p - mid) * vec(k, k, k * .7))
         rows.append(r_)
-    c = Net(rows, ROUND, K.C(0, 0))
-    plate(M, c, (0, 1), (-180, 180), 0, .0030, mat, H, bev=.0010, step=.014, lip=.003, h=lambda a, b_: .0022 * math.sin(2 * math.pi * b_ * 5 + 3 * a) * math.sin(math.pi * a), art=lambda d: [d.groove(np.abs(d.y - d.t * (-.5 + .40)), .0009, .0012, .5), d.stitch(np.abs(d.y - d.t * (-.5 + .40) - .004), d.x, pitch=.005, r=.0005)])
+    c = Lap(Net(rows, ROUND, K.C(0, 0)), .0030)
+    plate(M, c, (0, 1), (-180, 188), 0, .0030, mat, H, bev=.0010, step=.014, lip=.003, h=lambda a, b_: .0022 * math.sin(2 * math.pi * b_ * 5 + 3 * a) * math.sin(math.pi * a), art=lambda d: [d.groove(np.abs(d.y - d.t * (-.5 + .40)), .0009, .0012, .5), d.stitch(np.abs(d.y - d.t * (-.5 + .40) - .004), d.x, pitch=.005, r=.0005)])
     us = np.linspace(-64, 64, 13)
     rows = [[ring(u, .001 - .030 * t ** 1.15 * (1 - .25 * (u / 64) ** 2), .003) + unit(vec(math.sin(rad(u)) * .5, -math.cos(rad(u)), 0)) * (.056 * math.cos(rad(u) * 1.38) ** .6 if abs(u) < 65 else 0) * t for u in us] for t in np.linspace(0, 1, 6)]
     pk = Net(rows, us, lambda t, u: K.C(0, 0) - vec(0, 0, .4), False)
