@@ -53,7 +53,7 @@ def induction(M, S, glasses):
         d.text("88", .30 * d.w * d.side, .28 * d.t, .0080, 0, "glow", w=.13)
     for s in (1, -1):
         flank(M, S, br, .030, .104, .0780, .1130, "gun", side=s, th=.0036, art=S.art(line=0, bolts=.0018))
-        x = float(br.at(.070 + .086)[2]) + .0036
+        x = float(br.at(.070 + .086)[2]) + .0036 * max(1.0, S.th)
         plaque(M, S, x, .036, .098, .0820, .1090, "dark", meter, side=s, th=.0014, off=.0006, bev=.0005, lip=.001)
         flank(M, S, br, .030, .118, .0540, .0720, "panel2", side=s, th=.0030, art=lambda d: (S.art(line=.0034, bolts=.0018)(d), d.text("0417", 0, 0, .0056), d.scuffs(2, (.006, .018))))
     for i in range(11):

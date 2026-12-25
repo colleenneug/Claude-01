@@ -513,7 +513,7 @@ def sole(M, FT, TO, kx=1.0, dx=0.0, tread=.019, ky=1.0, outline=None):
 
 
 # ---------------------------------------------------------------- materials ---
-PALETTE = dict(paint=((.60, .575, .515), (.46, .435, .380)), second=((.030, .085, .160), (.018, .052, .100)), mark=(.055, .058, .065), mark2=(.62, .60, .53),
+PALETTE = dict(paint=((.60, .575, .515), (.46, .435, .380)), second=((.030, .085, .160), (.018, .052, .100)), mark=(.055, .058, .065), mark2=(.62, .60, .53), mark3=None,
                accent=((.022, .070, .140), (.040, .105, .190)), steel=((.085, .090, .102), (.150, .155, .168)), dark=((.028, .030, .035), (.056, .059, .068)),
                primer=(.070, .060, .052), streak=(.34, (.17, .130, .092)), grime=1.0, dust=.72, aged=(.70, .66, .58), rust=((.150, .048, .014), (.050, .024, .012)), third=None, chip=((.10, .10, .105), (.36, .36, .37)), wear=0.0, burnt=False,
                glow=(.18, .78, 1.0), visor=((.03, .34, .62), (.42, .92, 1.0), (.05, .42, .66)),
@@ -823,7 +823,7 @@ def soldier_materials(**colours):
     if G["lining"]:
         mats["lining"] = material("Lining", lining, "cape")
     if G["third"]:
-        mats["third"] = material("ThirdPaint", hard(*G["third"], wear=G["wear"] + .034), A)
+        mats["third"] = material("ThirdPaint", hard(*G["third"], mark=G["mark3"] or G["mark"], wear=G["wear"] + .034), A)
     return mats
 
 

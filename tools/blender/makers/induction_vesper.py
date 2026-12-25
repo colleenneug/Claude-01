@@ -2819,7 +2819,7 @@ def sole(M, FT, TO, kx=1.0, dx=0.0, tread=.019, ky=1.0, outline=None):
 
 
 # ---------------------------------------------------------------- materials ---
-PALETTE = dict(paint=((.60, .575, .515), (.46, .435, .380)), second=((.030, .085, .160), (.018, .052, .100)), mark=(.055, .058, .065), mark2=(.62, .60, .53),
+PALETTE = dict(paint=((.60, .575, .515), (.46, .435, .380)), second=((.030, .085, .160), (.018, .052, .100)), mark=(.055, .058, .065), mark2=(.62, .60, .53), mark3=None,
                accent=((.022, .070, .140), (.040, .105, .190)), steel=((.085, .090, .102), (.150, .155, .168)), dark=((.028, .030, .035), (.056, .059, .068)),
                primer=(.070, .060, .052), streak=(.34, (.17, .130, .092)), grime=1.0, dust=.72, aged=(.70, .66, .58), rust=((.150, .048, .014), (.050, .024, .012)), third=None, chip=((.10, .10, .105), (.36, .36, .37)), wear=0.0, burnt=False,
                glow=(.18, .78, 1.0), visor=((.03, .34, .62), (.42, .92, 1.0), (.05, .42, .66)),
@@ -3129,7 +3129,7 @@ def soldier_materials(**colours):
     if G["lining"]:
         mats["lining"] = material("Lining", lining, "cape")
     if G["third"]:
-        mats["third"] = material("ThirdPaint", hard(*G["third"], wear=G["wear"] + .034), A)
+        mats["third"] = material("ThirdPaint", hard(*G["third"], mark=G["mark3"] or G["mark"], wear=G["wear"] + .034), A)
     return mats
 
 
@@ -4810,7 +4810,7 @@ class CradleWorks(Maker):
 
     def __init__(self):
         super().__init__("Cradle Works", th=1.05, edge="hand", line=.0050, bolt=.0024, bev=.0017, words=("CRADLE WORKS", "NO 12 OF 12"),
-                         colours=dict(paint=((.50, .43, .30), (.36, .30, .21)), second=((.055, .155, .150), (.034, .100, .100)), accent=((.52, .150, .030), (.38, .100, .020)), mark=(.055, .050, .045), glow=(.95, .46, .09), primer=(.21, .062, .028), wear=-.012, burnt=True, aged=(.62, .55, .42), rust=((.150, .048, .014), (.050, .024, .012)), grime=1.0,
+                         colours=dict(paint=((.50, .43, .30), (.36, .30, .21)), second=((.055, .155, .150), (.034, .100, .100)), accent=((.52, .150, .030), (.38, .100, .020)), mark=(.055, .050, .045), mark2=(.62, .60, .53), mark3=(.64, .59, .47), glow=(.95, .46, .09), primer=(.21, .062, .028), wear=-.012, burnt=True, aged=(.62, .55, .42), rust=((.150, .048, .014), (.050, .024, .012)), grime=1.0,
                                       steel=((.070, .062, .056), (.140, .124, .110)), dark=((.030, .027, .025), (.060, .054, .050)), third=((.40, .115, .024), (.27, .075, .017)), brass=((.24, .125, .048), (.46, .280, .115), (.80, .58, .29))))
         self.turn = 0
         self.ink = dict(text=self.stencil, scuffs=lambda plain, d, n, *a, **k: plain(d, max(1, n // 5), *a, **k))
@@ -4911,11 +4911,12 @@ class CradleWorks(Maker):
         r = d if r is None or r.bend else r
         a0, a1 = d.f0 + d.L * .10, r.f0 + r.L * (.72 if r is not d else .92)                                   # wiring that never got a cover
         for i, (m, sag) in enumerate((("hose", .008), (S.mat("steel"), .003), ("rubber", .006))):
-            za, zb = around(d, a0 + i * .010, 128 - i * 10, .001), around(r, a1 - i * .012, 100 - i * 6, .001)
+            za, zb = around(d, a0 + i * .010, 128 - i * 10, .001), around(r, a1 - i * .012, 100 - i * 6 if r is not d else 122 - i * 7, .001)
             mid = [around(d, a0 + (d.f0 + d.L - a0) * q, 118 - i * 9, .0076 + .0024 * i) - Z_ * sag * math.sin(math.pi * q) for q in (.18, .5, .85)]
             for f0, f1, v0, v1 in getattr(S, "lit", ()):                                                       # over the lights, not across them
                 if d.f0 < f0 and f1 < d.f0 + d.L:
-                    mid = [clear_of(d, f, v1 + .0052 + .0034 * (2 - i), .0040 + .0010 * i) for f in (f0 - .006, (f0 + f1) / 2, f1 + .006)] + mid[2:]
+                    mid = [clear_of(d, f, v1 + .0052 + .0034 * (2 - i), .0040 + .0010 * i) for f in (f0 - .006, (f0 + f1) / 2, f1 + .006)] + [p for p in mid if -p[1] < f0 - .018 or -p[1] > f1 + .018]
+                    mid.sort(key=lambda p: -p[1])
             tube(M, [za, *mid, zb + X_ * .006, zb], .0016 + .0003 * i, m, GB, 8, 40)
         q = d.f0 + d.L * .55
         p = around(d, q, 112, .0076)
@@ -5045,7 +5046,7 @@ class Brandt(Maker):
 
     def __init__(self):
         super().__init__("Brandt", th=1.75, wide=1.10, edge="big", line=.0064, trim=.0032, bolt=.0040, bev=.0030, bevk=1.5, seg=2, words=("BRANDT", "B 88"),
-                         colours=dict(paint=((.150, .014, .011), (.098, .009, .007)), second=((.060, .062, .068), (.040, .042, .047)), accent=((.52, .47, .36), (.40, .36, .27)), mark=(.62, .56, .43), glow=(1.0, .155, .020), primer=(.075, .070, .068), wear=-.004,
+                         colours=dict(paint=((.150, .014, .011), (.098, .009, .007)), second=((.060, .062, .068), (.040, .042, .047)), accent=((.52, .47, .36), (.40, .36, .27)), mark=(.62, .56, .43), mark2=(.62, .59, .52), glow=(1.0, .155, .020), primer=(.075, .070, .068), wear=-.004,
                                       steel=((.078, .080, .086), (.150, .153, .162)), dark=((.030, .031, .034), (.062, .064, .070)), brass=((.120, .118, .115), (.250, .245, .238), (.52, .51, .49))))
         self.warp = self.swell
         self.parts = dict(brake=self.hammer, prongs=self.hammer_p, holo=self.cowl, red_dot=self.cowl, guard=self.thick, panel=painted(2))
@@ -5126,7 +5127,7 @@ class Vesper(Maker):
     def __init__(self):
         teal = ((.012, .330, .330), (.008, .230, .235))
         super().__init__("Vesper", th=.58, wide=.92, edge="jog", line=.0030, trim=.0009, bolt=.0013, bev=.0011, words=("VESPER", "V 09"),
-                         colours=dict(paint=((.018, .019, .022), (.011, .012, .014)), second=teal, accent=((.060, .064, .074), (.046, .049, .057)), mark=(.030, .56, .54), glow=(.05, .95, .80), primer=(.05, .05, .055), wear=-.085, grime=.25, matte=.24, streak=(0.0, (.1, .1, .1)),
+                         colours=dict(paint=((.018, .019, .022), (.011, .012, .014)), second=teal, accent=((.060, .064, .074), (.046, .049, .057)), mark=(.030, .56, .54), mark2=(.60, .64, .64), glow=(.05, .95, .80), primer=(.05, .05, .055), wear=-.085, grime=.25, matte=.24, streak=(0.0, (.1, .1, .1)),
                                       steel=((.032, .034, .039), (.062, .065, .074)), dark=((.012, .013, .015), (.026, .028, .032)), third=((.014, .015, .017), (.009, .010, .011)), brass=((.020, .300, .300), (.040, .480, .470), (.42, .82, .80)), chip=((.04, .04, .045), (.11, .11, .12))))
         self.warp = lambda p: vec(p[0] * .82, p[1], p[2])
         self.ink = dict(text=self.lettering, vents=lambda plain, d, *a, **k: None if getattr(d, "windows", None) else plain(d, *a, **k), stripes=self.line_of, dents=lambda *a, **k: None, scrapes=lambda *a, **k: None, scuffs=lambda plain, d, n, *a, **k: plain(d, max(1, n // 4), *a, **k))
@@ -5230,7 +5231,7 @@ class Vesper(Maker):
         fl = D.get("floor")
         a = d.f0 + d.L * .86
         z1, z0, hw = top_of(d, a)
-        for s in (1, -1):                                                                                     # tension rods: they keep the barrel true
+        for s in (1, -1) if "muzzle" in S.bones else ():                                                       # tension rods: they keep the barrel true
             zf = mz[1] - .010
             p, q = at(s * hw * .92, a, z0 + .010), at(s * .0095, mz[0] - .070, zf)
             tube(M, [p, p + (q - p) * .5, q], .0011, t, GB, 8, 12)
@@ -5581,7 +5582,7 @@ def induction(M, S, glasses):
         d.text("88", .30 * d.w * d.side, .28 * d.t, .0080, 0, "glow", w=.13)
     for s in (1, -1):
         flank(M, S, br, .030, .104, .0780, .1130, "gun", side=s, th=.0036, art=S.art(line=0, bolts=.0018))
-        x = float(br.at(.070 + .086)[2]) + .0036
+        x = float(br.at(.070 + .086)[2]) + .0036 * max(1.0, S.th)
         plaque(M, S, x, .036, .098, .0820, .1090, "dark", meter, side=s, th=.0014, off=.0006, bev=.0005, lip=.001)
         flank(M, S, br, .030, .118, .0540, .0720, "panel2", side=s, th=.0030, art=lambda d: (S.art(line=.0034, bolts=.0018)(d), d.text("0417", 0, 0, .0056), d.scuffs(2, (.006, .018))))
     for i in range(11):
