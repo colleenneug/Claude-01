@@ -5052,8 +5052,9 @@ def hair_crop(L, s, ln=.012, gap=.0062, seed=3, stand=.9, wide=.0085, curl=.6, t
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     R = [q for q in L.roots(inside, gap, seed) if (q[2][2] > s.get("sideburn", 1.2) or q[2][1] > -4.2) and (only is None or only(q[2]))]
-    L.underlay(lambda c: np.where((c[:, 2] > s.get("sideburn", 1.2)) | (c[:, 1] > -4.2), inside(c), -1) if only is None else np.array([float(inside(q[None])[0]) if only(q) else -1 for q in c]), g, deep=deep)
     fine = deep < .9
+    for off in (.0010, .0006)[:1 + fine]:                                # two sheets where the scalp below is bare: no pinholes
+        L.underlay(lambda c: np.where((c[:, 2] > s.get("sideburn", 1.2)) | (c[:, 1] > -4.2), inside(c), -1) if only is None else np.array([float(inside(q[None])[0]) if only(q) else -1 for q in c]), g, off=off, deep=deep)
     if fine:
         R += [q for q in L.roots(inside, gap * .55, seed + 7) if (q[2][2] > 1.6 or q[2][1] > -4.2) and (only is None or only(q[2])) and float(inside(q[2][None])[0]) < 1.1]
     for p, n, c in R:

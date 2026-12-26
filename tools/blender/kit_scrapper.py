@@ -5052,8 +5052,9 @@ def hair_crop(L, s, ln=.012, gap=.0062, seed=3, stand=.9, wide=.0085, curl=.6, t
     g = np.random.default_rng(seed)
     inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
     R = [q for q in L.roots(inside, gap, seed) if (q[2][2] > s.get("sideburn", 1.2) or q[2][1] > -4.2) and (only is None or only(q[2]))]
-    L.underlay(lambda c: np.where((c[:, 2] > s.get("sideburn", 1.2)) | (c[:, 1] > -4.2), inside(c), -1) if only is None else np.array([float(inside(q[None])[0]) if only(q) else -1 for q in c]), g, deep=deep)
     fine = deep < .9
+    for off in (.0010, .0006)[:1 + fine]:                                # two sheets where the scalp below is bare: no pinholes
+        L.underlay(lambda c: np.where((c[:, 2] > s.get("sideburn", 1.2)) | (c[:, 1] > -4.2), inside(c), -1) if only is None else np.array([float(inside(q[None])[0]) if only(q) else -1 for q in c]), g, off=off, deep=deep)
     if fine:
         R += [q for q in L.roots(inside, gap * .55, seed + 7) if (q[2][2] > 1.6 or q[2][1] > -4.2) and (only is None or only(q[2])) and float(inside(q[2][None])[0]) < 1.1]
     for p, n, c in R:
@@ -11914,9 +11915,19 @@ KIT_IRIS = ((.05, .05, .05), (.20, .20, .20))
 _finish_one = finish
 
 
+SHARED = {}
+
+
 def kit_person(face=None):
     """The body everybody in the kit shares, with one of the kit's faces on it. -> (person, joints for the rig)"""
     P = Person(HUMAN_BASE, HUMAN_SHAPE, (HUMAN_FACES, face) if face else None)
+    if "skull" not in SHARED:                                            # the average of all kit heads
+        names = sorted(k[:-7] for k in _unpack(HUMAN_FACES)[1] if k.endswith(".points"))
+        SHARED["skull"] = np.mean([Person(HUMAN_BASE, HUMAN_SHAPE, (HUMAN_FACES, n)).P for n in names], 0)
+    c = P.C * 100 - (0, 0, 172.5)                                        # where hair grows every head is that one, so that every hairstyle fits
+    e = hair_edge(c[:, 0], c[:, 1], c[:, 2], {**SKIN, "hairline": 8.3, "peak": .35})
+    ears = smooth(-12.2, -7.8, c[:, 1]) * smooth(5.4, 7.2, np.abs(c[:, 0])) * smooth(-9.0, -4.0, c[:, 2])
+    P.P += (SHARED["skull"] - P.P) * np.maximum(smooth(-4.4, -.1, e), ears)[:, None]
     S, fit = wear_body(P)
     return P, fit
 
