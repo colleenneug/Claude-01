@@ -18,7 +18,7 @@ def hair(L, s):
     side = lambda c: not (c[2] > 5.6 and abs(c[0]) < 4.6 + .18 * c[2])                # runs on a little under the long hair
     hair_crop(L, s, ln=.0046, gap=.0033, wide=.0030, curl=.18, stand=.75, only=side)
     L.both = False                                                       # the long top is seen from outside only
-    hair_beard(L, s, ln=.020, gap=.0050, wide=.0100, mess=.12)
+    hair_beard(L, s, ln=.020, gap=.0046, wide=.0086, mess=.13, mat=2)
 
 
 def build_bulwark_unmasked():

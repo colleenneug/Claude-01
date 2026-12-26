@@ -11109,7 +11109,7 @@ CUFF, HEM, BELT = .225, .205, 1.030
 
 
 def hair(L, s):
-    hair_crop(L, s, .0060, gap=.0066, top=1.2, curl=.35, stand=.6)
+    hair_crop(L, s, .0060, gap=.0066, top=1.2, curl=.35, stand=.6, only=lambda c: not SIDES(c))
     ringlets(L, s, ((.0074, .003, .008), (.0062, .008, .014), (.0068, .013, .020)), 57, wide=.0040, turns=1.15, core=.008)      # small springy curls, layer on layer
 
 
