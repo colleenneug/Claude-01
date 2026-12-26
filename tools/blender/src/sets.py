@@ -297,6 +297,8 @@ def shoulder_cape(D, parts, lens=(.13, .18, .26, .34, .42, .47, .48, .46, .40), 
         lo = min(int(f), bones - 1)
         run = min(max(float(q @ arm_dir), 0), L_UP + .04)
         k = .88 * float(smooth(.22, .10, np.linalg.norm(q - arm_dir * run))) * float(smooth(-.06, .07, q @ arm_dir))
+        if route.get("free"):                                            # what lies on the big shoulder plate moves with it
+            k = max(k, .97 * float(smooth(.245, .195, np.linalg.norm(q))) * float(smooth(-.090, -.030, q @ unit(vec(1, 0, .45)))) * float(smooth(.0, .055, v * H)))
         return {"DEF-upper_arm.L": k, chain[lo]: (1 - k) * (1 - f + lo), chain[lo + 1]: (1 - k) * (f - lo)}
 
     def paint(d, hem, a):

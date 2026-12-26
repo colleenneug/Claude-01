@@ -4817,6 +4817,9 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
     R = [q for q in L.roots(inside, gap, seed) if q[2][2] > .6 or q[2][1] > -4.2 or q[2][2] > s.get("sideburn", 1.2)]      # no loose tufts in front of the ears
     over_ear = lambda c: abs(c[0]) > 6.6 and -7.6 < c[1] < -2.8 and c[2] < 3.6      # only short ones there, or they are squashed on top of the ear
     R += [q for q in L.roots(inside, gap * .55, seed + 1) if abs(q[2][0] - part) < 1.1 and q[2][2] > 4]
+    low_ = lambda c: c[1] > -5.8 and c[2] < 4.2                            # behind the ears and at the nape: many fine ones, no lone drops
+    R = [q for q in R if not low_(q[2]) or float(inside(q[2][None])[0]) > .30]
+    R += [q for q in L.roots(inside, gap * .50, seed + 4) if low_(q[2]) and .18 < float(inside(q[2][None])[0]) < 1.0]
     if only:                                                             # e.g. just what shows below a cap
         R = [q for q in R if only(q[2])]
     R.sort(key=lambda r: r[2][2])
@@ -4850,6 +4853,8 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         edge = e < .8
         col = int(g.choice((2, 3, 3, 4))) if edge else int(g.choice((1, 2, 2, 3, 3, 4)) if g.random() < .72 else g.choice((4, 5, 5)))      # sparser ones would break up into dashes from a step away
         w = wide * g.uniform(.75, 1.2) * (.42 if edge else 1) * (.8 + .2 * h)
+        if edge and low_(c):
+            w, col = w * .62, int(g.choice((3, 4, 5)))
         L.card(pts, ns, w, w * (.32 if edge else .62), col, flip=g.random() < .5, soft=.70, tilt=g.normal(0, .16), pinch=.45 if edge else 0)
     log("hair: %d locks" % len(R))
 
@@ -6221,8 +6226,28 @@ def ear_spot(person, s=1):
     return out.mean(0), out
 
 
-def earpiece(M, person, side=1, mic=True, lamp=True):
-    """Small comm bud with a boom beside the cheek."""
+def mic_arm(M, way, skin, r, clear, foam, mat, pad, bone):
+    """Thin arm with a foam tip that follows the cheek at a small distance instead of sinking into it."""
+    way = [np.array(p, float) for p in way]
+    if skin is not None:
+        T, n = tree_of(skin), len(way)
+        for turn in range(3):
+            for i in range(2, n):
+                p, q = T.find_nearest(Vector(way[i]))[:2]
+                way[i] = way[i] + np.array(q) * max(0.0, clear - float((way[i] - np.array(p)) @ np.array(q)))
+            if turn < 2:
+                way[2:-1] = [(way[i - 1] + 2 * way[i] + way[i + 1]) / 4 for i in range(2, n - 1)]
+        d = unit(way[-3] - way[-5])                                      # the tip goes on along the skin, never into it
+        for i in (-2, -1):
+            q = np.array(T.find_nearest(Vector(way[i - 1]))[1])
+            d = unit(d - q * float(d @ q) + q * .06)
+            way[i] = way[i - 1] + d * float(np.linalg.norm(way[-3] - way[-4]))
+    tube(M, way, r, mat, bone, 6, 2 * len(way))
+    lathe(M, list(foam), way[-1], unit(way[-1] - way[-2]), pad, bone, 12)
+
+
+def earpiece(M, person, side=1, mic=True, lamp=True, skin=None):
+    """Small comm bud with a boom beside the cheek. skin: the face it has to stay clear of."""
     c, ear = ear_spot(person, side)
     n = unit(vec(side, -.25, .02))
     o = vec(side * (abs(c[0]) - .006), ear[:, 1].min() + .008, c[2] - .006)
@@ -6235,8 +6260,8 @@ def earpiece(M, person, side=1, mic=True, lamp=True):
     tube(M, [o + n * .004 + vec(0, .004, .006), vec(side * abs(top[0]) * .985, o[1] + .006, top[2] + .002), vec(side * abs(top[0]) * .965, ear[:, 1].max() - .004, top[2] - .002), vec(side * abs(c[0]) * .95, ear[:, 1].max() + .004, c[2])], .0019, "dark", H, 6, 12)
     if mic:
         ch = vec(side * .058, float(person.J["mouth"][1]) - .050, float(person.J["mouth"][2]) - .028)
-        tube(M, [o + n * .005, o + n * .006 + vec(0, -.022, -.018), ch], .0014, "dark", H, 6, 14)
-        lathe(M, [(.0012, 0), (.0034, .002), (.0036, .009), (.0012, .011)], ch, unit(vec(-side * .25, -1, -.2)), "rubber", H, 8)
+        a, b = o + n * .005, o + n * .008 + vec(0, -.026, -.020)
+        mic_arm(M, [a * (1 - t) ** 2 + b * 2 * t * (1 - t) + ch * t * t for t in np.linspace(0, 1, 11)], skin, .0014, .0062, ((.0014, -.001), (.0034, .001), (.0040, .004), (.0040, .009), (.0028, .012), (.0010, .013)), "dark", "rubber", H)
 
 
 # ------------------------------------------------------------------- boots ---
@@ -6904,13 +6929,19 @@ def headset(D, head=True, mic=1, gap=.017, mat="dark", pad="rubber", neck=None, 
         lathe(M, [(r * .56, .0251), (r * .56, .0258), (r * .47, .0258)], c, n, ring, bone, 24, wear=False, caps=(False, False))
         if mic == sd:
             if head:
-                e_ = vec(sd * .030, float(P.J["mouth"][1]) - .068, float(P.J["mouth"][2]) - .026)
-                m_ = [c + n * .018 + vec(0, -.012, -.012), c + n * .020 + vec(0, -.040, -.046), vec(sd * .062, float(P.J["mouth"][1]) - .040, float(P.J["mouth"][2]) - .034), e_]
+                mz, m_ = float(P.J["mouth"][2]), [c + n * .018 + vec(0, -.012, -.012)]
+                for f in np.linspace(0, 1, 11):                          # round the outside of the cheek to just beside the mouth
+                    a = rad(18 + 46 * f)
+                    d = vec(sd * math.cos(a), -math.sin(a), 0)
+                    o = vec(0, c[1] - .030, c[2] - .052 + (mz - .034 - c[2] + .052) * f)
+                    h = T.ray_cast(Vector(o + d * .30), Vector(-d), .4)
+                    m_.append(np.array(h[0]) + np.array(h[1]) * (.010 + .010 * (1 - f) ** 2))
             else:
                 m_ = [c + n * .018, c + n * .024 + vec(sd * .01, -.030, -.012), c + n * .026 + vec(sd * .004, -.055, -.040)]
-                e_ = m_[-1]
-            tube(M, m_, .0020, mat, bone, 6, 16)
-            lathe(M, [(.0020, 0), (.0058, .003), (.0066, .010), (.0050, .017), (.0010, .019)], e_, unit(m_[-1] - m_[-2]), pad, bone, 12)
+            if head:
+                d = np.concatenate([[0], np.cumsum([np.linalg.norm(q - p) for p, q in zip(m_, m_[1:])])])
+                m_ = [hermite(list(d / d[-1]), m_, t) for t in np.linspace(0, 1, 18)]
+            mic_arm(M, m_, D.skins[0] if head else None, .0020, .0095, ((.0020, -.001), (.0058, .003), (.0066, .010), (.0050, .017), (.0010, .019)), mat, pad, bone)
 
 
 def skull(D, gap=.0, centre=(0, -.010, 1.775)):
@@ -7322,7 +7353,7 @@ def goggles(D, el=30, u=17, r=.0245, gap=.010, mat="brass", glass=(.02, .055, .0
     K = skull(D, gap)
     low = lambda a: el - 22 * (1 - math.cos(rad(a))) / 2 * 1.0
     K2 = skull(D, gap + hairgap)
-    surf_strap(M, K2, [(low(a), a) for a in range(24, 337, 12)], .0, .024, .0032, strap_mat, bone, 60)
+    surf_strap(M, K2, [(low(a), a) for a in range(24, 337, 12)], [(0, 0), (.12, -.0010), (.30, -.0058), (.50, -.0072), (.70, -.0058), (.88, -.0010), (1, 0)], .024, .0032, strap_mat, bone, 60)      # snug at the back
     for sg in (1, -1):
         p = K.P(el, sg * u)
         n = unit(K.N(el, sg * u) * vec(.55, 1, .9))
@@ -8166,6 +8197,8 @@ def shoulder_cape(D, parts, lens=(.13, .18, .26, .34, .42, .47, .48, .46, .40), 
         lo = min(int(f), bones - 1)
         run = min(max(float(q @ arm_dir), 0), L_UP + .04)
         k = .88 * float(smooth(.22, .10, np.linalg.norm(q - arm_dir * run))) * float(smooth(-.06, .07, q @ arm_dir))
+        if route.get("free"):                                            # what lies on the big shoulder plate moves with it
+            k = max(k, .97 * float(smooth(.245, .195, np.linalg.norm(q))) * float(smooth(-.090, -.030, q @ unit(vec(1, 0, .45)))) * float(smooth(.0, .055, v * H)))
         return {"DEF-upper_arm.L": k, chain[lo]: (1 - k) * (1 - f + lo), chain[lo + 1]: (1 - k) * (f - lo)}
 
     def paint(d, hem, a):

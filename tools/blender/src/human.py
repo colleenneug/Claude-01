@@ -1098,6 +1098,9 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
     R = [q for q in L.roots(inside, gap, seed) if q[2][2] > .6 or q[2][1] > -4.2 or q[2][2] > s.get("sideburn", 1.2)]      # no loose tufts in front of the ears
     over_ear = lambda c: abs(c[0]) > 6.6 and -7.6 < c[1] < -2.8 and c[2] < 3.6      # only short ones there, or they are squashed on top of the ear
     R += [q for q in L.roots(inside, gap * .55, seed + 1) if abs(q[2][0] - part) < 1.1 and q[2][2] > 4]
+    low_ = lambda c: c[1] > -5.8 and c[2] < 4.2                            # behind the ears and at the nape: many fine ones, no lone drops
+    R = [q for q in R if not low_(q[2]) or float(inside(q[2][None])[0]) > .30]
+    R += [q for q in L.roots(inside, gap * .50, seed + 4) if low_(q[2]) and .18 < float(inside(q[2][None])[0]) < 1.0]
     if only:                                                             # e.g. just what shows below a cap
         R = [q for q in R if only(q[2])]
     R.sort(key=lambda r: r[2][2])
@@ -1131,6 +1134,8 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         edge = e < .8
         col = int(g.choice((2, 3, 3, 4))) if edge else int(g.choice((1, 2, 2, 3, 3, 4)) if g.random() < .72 else g.choice((4, 5, 5)))      # sparser ones would break up into dashes from a step away
         w = wide * g.uniform(.75, 1.2) * (.42 if edge else 1) * (.8 + .2 * h)
+        if edge and low_(c):
+            w, col = w * .62, int(g.choice((3, 4, 5)))
         L.card(pts, ns, w, w * (.32 if edge else .62), col, flip=g.random() < .5, soft=.70, tilt=g.normal(0, .16), pinch=.45 if edge else 0)
     log("hair: %d locks" % len(R))
 
