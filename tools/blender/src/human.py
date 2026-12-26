@@ -1101,6 +1101,9 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
     low_ = lambda c: c[1] > -5.8 and c[2] < 4.2                            # behind the ears and at the nape: many fine ones, no lone drops
     R = [q for q in R if not low_(q[2]) or float(inside(q[2][None])[0]) > .30]
     R += [q for q in L.roots(inside, gap * .50, seed + 4) if low_(q[2]) and .18 < float(inside(q[2][None])[0]) < 1.0]
+    burn = lambda c: abs(c[0]) > 5.5 and c[1] <= -5.8 and c[2] < 4.4       # the sideburns: a soft fade of short fine hair
+    R = [q for q in R if not burn(q[2]) or float(inside(q[2][None])[0]) > .55]
+    R += [q for q in L.roots(inside, gap * .42, seed + 6) if burn(q[2]) and .08 < float(inside(q[2][None])[0]) < 1.3 and q[2][2] > s.get("sideburn", 1.2) - .4]
     if only:                                                             # e.g. just what shows below a cap
         R = [q for q in R if only(q[2])]
     R.sort(key=lambda r: r[2][2])
@@ -1111,10 +1114,10 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         h = float(smooth(2.6, 6.4, z)) * float(smooth(5.5, .5, y))
         bk = float(smooth(-3.0, 1.0, y)) * (1 - h)
         ln = (side + (top - side) * h + (back - side) * bk) * g.uniform(.78, 1.18) * (.55 + .45 * min(1, e / 1.2))
-        if e < .35 and c[1] < -5.8 and c[2] < 3.4:                       # no lone tuft in front of the ear
-            continue
         if over_ear(c):
             ln = min(ln, g.uniform(.009, .013))
+        if burn(c):
+            ln = min(ln, g.uniform(.0085, .0125) * (.75 + .25 * min(1, e)) + .012 * float(smooth(2.8, 4.4, c[2])))
         sd = 1.0 if x > part + g.normal(0, .5) else -1.0
         near = float(smooth(.75, .25, abs(x - part)))
         across = sd * sweep * (1 - .85 * near)                           # hair on the parting itself lies along it and hides the scalp
@@ -1134,7 +1137,9 @@ def hair_short(L, s, top=.060, side=.022, part=2.0, sweep=1.0, volume=.010, mess
         edge = e < .8
         col = int(g.choice((2, 3, 3, 4))) if edge else int(g.choice((1, 2, 2, 3, 3, 4)) if g.random() < .72 else g.choice((4, 5, 5)))      # sparser ones would break up into dashes from a step away
         w = wide * g.uniform(.75, 1.2) * (.42 if edge else 1) * (.8 + .2 * h)
-        if edge and low_(c):
+        if burn(c):
+            w, col = wide * g.uniform(.24, .40), int(g.choice((3, 4, 4, 5)))
+        elif edge and low_(c):
             w, col = w * .62, int(g.choice((3, 4, 5)))
         L.card(pts, ns, w, w * (.32 if edge else .62), col, flip=g.random() < .5, soft=.70, tilt=g.normal(0, .16), pinch=.45 if edge else 0)
     log("hair: %d locks" % len(R))
