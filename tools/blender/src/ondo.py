@@ -14,7 +14,7 @@ CUFF, HEM, BELT = .225, .205, 1.030
 
 def hair(L, s):
     hair_crop(L, s, .0060, gap=.0066, top=1.2, curl=.35, stand=.6)
-    coils(L, s, ((.0078, .003, .007), (.0072, .007, .013), (.0072, .012, .019)), 57, size=(.0034, .0056), wide=.0088)      # small round curls, layer on layer
+    ringlets(L, s, ((.0074, .003, .008), (.0062, .008, .014), (.0068, .013, .020)), 57, wide=.0040, turns=1.15, core=.008)      # small springy curls, layer on layer
 
 
 def shirt_art(d):

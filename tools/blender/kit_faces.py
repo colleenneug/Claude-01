@@ -4663,7 +4663,7 @@ class Locks:
 
     def underlay(self, inside, g, off=.0010, deep=.95, flow=None):
         """A close mat of hair lying on the scalp itself, so that no skin shines between the tufts. Its edge follows the hairline.
-        flow(place): which way it is combed; from the crown outwards if not told."""
+        flow(place): which way it is combed; from the crown outwards if not told. off: how far above the skin, or a function of (the way inside the hairline, place)."""
         E = inside(self.canon)
         flow = flow or (lambda c: vec(c[0], c[1] - 3.5, -4.0 + .6 * (12 - c[2])))
         for q in self.F:
@@ -4677,9 +4677,9 @@ class Locks:
             k0, k1 = np.linalg.lstsq(A, unit(d), rcond=None)[0]
             r = -math.pi / 2 - math.atan2(k1, k0) + g.normal(0, .16)
             base = len(self.v)
-            best = self.co[q[m]] + self.vn[q[m]] * off
+            best = self.co[q[m]] + self.vn[q[m]] * (off(e[m], self.canon[q[m]]) if callable(off) else off)
             for k in range(4):
-                p, t = self.co[q[k]] + self.vn[q[k]] * off, min(1.0, max(0.0, (deep - e[k]) / max(1e-6, e[m] - e[k]))) * .98
+                p, t = self.co[q[k]] + self.vn[q[k]] * (off(e[k], self.canon[q[k]]) if callable(off) else off), min(1.0, max(0.0, (deep - e[k]) / max(1e-6, e[m] - e[k]))) * .98
                 self.v.append(p + (best - p) * t)
                 self.n.append(self.vn[q[k]])
                 self.w.append({"DEF-spine.006": 1.0})
@@ -5104,9 +5104,37 @@ def coils(L, s, layers, seed, size=(.0042, .0068), wide=.0112):
             L.card(pts, [n] * 5, wide, wide * .82, int(g.choice((0, 0, 1, 1, 2, 2, 3))), True, arch=.2, soft=.80, flip=g.random() < .5, tilt=g.normal(0, .4))
 
 
-def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55, mess=.16, only=None):
-    """Full beard and moustache."""
+def ringlets(L, s, layers, seed, size=(.0030, .0046), wide=.0036, turns=1.35, core=0.0):
+    """A cloud of small springy curls: narrow bands wound into coils. layers: (gap between them, nearest, furthest). core: height of the dark mass inside."""
+    L.both = True
     g = np.random.default_rng(seed)
+    inside = lambda c: hair_edge(c[:, 0], c[:, 1], c[:, 2], s)
+    clear = lambda c: np.where((np.abs(c[:, 0]) > 5.8) & (c[:, 1] < -6.4) & (c[:, 2] < 3.6), -1, inside(c))
+    if core:
+        for part in (.45, .75, 1):
+            L.underlay(clear, g, off=lambda e, c, q=part: .0012 + core * q * float(smooth(.4, 2.8, e)) * (.72 + .28 * float(smooth(0, 7, c[2]))), deep=.55, flow=lambda c: g.normal(0, 1, 3))
+    m = 0
+    for layer, (gap, lo, hi) in enumerate(layers):
+        for p, n, c in L.roots(clear, gap, seed + 9 + layer):
+            e = min(1.0, .22 + .40 * float(inside(c[None])[0]))
+            o = p + unit(n + vec(0, .10, .15)) * g.uniform(lo, hi) * e * (.72 + .28 * float(smooth(0, 7, c[2])))
+            ax = unit(n * g.uniform(.2, 1.0) + g.normal(0, .55, 3))
+            a = unit(np.cross(ax, g.normal(0, 1, 3)))
+            b = np.cross(ax, a)
+            k, t0, way, w = g.uniform(*size) * (.75 + .25 * e), g.uniform(0, 7), g.choice((-1, 1)), wide * g.uniform(.8, 1.2)
+            q = [t0 + way * t * turns * 2 * math.pi for t in np.linspace(0, 1, int(turns * 5.2) + 1)]
+            rad_ = [a * math.cos(t) + b * math.sin(t) for t in q]
+            pts = [o + r * k + ax * w * 1.15 * turns * (i / (len(q) - 1) - .5) for i, r in enumerate(rad_)]
+            L.card(pts, [unit(r * .75 + n * .65) for r in rad_], w, w * .7, int(g.choice((0, 0, 1, 1, 2))), True, arch=.10, soft=.55, flip=g.random() < .5, v0=.06, v1=.80)
+            m += 1
+    log("ringlets: %d" % m)
+
+
+def hair_beard(L, s, ln=.035, gap=.0058, wide=.0110, seed=9, tash=1.0, lift=.55, mess=.16, only=None, mat=0):
+    """Full beard and moustache. mat: layers of short close hair under the locks."""
+    g = np.random.default_rng(seed)
+    for k in range(mat):
+        L.underlay(lambda c: np.where((c[:, 1] < -4.6) & ~((np.abs(c[:, 0]) < 2.3) & (c[:, 2] < -5.6) & (c[:, 2] > -7.6)), beard_edge(c, s), -1), g, off=.0008 + .0007 * k, deep=.55, flow=lambda c: vec(-.10 * np.sign(c[0]), -.10, -1) + g.normal(0, .25, 3))
     R = [q for q in L.roots(lambda c: beard_edge(c, s), gap, seed) if q[2][1] < -4.6 and q[1][1] < .75]
     soft = [q for q in L.roots(lambda c: beard_edge(c, s) + .45, gap * .62, seed + 5) if q[2][1] < -4.6 and q[1][1] < .75 and float(beard_edge(q[2][None], s)[0]) < .55]
     R = R + soft                                                         # the edge thins out into single hairs
@@ -12074,13 +12102,14 @@ SHARED = {}
 def kit_person(face=None):
     """The body everybody in the kit shares, with one of the kit's faces on it. -> (person, joints for the rig)"""
     P = Person(HUMAN_BASE, HUMAN_SHAPE, (HUMAN_FACES, face) if face else None)
-    if "skull" not in SHARED:                                            # the average of all kit heads
-        names = sorted(k[:-7] for k in _unpack(HUMAN_FACES)[1] if k.endswith(".points"))
-        SHARED["skull"] = np.mean([Person(HUMAN_BASE, HUMAN_SHAPE, (HUMAN_FACES, n)).P for n in names], 0)
-    c = P.C * 100 - (0, 0, 172.5)                                        # where hair grows every head is that one, so that every hairstyle fits
-    e = hair_edge(c[:, 0], c[:, 1], c[:, 2], {**SKIN, "hairline": 8.3, "peak": .35})
-    ears = smooth(-12.2, -7.8, c[:, 1]) * smooth(5.4, 7.2, np.abs(c[:, 0])) * smooth(-9.0, -4.0, c[:, 2])
-    P.P += (SHARED["skull"] - P.P) * np.maximum(smooth(-4.4, -.1, e), ears)[:, None]
+    if "HUMAN_FACES" in globals():                                       # (outfits have no head and do without)
+        if "skull" not in SHARED:                                            # the average of all kit heads
+            names = sorted(k[:-7] for k in _unpack(HUMAN_FACES)[1] if k.endswith(".points"))
+            SHARED["skull"] = np.mean([Person(HUMAN_BASE, HUMAN_SHAPE, (HUMAN_FACES, n)).P for n in names], 0)
+        c = P.C * 100 - (0, 0, 172.5)                                        # where hair grows every head is that one, so that every hairstyle fits
+        e = hair_edge(c[:, 0], c[:, 1], c[:, 2], {**SKIN, "hairline": 8.3, "peak": .35})
+        ears = smooth(-12.2, -7.8, c[:, 1]) * smooth(5.4, 7.2, np.abs(c[:, 0])) * smooth(-9.0, -4.0, c[:, 2])
+        P.P += (SHARED["skull"] - P.P) * np.maximum(smooth(-4.4, -.1, e), ears)[:, None]
     S, fit = wear_body(P)
     return P, fit
 
@@ -12168,9 +12197,9 @@ FACES = {
     "face_01": (dict(tone=(.57, .345, .250), warm=(.50, .135, .100), cool=(.27, .160, .150), lip=(.43, .140, .120), age=.26, pores=.95, freckles=.90, hair=(.105, .046, .020), brow=.85, brow_width=.74, brow_arch=.80, lips=.62, blush=1.15, scalp=.42, dirt=.10),
                 ((.040, .055, .060), (.22, .30, .33)), None),
     # deep brown skin, about sixty, short grey beard
-    "face_02": (dict(tone=(.155, .076, .046), warm=(.235, .062, .042), cool=(.078, .040, .036), lip=(.200, .074, .064), age=.86, pores=1.25, spots=.25, hair=(.190, .182, .175), grey=.75, brow=.95, brow_width=1.0, brow_arch=.55, brow_colour=(.120, .114, .108), lips=.45, blush=.5,
+    "face_02": (dict(tone=(.155, .076, .046), warm=(.235, .062, .042), cool=(.078, .040, .036), lip=(.200, .074, .064), age=.86, pores=1.25, spots=.25, hair=(.120, .114, .108), grey=.55, brow=.95, brow_width=1.0, brow_arch=.55, brow_colour=(.120, .114, .108), lips=.45, blush=.5,
                      scalp=.34, veins=.25, shine=.5, beard=.55, beard_line=-1.2, scars=(([(-3.4, 3.8), (-3.9, 1.9)], .09, .18),)),
-                ((.030, .018, .009), (.125, .072, .032)), lambda L, s: hair_beard(L, s, ln=.0135, gap=.0041, wide=.0062, mess=.30, lift=.42)),
+                ((.030, .018, .009), (.125, .072, .032)), lambda L, s: hair_beard(L, s, ln=.0145, gap=.0036, wide=.0050, mess=.26, lift=.36, mat=2)),
     # light tan, forties, a scar through one brow
     "face_03": (dict(tone=(.46, .285, .185), warm=(.42, .110, .076), cool=(.22, .130, .115), lip=(.37, .125, .105), age=.48, pores=1.1, hair=(.0120, .0105, .0105), brow=.85, brow_width=.85, brow_arch=.55, lips=.45, blush=.65, scalp=.42, stubble=.18, dirt=.16,
                      scars=(([(3.9, 4.4), (3.5, 2.6), (3.2, 1.8)], .12, .30), ([(3.1, -1.6), (2.8, -3.4)], .10, .24))),
@@ -12178,7 +12207,7 @@ FACES = {
     # weathered and broad, nose broken long ago, full beard
     "face_04": (dict(tone=(.45, .255, .170), warm=(.50, .115, .080), cool=(.23, .125, .110), lip=(.36, .115, .095), age=.62, pores=1.5, spots=.35, hair=(.088, .046, .022), brow=1.15, brow_width=1.12, brow_arch=.40, lips=.40, blush=1.35, scalp=.40, stubble=.6, dirt=.32,
                      beard=.85, beard_line=-.6, scars=(([(-1.2, -1.0), (.2, -1.4), (1.3, -1.1)], .10, .28), ([(-5.2, -2.0), (-4.2, -3.6)], .10, .20))),
-                ((.035, .050, .062), (.20, .30, .36)), lambda L, s: hair_beard(L, s, ln=.030, gap=.0050, wide=.0088, mess=.20)),
+                ((.035, .050, .062), (.20, .30, .36)), lambda L, s: hair_beard(L, s, ln=.030, gap=.0045, wide=.0074, mess=.20, mat=1)),
     # warm brown, strong nose, thirties
     "face_05": (dict(tone=(.315, .172, .104), warm=(.36, .090, .058), cool=(.160, .084, .070), lip=(.31, .092, .078), age=.32, pores=.95, hair=(.0130, .0100, .0088), brow=1.15, brow_width=.92, brow_arch=1.05, lips=.72, blush=.75, scalp=.42, dirt=.08, moles=3),
                 ((.034, .022, .010), (.175, .108, .042)), None),

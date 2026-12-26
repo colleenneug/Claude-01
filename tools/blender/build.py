@@ -29,7 +29,7 @@ for f in sorted((here / "src").glob("*.py")):
         if f.stem in UNMASKED:
             shared += "\n\n" + read("human.py") + "\n\n" + read("outfit.py") + "\n\n" + person(f.stem) + "\n\n" + read(UNMASKED[f.stem] + ".py").split('\n\nif __name__ == "__main__":')[0] + "\n\n\n" + read("unmasked.py")
         if f.stem in KITS + OUTFITS:
-            shared += "\n\n" + read("human.py") + "\n\n" + read("outfit.py") + ("\n\n" + read("sets.py") if f.stem in OUTFITS else "") + "\n\n" + person("kit") + "\n\n" + ('HUMAN_FACES = r"""%s"""\n\n' % wrap((here / "people" / "faces.b85").read_text()) if f.stem == "kit_faces" else "") + read("parts.py")
+            shared += "\n\n" + read("human.py") + "\n\n" + read("outfit.py") + ("\n\n" + read("sets.py") if f.stem in OUTFITS else "") + "\n\n" + person("kit") + "\n\n" + ('HUMAN_FACES = r"""%s"""\n\n' % wrap((here / "people" / "faces.b85").read_text()) if f.stem in ("kit_faces", "kit_hair") else "") + read("parts.py")
         (here / f.name).write_text(
             "# %s - run in Blender 4.2 or newer: Scripting tab > Open > Run Script.\n"
             "# Builds in a new scene; results are saved in <home>/strider_models/<id>/.\n"

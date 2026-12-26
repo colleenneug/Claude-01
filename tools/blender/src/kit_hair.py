@@ -48,13 +48,13 @@ def swept_back(L, s):
 def tight_curls(L, s):
     """Close-cut coils: round curls sitting on a short dark crop."""
     hair_crop(L, s, .0065, top=1.2, curl=.9)
-    coils(L, s, ((.0072, .004, .008), (.0066, .008, .014), (.0064, .013, .020)), 57, size=(.0034, .0054), wide=.0084)
+    ringlets(L, s, ((.0074, .003, .008), (.0062, .008, .014), (.0068, .013, .020)), 57, wide=.0040, turns=1.15, core=.008)
 
 
 def afro(L, s):
     """A round cloud of curls."""
-    hair_crop(L, s, .016, top=1.4, curl=.9)
-    coils(L, s, ((.0085, .016, .030), (.0074, .028, .044), (.0064, .040, .056)), 31)
+    hair_crop(L, s, .010, top=1.4, curl=.9, only=lambda c: float(hair_edge(*c, s)) < 2.2)
+    ringlets(L, s, ((.0066, .033, .039), (.0054, .038, .044), (.0062, .043, .052)), 31, size=(.0034, .0054), wide=.0050, turns=1.1, core=.036)
 
 
 def top_knot(L, s):
