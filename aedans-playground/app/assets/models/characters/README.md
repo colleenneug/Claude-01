@@ -23,11 +23,17 @@ Preview any model, playing its first animation:
 
     playground_app --model assets/models/characters/strider/body.glb
 
-Made so far (Blender, animated by `tools/characters`): the Striders
-`strider`, `oracle`, `wraith`; the Cybers `marauder`, `thrall`, `warden`,
-`drone`, `scarab`; the bosses `conductor`, `executor_1`, `colossus`; `shaw`
-and `crew`. Ready for later (in the game files, not shown yet):
-`oracle_unmasked`, `wraith_unmasked`, `bulwark_unmasked` (the Striders with
-the mask or helmet off, for scenes where they talk) and the armour sets
-`field_plate`, `heavy_plate`. See `tools/characters/README.md` for
-how a new one is made ready.
+Made so far (Blender, animated by `tools/characters`; the final versions
+from the graphics session's branch `claude/serene-tesla-iu9nle`):
+
+- players by doctrine: `bulwark`, `oracle`, `wraith` (and `strider`, the standard)
+- the Cybers: `marauder`, `thrall`, `warden`, `drone`, `scarab`; bosses
+  `conductor`, `executor_1`, `colossus`; machines `target_drone`,
+  `resonance_tap`, `relay_mast`
+- the crew, each their own: `shaw`, `mercer`, `ondo`, `voss`, `odil`, `teal`,
+  `kaur`, `hale`, `bright`, `marcheva`, `rook`, and `crew` for anyone else
+- ready for later: `strider_unmasked`, `bulwark_unmasked`, `oracle_unmasked`,
+  `wraith_unmasked`, and the armour sets `patrol_vest`, `scout_rig`,
+  `ranger_weave`, `field_plate`, `heavy_plate`
+
+See `tools/characters/README.md` for how a new one is made ready.

@@ -26,7 +26,9 @@ ImageMagick (`convert`) and gltfpack (`npm install gltfpack@0.21.0`).
    The first argument is the rig: `strider`, `marauder`, `thrall`, `warden`,
    `person` (crew and the unmasked Striders: it adds a `talk` clip), or a
    boss, `conductor`, `executor` or `colossus` (one humanoid rig, each
-   standing and moving its own way), `drone` or `scarab`. Bones turn about the character's own axes from the rest pose
+   standing and moving its own way), `drone` or `scarab`, or a machine whose
+   parts turn: `target` (the training drone), `tap` (the resonance tap),
+   `mast` (the relay mast). Bones turn about the character's own axes from the rest pose
    (`rig.py`), so a new Blender humanoid with the same Rigify bone names
    works as it is.
 

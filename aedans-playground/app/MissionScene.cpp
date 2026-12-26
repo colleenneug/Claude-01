@@ -626,7 +626,7 @@ std::string_view striderFor(erebus::AbilityKind ability) noexcept {
   switch (ability) {
     case erebus::AbilityKind::Phase: return "wraith";
     case erebus::AbilityKind::Breach: return "oracle";
-    case erebus::AbilityKind::Barrier:
+    case erebus::AbilityKind::Barrier: return "bulwark";
     default: return "strider";
   }
 }
@@ -1021,7 +1021,7 @@ bool MissionScene::drawGunItem(render::FrameData& frame, const std::string& weap
   if (guns_ == nullptr) return false;
   const erebus::WeaponDef* def = content_->weapon(weaponId);
   if (def == nullptr) return false;
-  const GunModel* gun = guns_->gun(erebus::gunShape(*def));
+  const GunModel* gun = guns_->gun(erebus::gunShape(*def), def->maker);
   if (gun == nullptr) return false;
   const engine::Bounds& b = gun->model->bounds();
   glm::mat4 t = glm::translate(glm::mat4(1.0f), at + glm::vec3(0.0f, std::sin(bob) * 0.12f, 0.0f));

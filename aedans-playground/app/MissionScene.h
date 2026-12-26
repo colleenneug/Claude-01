@@ -91,7 +91,7 @@ struct MissionSceneDesc {
 
 // Which Strider model another player is drawn as: their doctrine's, known by
 // its ability (PHASE STEP the Wraith, SYSTEMS BREACH the Oracle, AEGIS
-// BARRIER the Bulwark, who wears the standard plate).
+// BARRIER the Bulwark).
 [[nodiscard]] std::string_view striderFor(game::erebus::AbilityKind ability) noexcept;
 
 class MissionScene final : public Scene {

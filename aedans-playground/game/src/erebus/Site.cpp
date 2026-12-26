@@ -213,6 +213,9 @@ void buildHome(Site& s) {
 
   // ---------------- garage ----------------
   b.room(-12, 12, 10, 30, 4.0f, true, true, 2.2f);
+  // The garage's workbench wall (its model, against the back wall).
+  s.props.push_back({.id = "house_garage", .position = {0.0f, 0.0f, 28.0f}, .yawDegrees = 180.0f, .size = 6.4f,
+                     .castsShadow = false});
   // The family car, a workbench, and shelves. The aisle down the middle is
   // the way out.
   b.box(-9.0f, -3.6f, 0.0f, 1.1f, 13.0f, 22.0f, glm::vec3(0.30f, 0.34f, 0.44f), true, 0.6f, 0.35f);
@@ -501,6 +504,21 @@ void buildKourou(Site& site) {
         else site.props.push_back(bench);
       }
     }
+  }
+
+  // Cable lights hung over the benches, and the Division's dropship out on
+  // the flight line past the pad door (a block where it stands).
+  for (int r = 0; r < 4; ++r) {
+    for (int c = -1; c <= 1; c += 2) {
+      site.props.push_back({.id = "cable_light",
+                            .position = {static_cast<f32>(c) * 6.5f, ROOF - 2.1f, -20.0f + static_cast<f32>(r) * 4.5f},
+                            .yawDegrees = 0.0f, .size = 1.74f, .castsShadow = false});
+    }
+  }
+  {
+    const usize first = b.parts.size();
+    box(-4.2f, 4.2f, FLOOR, FLOOR + 4.5f, -67.0f, -53.0f, TRUSS, true, 0.5f, 0.5f);
+    dressAsProp(site, b.parts, first, {.id = "dropship", .position = {0.0f, FLOOR, -60.0f}, .yawDegrees = 0.0f, .size = 14.2f});
   }
 
   // The range window in the far wall.

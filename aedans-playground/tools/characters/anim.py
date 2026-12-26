@@ -286,12 +286,45 @@ def scarab(rig):
             'run': (0.4, lambda ph: base(ph, 1, 15)), 'attack': (0.7, attack), 'down': (1.0, down)}
 
 
+# --------------------------------------------------------------------------- spinners
+
+# Machines whose parts turn (the training drone's fan, the resonance tap's
+# rings, the relay mast's dishes): each named bone turns about its own length
+# (a Blender bone's y) this many whole turns per clip; the body bobs.
+SPINNERS = {
+    'target': {'fan': 6, 'fin.L': 0, 'fin.R': 0},
+    'tap': {'ring1': 1, 'ring2': -2, 'ring3': 3},
+    'mast': {'dish1': 1, 'dish2': -1, 'fan': 8},
+}
+
+
+def spinner(rig, kind):
+    turns = SPINNERS[kind]
+    bob_bone = 'body' if rig.has('body') else None
+
+    def frame(ph, speed):
+        p = {}
+        for bone, n in turns.items():
+            if not rig.has(bone) or n == 0: continue
+            axis = rig.grot(rig.by_name[bone])[:, 1]
+            p[bone] = axis_angle(axis, 360.0 * n * speed * ph)
+        if bob_bone: p[bob_bone] = ('move', (0.0, 0.05 * wave(ph), 0.0))
+        if kind == 'target':  # its fins rock a little as it hangs there
+            for side, off in (('fin.L', 0.0), ('fin.R', 0.5)):
+                if rig.has(side): p[side] = turn((X, 6 * wave(ph, off)))
+        return p
+
+    return {'idle': (4.0, lambda ph: frame(ph, 1)), 'walk': (4.0, lambda ph: frame(ph, 1)),
+            'run': (4.0, lambda ph: frame(ph, 1)), 'attack': (2.0, lambda ph: frame(ph, 2))}
+
+
 def main():
     kind, body, out = sys.argv[1], sys.argv[2], sys.argv[3]
     os.makedirs(out, exist_ok=True)
     rig = Rig(body)
     if kind == 'drone': clips = drone(rig)
     elif kind == 'scarab': clips = scarab(rig)
+    elif kind in SPINNERS: clips = spinner(rig, kind)
     else: clips = humanoid(rig, kind)
     for name, spec in clips.items():
         if len(spec) == 3:  # humanoid down: (seconds, None, fn -> (pose, lie, node lie moves))

@@ -1,11 +1,16 @@
 # Gun models
 
 The guns in your hands and the arms that hold them (see `app/GunModels.h`).
-One folder per kind of gun, named for its shape; every weapon of a shape uses
-its model. A shape without a folder is drawn with boxes as before.
+One folder per kind of gun, named for its shape. A weapon uses its maker's
+version of its shape (its `maker =` line), else the shape's own. A shape
+without a folder is drawn with boxes as before.
 
     <shape>/body.glb        the gun: muzzle to +z, top to +y, metres
     <shape>/body_light.glb  its light copy (MODEL DETAIL LIGHT)
+    <shape>/<maker>.glb     a maker's version, and <maker>_light.glb: brandt
+                            (BRANDT), choir (CHOIR), cradle (CRADLE WORKS),
+                            halcyon (HALCYON), kourou (KOUROU ARMS), salvage
+                            (CYBER SALVAGE), vesper (VESPER)
     arms/body.glb           the first-person arms (and arms/body_light.glb)
 
 Shapes: `pistol`, `smg`, `carbine`, `rifle`, `marksman`, `sniper`, `shotgun`,

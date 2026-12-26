@@ -8,6 +8,9 @@
 //      assets/models/guns/<shape>/body.glb        (pistol, smg, carbine, rifle,
 //      assets/models/guns/<shape>/body_light.glb   marksman, sniper, shotgun, lmg,
 //                                                  launcher, grenade, induction)
+//      assets/models/guns/<shape>/<maker>.glb       a maker's own version (brandt,
+//                                                  choir, cradle, halcyon, kourou,
+//                                                  salvage, vesper), and its _light
 //      assets/models/guns/arms/body.glb            the first-person arms
 //  Each gun is modelled muzzle to +z, top to +y, in metres, with a bone for
 //  each part that moves on its own (mag, bolt, slide, pump, trigger, cover,
@@ -82,7 +85,10 @@ class GunModels {
   void update();  // once a frame: finishes loading
 
   // Null until loaded (asking starts it), and for a shape with no model.
-  [[nodiscard]] const GunModel* gun(game::erebus::GunShape shape);
+  // `maker`: the weapon's maker (WeaponDef::maker, "BRANDT", "CRADLE WORKS",
+  // ...): their version of the shape where it is made (<shape>/<maker>.glb),
+  // else the shape's own (body.glb).
+  [[nodiscard]] const GunModel* gun(game::erebus::GunShape shape, std::string_view maker = {});
   [[nodiscard]] const ArmsModel* arms();
 
  private:
@@ -90,14 +96,16 @@ class GunModels {
     engine::AssetHandle<engine::Model> handle;
     enum class State : u8 { Unasked, Loading, Ready, Missing } state = State::Unasked;
   };
-  bool start(Slot& slot, const std::string& folder);
-  const engine::Model* ready(Slot& slot, const std::string& folder);
+  bool start(Slot& slot, const std::string& folder, const std::string& file);
+  const engine::Model* ready(Slot& slot, const std::string& folder, const std::string& file = "body");
 
   std::filesystem::path root_;
   bool light_ = false;
   engine::AssetManager assets_;
-  std::array<Slot, game::erebus::kGunShapeCount> gunSlots_{};
-  std::array<GunModel, game::erebus::kGunShapeCount> guns_{};
+  // Per shape: its own model, then the seven makers' (kMakers in GunModels.cpp).
+  static constexpr usize kVariants = 8;
+  std::array<std::array<Slot, kVariants>, game::erebus::kGunShapeCount> gunSlots_{};
+  std::array<std::array<GunModel, kVariants>, game::erebus::kGunShapeCount> guns_{};
   Slot armsSlot_;
   ArmsModel arms_;
 };

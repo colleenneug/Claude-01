@@ -111,20 +111,33 @@ GunModels::~GunModels() { assets_.clear(); }
 
 void GunModels::update() { (void)assets_.update(); }
 
-bool GunModels::start(Slot& slot, const std::string& folder) {
+namespace {
+
+// The makers' file names, in GunModels::gunSlots_ order after the shape's own.
+constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kMakers{{{"BRANDT", "brandt"},
+                                                                                 {"CHOIR", "choir"},
+                                                                                 {"CRADLE WORKS", "cradle"},
+                                                                                 {"HALCYON", "halcyon"},
+                                                                                 {"KOUROU ARMS", "kourou"},
+                                                                                 {"CYBER SALVAGE", "salvage"},
+                                                                                 {"VESPER", "vesper"}}};
+
+}  // namespace
+
+bool GunModels::start(Slot& slot, const std::string& folder, const std::string& file) {
   std::error_code ec;
-  if (!std::filesystem::is_regular_file(root_ / folder / "body.glb", ec)) {
+  if (!std::filesystem::is_regular_file(root_ / folder / (file + ".glb"), ec)) {
     slot.state = Slot::State::Missing;  // no model made yet: the boxes, quietly
     return false;
   }
-  const bool useLight = light_ && std::filesystem::is_regular_file(root_ / folder / "body_light.glb", ec);
-  slot.handle = assets_.load<engine::Model>(folder + (useLight ? "/body_light.glb" : "/body.glb"));
+  const bool useLight = light_ && std::filesystem::is_regular_file(root_ / folder / (file + "_light.glb"), ec);
+  slot.handle = assets_.load<engine::Model>(folder + "/" + file + (useLight ? "_light.glb" : ".glb"));
   slot.state = Slot::State::Loading;
   return true;
 }
 
-const engine::Model* GunModels::ready(Slot& slot, const std::string& folder) {
-  if (slot.state == Slot::State::Unasked && !start(slot, folder)) return nullptr;
+const engine::Model* GunModels::ready(Slot& slot, const std::string& folder, const std::string& file) {
+  if (slot.state == Slot::State::Unasked && !start(slot, folder, file)) return nullptr;
   if (slot.state == Slot::State::Missing) return nullptr;
   if (slot.state == Slot::State::Loading) {
     if (assets_.state(slot.handle) == engine::AssetState::Loading) return nullptr;
@@ -141,14 +154,21 @@ const engine::Model* GunModels::ready(Slot& slot, const std::string& folder) {
   return assets_.get(slot.handle);
 }
 
-const GunModel* GunModels::gun(GunShape shape) {
+const GunModel* GunModels::gun(GunShape shape, std::string_view maker) {
   const usize i = static_cast<usize>(shape);
-  Slot& slot = gunSlots_[i];
+  usize v = 0;
+  for (usize k = 0; k < kMakers.size(); ++k) {
+    if (kMakers[k].first == maker) v = k + 1;
+  }
+  Slot& slot = gunSlots_[i][v];
   const Slot::State before = slot.state;
   const std::string folder(gunFolder(shape));
-  const engine::Model* model = ready(slot, folder);
+  const std::string file = v == 0 ? std::string("body") : std::string(kMakers[v - 1].second);
+  const engine::Model* model = ready(slot, folder, file);
+  // A maker's version not made (or not loading): the shape's own.
+  if (v != 0 && slot.state == Slot::State::Missing) return gun(shape);
   if (slot.state != Slot::State::Ready) return nullptr;
-  GunModel& g = guns_[i];
+  GunModel& g = guns_[i][v];
   if (before != Slot::State::Ready) {  // just finished: learn its places and parts
     model = assets_.get(slot.handle);
     const engine::Skeleton& sk = model->skeleton();
@@ -173,7 +193,7 @@ const GunModel* GunModels::gun(GunShape shape) {
     g.cover = sk.find("cover");
     g.cylinder = sk.find("cylinder");
     g.rockets = {sk.find("rocket_1"), sk.find("rocket_2")};
-    log::info(Category::Game, "gun model \"{}\" ready: {:.2f} m long", folder, b.max.z - b.min.z);
+    log::info(Category::Game, "gun model \"{}/{}\" ready: {:.2f} m long", folder, file, b.max.z - b.min.z);
   }
   return &g;
 }

@@ -368,7 +368,7 @@ TEST_CASE("every character the game ships loads: its light body, and each clip m
     }
     ++characters;
   }
-  CHECK(characters >= 19);
+  CHECK(characters >= 36);
 }
 
 TEST_CASE("every gun model loads, with the places and bones the view model poses it by") {
@@ -385,7 +385,10 @@ TEST_CASE("every gun model loads, with the places and bones the view model poses
   for (const char* shape : {"pistol", "smg", "carbine", "rifle", "marksman", "sniper", "shotgun", "lmg", "launcher",
                             "grenade", "induction"}) {
     CAPTURE(shape);
-    for (const char* file : {"body.glb", "body_light.glb"}) {
+    for (const char* version : {"body", "brandt", "choir", "cradle", "halcyon", "kourou", "salvage", "vesper"}) {
+     for (const char* end : {".glb", "_light.glb"}) {
+      const std::string file = std::string(version) + end;
+      if (std::string_view(version) != "body" && !fs::is_regular_file(root / shape / file)) continue;  // a maker's: optional
       CAPTURE(file);
       auto gun = load(root / shape / file);
       REQUIRE_MESSAGE(gun.has_value(), (gun ? std::string() : gun.error().message));
@@ -393,6 +396,7 @@ TEST_CASE("every gun model loads, with the places and bones the view model poses
       CHECK(gun->skeleton.find("trigger") >= 0);
       CHECK((gun->skeleton.find("muzzle") >= 0 || gun->skeleton.find("muzzle_1") >= 0));
       if (std::string_view(shape) != "pistol") CHECK(gun->skeleton.find("hand_front") >= 0);
+     }
     }
   }
   for (const char* file : {"body.glb", "body_light.glb"}) {

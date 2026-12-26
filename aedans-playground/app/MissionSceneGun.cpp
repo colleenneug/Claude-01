@@ -315,7 +315,7 @@ void MissionScene::extractGun(render::FrameData& frame, const engine::CameraPose
   // The gun as a 3D model where its shape has one (GunModels.h), and the
   // arms model with it; until they load (or with none made), the boxes.
   const ArmsModel* armsModel = guns_ != nullptr ? guns_->arms() : nullptr;
-  vm.model = guns_ != nullptr ? guns_->gun(shape) : nullptr;
+  vm.model = guns_ != nullptr ? guns_->gun(shape, def->maker) : nullptr;
   ViewModelOut out;
   appendViewModel(frame.meshes, viewModel_, *def, vm, &out);
   if (out.modelUsed) {

@@ -14,7 +14,10 @@ Where each one shows:
 - `cradle_station`: the Cradle from outside
 - `crew_counter`, `notice_board`: each crew post (Site.cpp addCrewPosts)
 - `crate_stack`, `ship_cradle`, `vending_machine`: the Cradle (Stations.cpp)
-- `crew_bench`: the Kourou hideout's muster floor
+- `crew_bench`, `cable_light`, `dropship`: the Kourou hideout (the dropship out on the flight line)
+- `house_garage`: the house's garage
+- `ambulance`, `wrecked_car`, `rubble_pile`, `city_building`, `school_field`,
+  `hospital_corridor`, `jammer_mast`: the city missions (their `prop` lines)
 - `bed`, `sofa`, `gun_lockbox`, `hall_light`: the house (Site.cpp buildHome)
 - the collect objectives' items, by each mission's `core_model`: `flight_recorder`,
   `guidance_core`, `qualifier_chip`, `build_order`, `dock_manifest`,
