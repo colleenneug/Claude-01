@@ -4883,6 +4883,11 @@ def close_part(L, s, part, half=1.5, seed=77, ln=.026, wide=.0068, out=.55, deep
     log("parting closed with %d fine locks" % n_)
 
 
+def soft_front(L, s, ln=.022):
+    """Fine short hairs combed back along the whole brow, so that the hairline is not a row of blunt ends."""
+    close_part(L, s, 0, 5.4, seed=78, ln=ln, wide=.0042, out=0, deep=.55)
+
+
 def scalp_spot(L, x, y, z):
     """The place on this head that sits at (x, y, z) cm on the average one, and the way out of it."""
     loc, n, i, d = L.Tc.find_nearest(Vector((x, y, z)))
@@ -11078,6 +11083,7 @@ EDGE = ((HEM, .135), (.80, .130), (1.03, .118), (1.20, .092), (1.34, .072), (1.4
 
 def hair(L, s):
     hair_short(L, s, top=.095, side=.040, part=0, sweep=.25, volume=.013, mess=.10, fringe=-1.0, back=.060, seed=7, lift=.7, hug=.75)
+    soft_front(L, s, .030)
 
 
 def vest_art(d):

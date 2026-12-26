@@ -12,7 +12,8 @@ IRIS = ((.030, .020, .010), (.150, .090, .036))
 def hair(L, s):
     """Shaved sides, the long top tied up in a knot at the crown."""
     top = lambda c: c[2] > 5.0 and abs(c[0]) < 5.2 + .18 * c[2]
-    G, n = hair_tied(L, s, (0, 5.0, 9.5), volume=.0062, loose=.05, wisps=5, only=top)
+    G, n = hair_tied(L, s, (0, 5.0, 9.5), volume=.0062, loose=.05, wisps=0, only=top)
+    soft_front(L, s)
     hair_bun(L, G, n, .027, seed=5)
     side = lambda c: not (c[2] > 5.6 and abs(c[0]) < 4.6 + .18 * c[2])                # runs on a little under the long hair
     hair_crop(L, s, ln=.0046, gap=.0033, wide=.0030, curl=.18, stand=.75, only=side)

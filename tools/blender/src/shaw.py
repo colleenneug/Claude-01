@@ -16,6 +16,7 @@ EDGE = ((HEM, .135), (.80, .130), (1.03, .118), (1.20, .092), (1.34, .072), (1.4
 
 def hair(L, s):
     hair_short(L, s, top=.095, side=.040, part=0, sweep=.25, volume=.013, mess=.10, fringe=-1.0, back=.060, seed=7, lift=.7, hug=.75)
+    soft_front(L, s, .030)
 
 
 def vest_art(d):

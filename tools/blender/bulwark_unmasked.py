@@ -4883,6 +4883,11 @@ def close_part(L, s, part, half=1.5, seed=77, ln=.026, wide=.0068, out=.55, deep
     log("parting closed with %d fine locks" % n_)
 
 
+def soft_front(L, s, ln=.022):
+    """Fine short hairs combed back along the whole brow, so that the hairline is not a row of blunt ends."""
+    close_part(L, s, 0, 5.4, seed=78, ln=ln, wide=.0042, out=0, deep=.55)
+
+
 def scalp_spot(L, x, y, z):
     """The place on this head that sits at (x, y, z) cm on the average one, and the way out of it."""
     loc, n, i, d = L.Tc.find_nearest(Vector((x, y, z)))
@@ -11960,7 +11965,8 @@ IRIS = ((.030, .020, .010), (.150, .090, .036))
 def hair(L, s):
     """Shaved sides, the long top tied up in a knot at the crown."""
     top = lambda c: c[2] > 5.0 and abs(c[0]) < 5.2 + .18 * c[2]
-    G, n = hair_tied(L, s, (0, 5.0, 9.5), volume=.0062, loose=.05, wisps=5, only=top)
+    G, n = hair_tied(L, s, (0, 5.0, 9.5), volume=.0062, loose=.05, wisps=0, only=top)
+    soft_front(L, s)
     hair_bun(L, G, n, .027, seed=5)
     side = lambda c: not (c[2] > 5.6 and abs(c[0]) < 4.6 + .18 * c[2])                # runs on a little under the long hair
     hair_crop(L, s, ln=.0046, gap=.0033, wide=.0030, curl=.18, stand=.75, only=side)
