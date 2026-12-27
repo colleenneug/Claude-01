@@ -97,7 +97,16 @@ echo Using the Vulkan SDK in %VULKAN_SDK%
 set "PATH=%VULKAN_SDK%\Bin;%PATH%"
 
 cmake -S . -B build\windows-vs -A x64 -DCMAKE_TOOLCHAIN_FILE="%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" -DPLAYGROUND_WARNINGS_AS_ERRORS=OFF
+if not errorlevel 1 goto configured
+rem The build folder remembers the Visual Studio it was first set up with;
+rem if that one has moved or gone (an update, a reinstall), start it afresh.
+echo.
+echo  Setting up the build folder again (Visual Studio has changed since last time)...
+if exist "build\windows-vs\CMakeCache.txt" del /q "build\windows-vs\CMakeCache.txt"
+if exist "build\windows-vs\CMakeFiles" rmdir /s /q "build\windows-vs\CMakeFiles"
+cmake -S . -B build\windows-vs -A x64 -DCMAKE_TOOLCHAIN_FILE="%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" -DPLAYGROUND_WARNINGS_AS_ERRORS=OFF
 if errorlevel 1 exit /b 1
+:configured
 cmake --build build\windows-vs --config Release --parallel --target playground_app
 if errorlevel 1 exit /b 1
 exit /b 0
