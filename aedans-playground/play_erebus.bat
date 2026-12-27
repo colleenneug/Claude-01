@@ -11,7 +11,7 @@ rem    play_erebus.bat server   run an online server with no window (Ctrl+C stop
 rem    play_erebus.bat update   get the newest version, rebuild, then play
 rem    play_erebus.bat low      play with low graphics (faster, no glow or dust)
 rem
-rem  Any Visual Studio with C++ works (2019, 2022, 2026): CMake picks the
+rem  Visual Studio 2022 or 2026 with C++ (2019 is too old): CMake picks the
 rem  newest one installed.
 rem =========================================================================
 setlocal
@@ -72,7 +72,8 @@ if not defined VCPKG_ROOT goto novcpkg
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" goto novs
 set "VSDIR="
-for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+rem 2022 (version 17) or newer: 2019's compiler is too old for this code (std::format).
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -version [17.0^,^) -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
 if not defined VSDIR goto novs
 echo Using Visual Studio in %VSDIR%
 rem A CMake from cmake.org goes first (Visual Studio 2019's own is too old).
@@ -126,9 +127,10 @@ exit /b 1
 
 :novs
 echo.
-echo  Could not find Visual Studio with C++ ("Desktop development with C++").
-echo  Any version works (2019, 2022 or 2026). Get the free Community edition from
-echo  https://visualstudio.microsoft.com/ and tick "Desktop development with C++".
+echo  Could not find Visual Studio 2022 or newer with C++ ("Desktop development with C++").
+echo  (Visual Studio 2019 is too old for this game.) Open the Visual Studio Installer:
+echo  repair Visual Studio 2026 or 2022 if it is listed, or install the free Community
+echo  edition from https://visualstudio.microsoft.com/ and tick "Desktop development with C++".
 exit /b 1
 
 :pullfailed
