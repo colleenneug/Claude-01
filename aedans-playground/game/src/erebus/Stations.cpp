@@ -332,6 +332,7 @@ std::optional<Site> buildExtraSite(const MissionDef& mission) {
   if (mission.layout == "cradle") {
     Site site;
     buildCradle(site);
+    dressLayoutWalls(site, {"cradle_wall", {4.0f, 4.0f, 0.62f}}, {"cradle_pillar", {1.13f, 4.0f, 1.12f}});
     return site;
   }
   if (mission.mode == "world") return buildOpenWorldSite(mission);

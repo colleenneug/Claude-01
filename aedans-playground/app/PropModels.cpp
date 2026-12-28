@@ -21,19 +21,22 @@ PropModels::~PropModels() { assets_.clear(); }
 
 void PropModels::update() { (void)assets_.update(); }
 
-const engine::Model* PropModels::get(std::string_view id) {
-  auto it = slots_.find(id);
+const engine::Model* PropModels::get(std::string_view id, bool many) {
+  const std::string key = many ? std::string(id) + "#many" : std::string(id);
+  auto it = slots_.find(key);
   if (it == slots_.end()) {
     Slot slot;
     std::error_code ec;
     const std::string folder(id);
     if (!std::filesystem::is_regular_file(root_ / folder / "body.glb", ec)) {
       slot.state = Slot::State::Missing;  // no model made yet: the boxes, quietly
+    } else if (many && std::filesystem::is_regular_file(root_ / folder / "body_many.glb", ec)) {
+      slot.handle = assets_.load<engine::Model>(folder + "/body_many.glb");
     } else {
       const bool useLight = light_ && std::filesystem::is_regular_file(root_ / folder / "body_light.glb", ec);
       slot.handle = assets_.load<engine::Model>(folder + (useLight ? "/body_light.glb" : "/body.glb"));
     }
-    it = slots_.emplace(folder, slot).first;
+    it = slots_.emplace(key, slot).first;
   }
   Slot& slot = it->second;
   if (slot.state == Slot::State::Loading) {
@@ -63,6 +66,20 @@ bool PropModels::draw(render::FrameData& frame, std::string_view id, const glm::
   const glm::vec3 base{(b.min.x + b.max.x) * 0.5f, centred ? (b.min.y + b.max.y) * 0.5f : b.min.y,
                        (b.min.z + b.max.z) * 0.5f};
   const glm::mat4 fit = glm::translate(glm::scale(glm::mat4(1.0f), glm::vec3(scale)), -base);
+  const usize first = frame.meshes.size();
+  model->extract(place * fit, frame);
+  for (usize i = first; i < frame.meshes.size(); ++i) frame.meshes[i].castsShadow = castsShadow;
+  return true;
+}
+
+bool PropModels::drawFitted(render::FrameData& frame, std::string_view id, const glm::mat4& place, glm::vec3 size,
+                            bool castsShadow, bool many) {
+  const engine::Model* model = get(id, many);
+  if (model == nullptr) return false;
+  const engine::Bounds& b = model->bounds();
+  const glm::vec3 extent = glm::max(b.max - b.min, glm::vec3(1e-4f));
+  const glm::vec3 base{(b.min.x + b.max.x) * 0.5f, b.min.y, (b.min.z + b.max.z) * 0.5f};
+  const glm::mat4 fit = glm::translate(glm::scale(glm::mat4(1.0f), size / extent), -base);
   const usize first = frame.meshes.size();
   model->extract(place * fit, frame);
   for (usize i = first; i < frame.meshes.size(); ++i) frame.meshes[i].castsShadow = castsShadow;

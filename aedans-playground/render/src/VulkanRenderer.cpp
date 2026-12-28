@@ -1427,6 +1427,27 @@ Status VulkanRenderer::writeFrameUniforms(Frame& frame, const FrameData& frameDa
 
   const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
   const ViewFrustum view = viewFrustum(inverseViewProjection, frameData.cameraPosition);
+  // What the camera can see: a mesh whose box lies wholly past one side of
+  // the view (or behind the eye) is left out of the scene pass. Its corners
+  // in clip space: x and y against +-w, and w > 0 in front of the eye.
+  lastViewCulled_ = 0;
+  for (MeshCommand& command : frame.meshCommands) {
+    const Aabb& b = command.bounds;
+    u32 allOut = 0x1f;
+    for (u32 k = 0; k < 8 && allOut != 0; ++k) {
+      const glm::vec4 c = viewProjection * glm::vec4((k & 1u) ? b.max.x : b.min.x, (k & 2u) ? b.max.y : b.min.y,
+                                                     (k & 4u) ? b.max.z : b.min.z, 1.0f);
+      u32 out = 0;
+      if (c.x < -c.w) out |= 1u;
+      if (c.x > c.w) out |= 2u;
+      if (c.y < -c.w) out |= 4u;
+      if (c.y > c.w) out |= 8u;
+      if (c.w <= 0.0f) out |= 16u;
+      allOut &= out;
+    }
+    command.inView = allOut == 0;
+    lastViewCulled_ += command.inView ? 0 : 1;
+  }
   ShadowGpu shadow;
   lastCascadeCasterDraws_.fill(0);
   if (frame.drawShadows) {
@@ -1591,6 +1612,7 @@ Status VulkanRenderer::recordCommands(const Frame& frameSlot, u32 imageIndex) co
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, doubleSidedPipeline_.get());
       }
       if (cascade != kAllMeshes && (draw.cascadeMask & (1u << cascade)) == 0) continue;
+      if (cascade == kAllMeshes && !draw.inView) continue;
       if (draw.vertices != bound) {
         const VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(commands, 0, 1, &draw.vertices, &offset);

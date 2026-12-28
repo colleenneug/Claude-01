@@ -625,11 +625,13 @@ std::optional<Site> buildSite(std::string_view layout) {
   if (layout == "home" || layout == "kourou_block_d") {
     Site site;
     buildHome(site);
+    dressLayoutWalls(site, {"house_wall", {4.0f, 2.7f, 0.51f}}, {});
     return site;
   }
   if (layout == "kourou") {
     Site site;
     buildKourou(site);
+    dressLayoutWalls(site, {"hideout_wall", {4.0f, 5.01f, 0.67f}}, {"cradle_pillar", {1.13f, 4.0f, 1.12f}});
     return site;
   }
   return std::nullopt;
@@ -1075,6 +1077,164 @@ void addMissionProps(Site& s, const MissionDef& m) {
   }
 }
 
+// ---- scenery: the plain boxes of an arena or an expedition as 3D models
+// (app/PropModels.h), each stretched to its box so collision stays as it
+// was: long tall boxes become lengths of wall, low long ones sandbags,
+// blocks crates (or cars, or rubble), tall thin ones pillars. Which models,
+// by the mission's ground; a box with no model for its kind stays a box.
+
+struct Scenery {
+  SceneryModel wall, block, wideBlock, barricade, pillar;
+};
+
+constexpr SceneryModel kKourouWall{"kourou_wall", {8.0f, 5.96f, 1.54f}};
+constexpr SceneryModel kCaveWall{"cave_wall", {14.08f, 11.51f, 6.77f}};
+constexpr SceneryModel kGlacierWall{"glacier_wall", {14.5f, 10.49f, 8.52f}};
+constexpr SceneryModel kPitWall{"pit_wall", {8.15f, 6.89f, 7.7f}};
+constexpr SceneryModel kHangarWall{"hangar_wall", {8.01f, 10.9f, 4.51f}};
+constexpr SceneryModel kCrates{"crate_stack", {1.4f, 1.51f, 1.15f}};
+constexpr SceneryModel kRubble{"rubble_pile", {4.99f, 1.48f, 3.1f}};
+constexpr SceneryModel kCar{"wrecked_car", {3.53f, 1.59f, 4.88f}};
+constexpr SceneryModel kPod{"supply_pod", {3.32f, 1.56f, 3.68f}};
+constexpr SceneryModel kSandbags{"sandbags", {3.8f, 1.33f, 1.86f}};
+constexpr SceneryModel kPillar{"cradle_pillar", {1.13f, 4.0f, 1.12f}};
+constexpr SceneryModel kNone{};
+
+Scenery sceneryFor(const MissionDef& m) {
+  const std::string_view g = m.ground;
+  if (m.id == "the_pit" || m.id == "the_sump") return {kPitWall, kCrates, kCrates, kSandbags, kPillar};
+  if (g == "cave") return {kCaveWall, kRubble, kRubble, kRubble, kNone};
+  if (g == "snow") return {kGlacierWall, kCrates, kPod, kSandbags, kNone};
+  if (g == "clay" || g == "sand") return {kPitWall, kCrates, kRubble, kSandbags, kNone};
+  if (g == "city" || g == "cobbles") return {kKourouWall, kCrates, kCar, kSandbags, kPillar};
+  if (m.campaign == "earth" || g == "pad") return {kKourouWall, kCrates, kPod, kSandbags, kPillar};
+  return {kHangarWall, kCrates, kCrates, kSandbags, kPillar};
+}
+
+// A steady number from a place, so the same box always gets the same look.
+u32 placeHash(glm::vec3 p) noexcept {
+  u32 h = 2166136261u;
+  for (f32 v : {p.x, p.z}) h = (h ^ static_cast<u32>(static_cast<i32>(std::floor(v * 4.0f)))) * 16777619u;
+  return h ^ (h >> 15);
+}
+
+// Lays `model` along the box [lo, hi] (its long side), in pieces about the
+// model's own length, each stretched to fill its share. `facing`: the side
+// its front should face (a wall's inside); the first piece takes the box.
+void layPropAlong(Site& s, usize part, const SceneryModel& model, glm::vec3 facing, bool castsShadow) {
+  const Part box = s.parts[part];
+  const glm::vec3 size = box.max - box.min;
+  const bool alongX = size.x >= size.z;
+  const f32 length = alongX ? size.x : size.z, depth = alongX ? size.z : size.x, height = size.y;
+  // The model scaled to the box's height sets how long a piece is.
+  const f32 pieceLength = model.size.x * std::clamp(height / model.size.y, 0.6f, 1.6f);
+  const i32 pieces = std::max(1, static_cast<i32>(std::lround(length / std::max(0.5f, pieceLength))));
+  const f32 each = length / static_cast<f32>(pieces);
+  const glm::vec3 mid = (box.min + box.max) * 0.5f;
+  // Front (+z as modelled) toward `facing`: yaw 0 faces +z, 180 -z, 90 +x, 270 -x.
+  f32 yaw;
+  if (alongX) {
+    yaw = facing.z >= mid.z ? 0.0f : 180.0f;
+  } else {
+    yaw = facing.x >= mid.x ? 90.0f : 270.0f;
+  }
+  for (i32 k = 0; k < pieces; ++k) {
+    const f32 a = -length * 0.5f + each * (static_cast<f32>(k) + 0.5f);
+    const glm::vec3 at = alongX ? glm::vec3(mid.x + a, box.min.y, mid.z) : glm::vec3(mid.x, box.min.y, mid.z + a);
+    SiteProp prop{.id = std::string(model.id), .position = at, .yawDegrees = yaw, .castsShadow = castsShadow,
+                  .fit = {each, height, depth}, .many = true};
+    // The first piece stands in for the box; the rest are only drawn with it.
+    if (k == 0) s.parts[part].prop = static_cast<i32>(s.props.size());
+    s.props.push_back(std::move(prop));
+  }
+}
+
+// One box, the model fitted to it whole, turned a quarter if that stretches it less.
+void fitPropTo(Site& s, usize part, const SceneryModel& model, bool castsShadow, usize count) {
+  // The boxes from `part`, `count` of them, as one: a boulder and its cap.
+  glm::vec3 lo = s.parts[part].min, hi = s.parts[part].max;
+  for (usize i = part + 1; i < part + count && i < s.parts.size(); ++i) {
+    lo = glm::min(lo, s.parts[i].min);
+    hi = glm::max(hi, s.parts[i].max);
+  }
+  const glm::vec3 size = hi - lo;
+  const f32 straight = std::abs(std::log((size.x / size.z) / (model.size.x / model.size.z)));
+  const f32 turned = std::abs(std::log((size.z / size.x) / (model.size.x / model.size.z)));
+  const bool quarter = turned < straight;
+  const u32 h = placeHash(lo);
+  const f32 yaw = (quarter ? 90.0f : 0.0f) + ((h & 1u) != 0u ? 180.0f : 0.0f);
+  const glm::vec3 fit = quarter ? glm::vec3(size.z, size.y, size.x) : size;
+  const glm::vec3 mid = (lo + hi) * 0.5f;
+  const auto index = static_cast<i32>(s.props.size());
+  for (usize i = part; i < part + count && i < s.parts.size(); ++i) s.parts[i].prop = index;
+  s.props.push_back({.id = std::string(model.id), .position = {mid.x, lo.y, mid.z}, .yawDegrees = yaw,
+                     .castsShadow = castsShadow, .fit = fit, .many = true});
+}
+
+void dressLayoutWalls(Site& s, const SceneryModel& wall, const SceneryModel& pillar) {
+  // A built place's walls as `wall` pieces (fronts toward where you start),
+  // its posts as `pillar`s; anything else, and anything already a prop,
+  // stays as it is.
+  const usize end = s.parts.size();
+  for (usize i = 0; i < end; ++i) {
+    const Part& p = s.parts[i];
+    if (p.prop >= 0 || p.terrain || p.emissive || !p.solid) continue;
+    const glm::vec3 size = p.max - p.min;
+    const f32 longSide = std::max(size.x, size.z), shortSide = std::min(size.x, size.z);
+    if (size.y >= 2.2f && shortSide <= 1.0f && longSide >= 1.2f) {
+      if (!wall.id.empty()) layPropAlong(s, i, wall, s.playerSpawn, true);
+    } else if (size.y >= 2.2f && longSide <= 1.4f && shortSide >= 0.3f) {
+      if (!pillar.id.empty()) fitPropTo(s, i, pillar, true);
+    }
+  }
+}
+
+void dressScenery(Site& s, const MissionDef& m, usize firstPart) {
+  const Scenery look = sceneryFor(m);
+  // Which way a wall faces: into the area it bounds (an arena's middle).
+  auto inside = [&](glm::vec3 at) {
+    glm::vec3 best(0.0f);
+    f32 bestDist = 1e30f;
+    for (const SiteArea& a : s.areas) {
+      const glm::vec3 c = (a.min + a.max) * 0.5f;
+      const f32 d = glm::length(glm::vec2(c.x - at.x, c.z - at.z));
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    return best;
+  };
+  const usize end = s.parts.size();
+  for (usize i = firstPart; i < end; ++i) {
+    const Part& p = s.parts[i];
+    if (p.prop >= 0 || p.terrain || p.emissive || !p.solid) continue;
+    const glm::vec3 size = p.max - p.min;
+    if (p.max.y < 0.3f) continue;  // a floor
+    const f32 longSide = std::max(size.x, size.z), shortSide = std::min(size.x, size.z);
+    const glm::vec3 mid = (p.min + p.max) * 0.5f;
+    if (size.y >= 4.5f && longSide >= 5.0f && shortSide <= 3.4f) {
+      if (!look.wall.id.empty()) layPropAlong(s, i, look.wall, inside(mid), true);
+    } else if (size.y >= 3.4f && longSide <= 2.6f) {
+      if (!look.pillar.id.empty()) fitPropTo(s, i, look.pillar, true);
+    } else if (size.y <= 2.0f && longSide >= 3.6f && longSide >= shortSide * 2.2f) {
+      if (!look.barricade.id.empty()) layPropAlong(s, i, look.barricade, mid + glm::vec3(1.0f), false);
+    } else if (size.y <= 3.5f && longSide <= 6.0f) {
+      // Low and wide: a car or a pod or rubble, now and then; else crates.
+      const bool wide = size.y <= 1.8f && longSide >= 2.4f && (placeHash(mid) % 3u) != 0u;
+      const SceneryModel& model = wide ? look.wideBlock : look.block;
+      if (model.id.empty()) continue;
+      // Much longer than it is: a row of them, not one stretched.
+      const f32 modelAspect = std::max(model.size.x, model.size.z) / std::min(model.size.x, model.size.z);
+      if (longSide / shortSide > modelAspect * 1.6f) {
+        layPropAlong(s, i, model, mid + glm::vec3(placeHash(mid) & 1u ? 1.0f : -1.0f), size.y > 1.4f);
+      } else {
+        fitPropTo(s, i, model, size.y > 1.4f);
+      }
+    }
+  }
+}
+
 Site buildArena(const MissionDef& m) {
   Site s;
   s.arena = true;
@@ -1153,6 +1313,8 @@ Site buildArena(const MissionDef& m) {
   s.playerSpawn = {0.0f, 0.0f, 0.0f};
   s.playerYawDegrees = 90.0f;
   s.title = upperName(m.name);
+  // The walls and the cover as models (the arena's own field is its middle).
+  dressScenery(s, m, 1);
   return s;
 }
 
@@ -1192,6 +1354,7 @@ std::optional<Site> buildMissionSite(const MissionDef& m) {
   if (isExpedition(m)) {
     Site s = buildExpedition(m);
     addMissionProps(s, m);
+    dressScenery(s, m, 0);
     return s;
   }
   if (!m.layout.empty()) return buildSite(m.layout);

@@ -997,7 +997,7 @@ void MissionScene::extractSite(render::FrameData& frame) const {
   }
   std::vector<bool> ready(site.props.size(), false);
   if (hasProps) {
-    for (usize i = 0; i < site.props.size(); ++i) ready[i] = props_->get(site.props[i].id) != nullptr;
+    for (usize i = 0; i < site.props.size(); ++i) ready[i] = props_->get(site.props[i].id, site.props[i].many) != nullptr;
   }
   for (usize i = 0; i < siteMeshes_.size(); ++i) {
     const i32 prop = site.parts[i].prop;
@@ -1011,7 +1011,11 @@ void MissionScene::extractSite(render::FrameData& frame) const {
     const erebus::SiteProp& p = site.props[i];
     const glm::mat4 place = glm::rotate(glm::translate(glm::mat4(1.0f), p.position), glm::radians(p.yawDegrees),
                                         glm::vec3(0.0f, 1.0f, 0.0f));
-    (void)props_->draw(frame, p.id, place, p.size, p.castsShadow);
+    if (p.fit.x > 0.0f) {
+      (void)props_->drawFitted(frame, p.id, place, p.fit, p.castsShadow, p.many);
+    } else {
+      (void)props_->draw(frame, p.id, place, p.size, p.castsShadow);
+    }
   }
 }
 

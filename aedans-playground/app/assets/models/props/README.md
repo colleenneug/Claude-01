@@ -5,6 +5,29 @@ prop, `<id>/body.glb` and its light copy `<id>/body_light.glb`. Modelled in
 metres, front to +z, standing on y = 0; the game fits each to the size it
 wants. Anything without a model keeps its boxes.
 
+Scenery used many times over (the walls, cover, rocks: see below) also has
+`<id>/body_many.glb`, a much lighter copy (about 2,000 triangles, 512 pixel
+textures) drawn wherever it is repeated:
+
+    gltfpack -i body_light.glb -o tmp.glb -si 0.16 -sa -noq -kn -km
+    python3 tools/characters/shrink_textures.py tmp.glb body_many.glb 512
+
+The levels' plain boxes are dressed as these automatically (Site.cpp
+dressScenery, dressLayoutWalls; OpenWorld.cpp dressWorld), each model
+stretched to its box so collision is unchanged:
+
+- battle areas and routes, by the mission's `ground`: walls as `kourou_wall`,
+  `pit_wall`, `cave_wall`, `glacier_wall` or `hangar_wall`; low walls as
+  `sandbags`; blocks as `crate_stack`, `supply_pod`, `wrecked_car` or
+  `rubble_pile`; pillars as `cradle_pillar`
+- the house's walls as `house_wall`, the Kourou hideout's as `hideout_wall`,
+  the Cradle's as `cradle_wall` (posts as `cradle_pillar`)
+- open worlds: cliffs and mesas as `cave_wall` (`glacier_wall` on ice),
+  boulders as `rubble_pile`, ruins as `house_wall`, wrecks as `wrecked_car`;
+  a landmark by the landing ground (`dropship`, `ice_outpost`,
+  `mining_drill`, `radio_dish`), a `supply_pod` by each landing zone, and in
+  craters a `cyber_lander` (Earth) or `alien_growth`
+
 Where each one shows:
 
 - `ammo_crate`, `health_pack`: the resupply along a route
@@ -30,10 +53,9 @@ Where each one shows:
   `mining_drill`, `cave_wall`, `alien_forge`, `alien_gate`,
   `boss_arena_floor`, `pit_wall`, `flooded_deck`, `rock_arch`
 
-Ready for later: `gauntlet`, `cyber_lander`, `alien_ark`, `kourou_wall`,
-`supply_pod`, `uplink_terminal`, `house_wall`, `hideout_wall`,
-`hideout_gallery`, and the Cradle's building kit (`cradle_floor`,
-`cradle_wall`, `cradle_doorway`, `cradle_window`, `cradle_pillar`).
+Ready for later: `gauntlet`, `alien_ark`, `uplink_terminal`,
+`hideout_gallery`, and the rest of the Cradle's building kit
+(`cradle_floor`, `cradle_doorway`, `cradle_window`).
 
 The 360-degree skies are in `assets/skies` (app/Skies.h), named by a
 mission's `sky =` line; space uses `sky_cradle`.

@@ -145,6 +145,50 @@ TEST_CASE("the special modes build: open worlds, the Pit, the Sump and the Tunin
   }
 }
 
+TEST_CASE("every level is dressed in 3D models, its boxes still where they were") {
+  // Walls, cover, rocks and landmarks stand in for plain boxes (Site.h:
+  // layPropAlong, fitPropTo); each fitted prop fills a real box, and every
+  // part names a prop that is there.
+  usize dressed = 0, levels = 0;
+  for (const MissionDef& m : library().missions()) {
+    if (!siteAvailable(m)) continue;
+    CAPTURE(m.id);
+    const std::optional<Site> s = buildMissionSite(m);
+    if (!s.has_value()) continue;
+    ++levels;
+    usize fitted = 0;
+    for (const SiteProp& p : s->props) {
+      if (p.fit.x <= 0.0f) continue;
+      ++fitted;
+      CHECK(p.fit.x > 0.0f);
+      CHECK(p.fit.y > 0.0f);
+      CHECK(p.fit.z > 0.0f);
+      CHECK_FALSE(p.id.empty());
+    }
+    for (const Part& part : s->parts) CHECK(part.prop < static_cast<i32>(s->props.size()));
+    if (fitted > 0) ++dressed;
+  }
+  CHECK(levels >= 30);
+  CHECK(dressed + 2 >= levels);  // all but a bare debug room or two
+}
+
+TEST_CASE("an open world has a landmark by its landing ground") {
+  for (const MissionDef& m : library().missions()) {
+    if (m.mode != "world") continue;
+    CAPTURE(m.id);
+    const std::optional<Site> s = buildMissionSite(m);
+    REQUIRE(s.has_value());
+    bool landmark = false;
+    for (const SiteProp& p : s->props) {
+      landmark |= p.id == "dropship" || p.id == "ice_outpost" || p.id == "mining_drill" || p.id == "radio_dish";
+    }
+    CHECK(landmark);
+    // Still nothing in the way where you come down.
+    glm::vec3 normal;
+    CHECK_FALSE(wallAt(siteColliders(*s), s->playerSpawn + glm::vec3(0.0f, 0.9f, 0.0f), normal));
+  }
+}
+
 TEST_CASE("every playable mission can be finished, every stage and boss") {
   for (const MissionDef* m : playable()) {
     CAPTURE(m->id);

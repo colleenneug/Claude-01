@@ -144,6 +144,8 @@ class VulkanRenderer final : public Renderer {
     return lastCascadeCasterDraws_;
   }
   [[nodiscard]] u32 lastPointLightCount() const noexcept { return lastPointLights_; }
+  // Meshes left out of the last scene pass for lying outside the camera's view.
+  [[nodiscard]] u32 lastViewCulled() const noexcept { return lastViewCulled_; }
   [[nodiscard]] u32 lastParticleCount() const noexcept { return lastParticles_; }
   [[nodiscard]] u32 lastOverlayRectCount() const noexcept { return lastOverlayRects_; }
   // Live resources (textures: not counting the built-in defaults), and those
@@ -172,6 +174,7 @@ class VulkanRenderer final : public Renderer {
     bool castsShadow = true;
     Aabb bounds;          // world space: for culling against each shadow cascade
     u32 cascadeMask = 0;  // bit i: draw into shadow cascade i (writeFrameUniforms)
+    bool inView = true;   // inside the camera's view (writeFrameUniforms): else not drawn there
   };
 
   struct Frame {
@@ -296,6 +299,7 @@ class VulkanRenderer final : public Renderer {
   Aabb lastSceneBounds_;  // every mesh drawn this frame, world space (for framing the shadow map)
   CascadedShadows lastCascades_;
   std::array<u32, kMaxShadowCascades> lastCascadeCasterDraws_{};
+  u32 lastViewCulled_ = 0;  // meshes left out of the last scene pass (outside the view)
   u32 lastPointLights_ = 0;
   u32 lastParticles_ = 0;
   u32 lastOverlayRects_ = 0;

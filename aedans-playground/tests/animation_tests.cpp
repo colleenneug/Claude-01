@@ -414,20 +414,27 @@ TEST_CASE("every gun model loads, with the places and bones the view model poses
 TEST_CASE("every prop model loads: its light copy, with something to draw") {
   // assets/models/props/<id>: crates, cores, ships, the stations' furniture.
   namespace fs = std::filesystem;
-  int props = 0;
+  int props = 0, many = 0;
   for (const fs::directory_entry& folder : fs::directory_iterator(fs::path(PLAYGROUND_PROPS))) {
     if (!folder.is_directory()) continue;
     const std::string id = folder.path().filename().string();
     CAPTURE(id);
     REQUIRE(fs::is_regular_file(folder.path() / "body.glb"));
-    const fs::path light = folder.path() / "body_light.glb";
-    REQUIRE(fs::is_regular_file(light));
-    std::ifstream in(light, std::ios::binary);
-    std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    auto model = engine::decodeGltf(std::as_bytes(std::span(raw)), light);
-    REQUIRE_MESSAGE(model.has_value(), (model ? std::string() : model.error().message));
-    CHECK_FALSE(model->draws.empty());
+    REQUIRE(fs::is_regular_file(folder.path() / "body_light.glb"));
+    // The light copy, and the lighter one for scenery used many times over where there is one.
+    for (const char* file : {"body_light.glb", "body_many.glb"}) {
+      const fs::path path = folder.path() / file;
+      if (!fs::is_regular_file(path)) continue;
+      CAPTURE(file);
+      std::ifstream in(path, std::ios::binary);
+      std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      auto model = engine::decodeGltf(std::as_bytes(std::span(raw)), path);
+      REQUIRE_MESSAGE(model.has_value(), (model ? std::string() : model.error().message));
+      CHECK_FALSE(model->draws.empty());
+      if (std::string_view(file) == "body_many.glb") ++many;
+    }
     ++props;
   }
   CHECK(props >= 67);
+  CHECK(many >= 25);
 }

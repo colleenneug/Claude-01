@@ -68,12 +68,33 @@ struct SiteProp {
   f32 yawDegrees = 0.0f;         // turns its front (+z as modelled) about up, as glm::rotate does
   f32 size = 0.0f;               // its longest side, metres (0: as modelled)
   bool castsShadow = true;       // small furniture does not: shadows cost a second draw
+  glm::vec3 fit{0.0f};           // > 0: stretched to fill this box (x, up, z in its own turn), not sized by `size`
+  bool many = false;             // scenery repeated many times over: drawn from its lightest copy
 };
 
 // Hands the parts from `first` on (in `parts`, a builder's or the site's) to
 // a new prop: drawn as its model where there is one.
 struct Site;
 void dressAsProp(Site& site, std::vector<Part>& parts, usize first, SiteProp prop);
+
+// A model to dress plain boxes with, and its size as modelled (x along, up,
+// z through, its front to +z).
+struct SceneryModel {
+  std::string_view id;
+  glm::vec3 size{0.0f};
+};
+// Box `part` of the site as `model` laid along its long side in pieces about
+// the model's length, each stretched to fill its share, fronts toward
+// `facing` (a wall's inside). The box still collides; the models draw it.
+void layPropAlong(Site& s, usize part, const SceneryModel& model, glm::vec3 facing, bool castsShadow);
+// Box `part` (with the `count` - 1 after it, as one) as `model` stretched to
+// fill it whole, turned a quarter if that stretches it less.
+void fitPropTo(Site& s, usize part, const SceneryModel& model, bool castsShadow, usize count = 1);
+// A built place's walls (tall thin boxes) as `wall` pieces, its posts as
+// `pillar`s (either may have no id: those stay boxes).
+void dressLayoutWalls(Site& s, const SceneryModel& wall, const SceneryModel& pillar);
+// A steady number from a place: the same box always gets the same look.
+[[nodiscard]] u32 placeHash(glm::vec3 p) noexcept;
 
 // A box that fires once when the player walks into it.
 struct SiteTrigger {

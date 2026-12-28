@@ -13,6 +13,7 @@
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
 #include <glm/vec2.hpp>
 
 namespace playground::game::erebus {
@@ -77,11 +78,24 @@ Palette paletteFor(const std::string& biome, glm::vec3 floor) {
   return p;
 }
 
+// What a run of boxes is, for dressing it as models afterwards (dressWorld).
+enum class Look : u8 { Cliff, Rock, Rubble, RuinWall, Wreck };
+struct Mark {
+  usize first = 0, count = 1;
+  Look look = Look::Rock;
+};
+
 struct Builder {
   Site& w;
   Palette pal;
   Rng rng;
   f32 half = 260.0f;
+  std::vector<Mark> marks;
+
+  // The boxes made since `first` are a `look`.
+  void mark(usize first, Look look) {
+    if (w.parts.size() > first) marks.push_back({first, w.parts.size() - first, look});
+  }
 
   void box(glm::vec3 lo, glm::vec3 hi, glm::vec3 tint, bool solid = true) {
     Part p;
@@ -143,11 +157,13 @@ struct Builder {
     // (Two draws in one expression: the original's order, left to right.)
     const f32 za = rng.range(0.6f, 1.0f);
     const f32 zb = rng.range(0.6f, 1.0f);
+    const usize first = w.parts.size();
     box({x - s, 0.0f, z - s * za}, {x + s, h, z + s * zb}, t);
     if (rng.f() < 0.35f) {
       const f32 s2 = s * 0.55f;
       box({x - s2, h, z - s2}, {x + s2, h + s2 * 1.2f, z + s2}, t * 0.92f);
     }
+    mark(first, Look::Rubble);
   }
 
   [[nodiscard]] bool clear(f32 x, f32 z, f32 r) const {
@@ -174,8 +190,10 @@ struct Builder {
       const f32 sz = rng.range(7.0f, 14.0f);
       const f32 h = rng.range(5.0f, 10.0f);
       if (!clear(x, z, std::max(sx, sz) + 12.0f)) continue;
+      const usize first = w.parts.size();
       box({x - sx, 0.0f, z - sz}, {x + sx, h, z + sz}, tintVary(pal.rock));
       box({x - sx * 0.8f, h, z - sz * 0.8f}, {x + sx * 0.8f, h + 0.5f, z + sz * 0.8f}, tintVary(pal.rock2));
+      mark(first, Look::Rock);
       // The way up: a stair on the side facing the middle of the world.
       const glm::vec2 out = glm::normalize(glm::vec2(-x, -z) + glm::vec2(0.001f));
       const f32 ex = std::fabs(out.x) > std::fabs(out.y) ? (out.x > 0 ? sx : -sx) : 0.0f;
@@ -207,7 +225,9 @@ struct Builder {
         const glm::vec2 c0 = centre + along * t0 + across * (off * static_cast<f32>(side));
         const glm::vec2 c1 = centre + along * t1 + across * ((off + thick) * static_cast<f32>(side));
         if (!clear((c0.x + c1.x) * 0.5f, (c0.y + c1.y) * 0.5f, 6.0f)) continue;
+        const usize firstMark = w.parts.size();
         box({c0.x, 0.0f, c0.y}, {c1.x, h, c1.y}, tintVary(pal.rock));
+        mark(firstMark, Look::Cliff);
         // A ledge part way up, reached by a mound against the wall.
         if (rng.f() < 0.4f) {
           const glm::vec2 m = (c0 + c1) * 0.5f - across * (thick * 0.5f + 4.0f) * static_cast<f32>(side);
@@ -265,10 +285,14 @@ struct Builder {
           const f32 u0 = -1.0f + 2.0f * static_cast<f32>(k) / 3.0f, u1 = u0 + 2.0f / 3.0f;
           if (sideI < 2) {
             const f32 zz = sideI == 0 ? z - hz : z + hz;
+            const usize firstMark = w.parts.size();
             box({x + hx * u0, 0.0f, zz - T * 0.5f}, {x + hx * u1, h, zz + T * 0.5f}, t);
+            mark(firstMark, Look::RuinWall);
           } else {
             const f32 xx = sideI == 2 ? x - hx : x + hx;
+            const usize firstMark = w.parts.size();
             box({xx - T * 0.5f, 0.0f, z + hz * u0}, {xx + T * 0.5f, h, z + hz * u1}, t);
+            mark(firstMark, Look::RuinWall);
           }
         }
       }
@@ -284,7 +308,9 @@ struct Builder {
       const glm::vec2 p = glm::vec2(g.centre.x, g.centre.z) + along * t + glm::vec2(-along.y, along.x) * rng.range(-5.0f, 5.0f);
       if (!clear(p.x, p.y, 3.0f)) continue;
       if (rng.f() < 0.6f) {
+        const usize first = w.parts.size();
         box({p.x - 2.1f, 0.0f, p.y - 1.0f}, {p.x + 2.1f, 1.3f, p.y + 1.0f}, tintVary(glm::vec3(0.30f, 0.20f, 0.16f)));
+        mark(first, Look::Wreck);
       } else {
         box({p.x - 0.15f, 0.0f, p.y - 0.15f}, {p.x + 0.15f, 5.5f, p.y + 0.15f}, glm::vec3(0.22f));
         glow({p.x - 0.35f, 5.3f, p.y - 0.35f}, {p.x + 0.35f, 5.6f, p.y + 0.35f}, 1.6f);
@@ -376,6 +402,94 @@ struct Builder {
   }
 };
 
+// ---- the world as 3D models (app/PropModels.h): each box stays where it is
+// and still collides; the models stand in for the look. Cliffs and mesas as
+// rock (ice on an ice world), boulders as rubble, the ruins' broken walls as
+// house walls, the road's wrecks as cars. Then a landmark or two per world.
+
+constexpr SceneryModel kRock{"cave_wall", {14.08f, 11.51f, 6.77f}};
+constexpr SceneryModel kIce{"glacier_wall", {14.5f, 10.49f, 8.52f}};
+constexpr SceneryModel kRubble{"rubble_pile", {4.99f, 1.48f, 3.1f}};
+constexpr SceneryModel kHouseWall{"house_wall", {4.0f, 2.7f, 0.51f}};
+constexpr SceneryModel kCar{"wrecked_car", {3.53f, 1.59f, 4.88f}};
+
+// A landmark with a solid block where it stands; any rock already there
+// goes (marked in `gone`, taken out once everything is dressed).
+void landmark(Site& w, std::vector<bool>& gone, std::string_view id, glm::vec3 at, f32 yaw, f32 size,
+              glm::vec3 block) {
+  const glm::vec3 lo = at - glm::vec3(block.x, 0.0f, block.z), hi = at + glm::vec3(block.x, block.y, block.z);
+  gone.resize(w.parts.size(), false);
+  for (usize i = 1; i < w.parts.size(); ++i) {  // [0] is the ground
+    const Part& p = w.parts[i];
+    if (!p.solid || p.terrain || p.max.y < 0.3f || p.prop >= 0) continue;  // (another landmark)
+    if (p.max.x > lo.x - 1.0f && p.min.x < hi.x + 1.0f && p.max.z > lo.z - 1.0f && p.min.z < hi.z + 1.0f) gone[i] = true;
+  }
+  Part box{.tint = {0.4f, 0.4f, 0.42f}};
+  box.min = lo;
+  box.max = hi;
+  w.parts.push_back(box);
+  gone.push_back(false);
+  dressAsProp(w, w.parts, w.parts.size() - 1, {.id = std::string(id), .position = at, .yawDegrees = yaw, .size = size});
+}
+
+void dressWorld(Site& w, const MissionDef& m, const std::vector<Mark>& marks) {
+  const SceneryModel& rock = m.biome == "ice" ? kIce : kRock;
+  std::vector<bool> gone(w.parts.size(), false);
+  // Landmarks first (they clear rock away): one by the landing ground,
+  // ahead of you as you come down ...
+  if (m.biome == "earth") {
+    landmark(w, gone, "dropship", {8.0f, 0.0f, 30.0f}, 200.0f, 14.2f, {4.5f, 4.0f, 6.5f});
+  } else if (m.biome == "ice") {
+    landmark(w, gone, "ice_outpost", {6.0f, 0.0f, 34.0f}, 180.0f, 15.7f, {7.0f, 6.0f, 5.0f});
+  } else if (m.biome == "ash") {
+    landmark(w, gone, "mining_drill", {8.0f, 0.0f, 28.0f}, 160.0f, 9.5f, {2.8f, 4.0f, 2.8f});
+  } else {
+    landmark(w, gone, "radio_dish", {8.0f, 0.0f, 30.0f}, 200.0f, 14.6f, {3.5f, 8.0f, 3.5f});
+  }
+  // ... a supply pod beside each outer landing zone ...
+  for (usize i = 1; i < w.landingZones.size(); ++i) {
+    const glm::vec3 lz = w.landingZones[i];
+    const glm::vec3 to = glm::normalize(glm::vec3(-lz.x, 0.0f, -lz.z));
+    landmark(w, gone, "supply_pod", lz + glm::vec3(-to.z, 0.0f, to.x) * 7.5f, glm::degrees(std::atan2(to.x, to.z)), 3.7f,
+             {1.5f, 1.4f, 1.5f});
+  }
+  // ... and what came down in each crater: a lander on Earth, growths elsewhere.
+  for (const SiteRegion& g : w.regions) {
+    if (g.style != "crater") continue;
+    if (m.biome == "earth") {
+      landmark(w, gone, "cyber_lander", g.centre, 35.0f, 22.3f, {4.0f, 6.0f, 7.0f});
+      continue;
+    }
+    for (i32 i = 0; i < 3; ++i) {
+      const f32 a = 2.094f * static_cast<f32>(i) + 0.4f;
+      landmark(w, gone, "alien_growth", g.centre + glm::vec3(std::cos(a), 0.0f, std::sin(a)) * 5.5f, glm::degrees(a), 4.3f,
+               {1.4f, 1.6f, 0.6f});
+    }
+  }
+  gone.resize(w.parts.size(), false);
+  // Then the rest, as models.
+  for (const Mark& k : marks) {
+    if (k.first >= w.parts.size() || gone[k.first]) continue;
+    const glm::vec3 mid = (w.parts[k.first].min + w.parts[k.first].max) * 0.5f;
+    switch (k.look) {
+      case Look::Cliff: layPropAlong(w, k.first, rock, glm::vec3(0.0f), true); break;
+      case Look::Rock: fitPropTo(w, k.first, rock, true, k.count); break;
+      case Look::Rubble: fitPropTo(w, k.first, kRubble, w.parts[k.first].max.y > 1.2f, k.count); break;
+      case Look::RuinWall:
+        layPropAlong(w, k.first, kHouseWall, mid + glm::vec3((placeHash(mid) & 1u) != 0u ? 1.0f : -1.0f), true);
+        break;
+      case Look::Wreck: fitPropTo(w, k.first, kCar, false); break;
+    }
+  }
+  // The rock the landmarks cleared (props name no part by its place, so
+  // taking parts out moves nothing).
+  usize kept = 0;
+  for (usize i = 0; i < w.parts.size(); ++i) {
+    if (!gone[i]) w.parts[kept++] = w.parts[i];
+  }
+  w.parts.resize(kept);
+}
+
 }  // namespace
 
 std::vector<std::pair<std::string, std::string>> defaultWorldRegions(const std::string& biome) {
@@ -454,12 +568,15 @@ Site buildOpenWorldSite(const MissionDef& m) {
       const f32 h = b.rng.range(18.0f, 34.0f);
       const f32 t = b.rng.range(8.0f, 14.0f);
       const glm::vec3 tint = b.tintVary(b.pal.rock);
+      const usize firstMark = out.parts.size();
       if (side == 0) b.box({u0, 0.0f, -H - t}, {u1, h, -H}, tint);
       else if (side == 1) b.box({u0, 0.0f, H}, {u1, h, H + t}, tint);
       else if (side == 2) b.box({-H - t, 0.0f, u0}, {-H, h, u1}, tint);
       else b.box({H, 0.0f, u0}, {H + t, h, u1}, tint);
+      b.mark(firstMark, Look::Cliff);
     }
   }
+  dressWorld(out, m, b.marks);
 
   out.title = m.name;
   out.subtitle = hub.name;
