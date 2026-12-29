@@ -217,9 +217,11 @@ def backpack(M, q):
 def build_desk():
     cl = dict(bag=((.180, .055, .040), (.250, .085, .062)), bag2=((.050, .052, .060), (.080, .084, .095)), seat_=((.050, .075, .095), (.075, .105, .130)))
     cl.update(COVERS)
-    return build_place("Desk", 1.45, {"desk_wood": lambda M, S: (furniture(M, S), homework(M, S)), "desk_chair": on_floor}, res=1350,
+    d = build_place("Desk", 1.45, {"desk_wood": lambda M, S: (furniture(M, S), homework(M, S)), "desk_chair": on_floor}, res=1350,
                        use=("pale_x", "pale_y", "pale_z", "chrome", "inox", "inox_x", "laptop_", "ink", "print", "paper", "screen", *PLASTIC), paints=daily(), lamps_={"warm": (1.0, .66, .32)}, screen=((.50, .66, .80), (1.0, .30, .05)), walls=CASES, cloths=cl,
                        accent=((.50, .035, .025), (.42, .030, .020)), mark=(.05, .05, .055), wear=.004, dusty=.07, dustcol=(.45, .42, .37), dirt=(.11, .10, .085))
+    d["power"].update(desk_wood=1.1)  # the laptop screen stays readable
+    return d
 
 
 if __name__ == "__main__":

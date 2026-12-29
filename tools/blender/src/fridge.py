@@ -206,7 +206,7 @@ def letter(M, q, c, mat):
     elif c == "M":
         b(-.015, 0, .008, .045), b(.015, 0, .008, .045)
         for s in (-1, 1):
-            bx(M, sub(q, s * .0065, 0, .006, 0, 0, s * 28), 0, .0035, 0, .008, .007, .030, mat, .0022, 2)
+            bx(M, sub(q, s * .0065, 0, -.006, 0, 0, s * -28), 0, .0035, 0, .008, .007, .030, mat, .0022, 2)
     else:
         turnpart(M, [(.0135, 0), (.0135, .0055), (.0150, .007), (.0215, .007), (.0230, .0055), (.0230, 0)], q(0, 0, 0), q.F, mat, 26, caps=(False, False))
 
@@ -215,9 +215,11 @@ def build_fridge():
     _glowing("liner", (.70, .73, .75), (.62, .80, 1.0), .055)
     tinted("egg", (.560, .360, .220), (.620, .440, .300), .55, 20, .0001)
     tinted("card_", (.330, .300, .260), (.290, .260, .220), .9, 30, .0008)
-    return build_place("Fridge", 1.10, {"fridge_body": lambda M, S: (body(M, S), inside(M, S)), "fridge_doors": doors}, [(RT, None, (0, 0, 0), (0, 0, .5)), ("door", RT, (.4975, BF + .008, 1.0), (.4975, BF + .1, 1.0))], res=1500,
+    d = build_place("Fridge", 1.10, {"fridge_body": lambda M, S: (body(M, S), inside(M, S)), "fridge_doors": doors}, [(RT, None, (0, 0, 0), (0, 0, .5)), ("door", RT, (.4975, BF + .008, 1.0), (.4975, BF + .1, 1.0))], res=1500,
                        use=("inox", "inox_x", "chrome", "liner", "screen", "paper", "porcelain", "egg", "card_", "crust", "crumb", "carrot", "salad", "tomato", "stalk", "pasta", "sauce", "cheese", "lemon", "milk", "orange", *PLASTIC), paints=daily(), walls=CASES, lamps_={"cold": (.80, .92, 1.0)},
                        glass=((.72, .78, .80), .10, .06), screen=((.55, .80, 1.0), (1.0, .46, .08)), accent=((.66, .30, .035), (.58, .26, .03)), mark=(.05, .05, .055), wear=.004, dusty=.04, dustcol=(.45, .42, .37), dirt=(.11, .10, .085))
+    d["power"].update(fridge_body=.55, fridge_doors=.9)  # soft light, so the food still shows
+    return d
 
 
 if __name__ == "__main__":
