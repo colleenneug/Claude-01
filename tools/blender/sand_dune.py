@@ -7307,7 +7307,7 @@ def _dune(G):
 def build_sand_dune():
     NATURE["dune"] = _dune
     return build_place("Sand Dune", SIZE, {"dune_front": lambda M, S: face_of(M, land()[0]), "dune_back": lambda M, S: face_of(M, land()[1]), "dune_rocks": rocks}, res=140, use=("dune", "rock"),
-                       sandc=((.450, .242, .088), (.590, .348, .142), (.262, .126, .046)), rock=((.050, .044, .044), (.105, .092, .088), (.022, .020, .022)), facet=.05, strata=.35, cap=(.50, .30, .125), dusty=.30, dustcol=(.48, .29, .125), dirt=(.30, .17, .075))
+                       sandc=((.450, .242, .088), (.590, .348, .142), (.262, .126, .046)), rock=((.050, .044, .044), (.105, .092, .088), (.022, .020, .022)), facet=.45, strata=.35, cap=(.50, .30, .125), dusty=.30, dustcol=(.48, .29, .125), dirt=(.30, .17, .075))
 
 
 if __name__ == "__main__":

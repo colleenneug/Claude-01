@@ -156,8 +156,18 @@ def frame(M, S):
         beam(M, (-.30, f, a(f, .345)), (.30, f, a(f, .345)), .036, .036, "steel", "L", .005)
 
 
+def on_floor(fn):
+    """Nothing may reach below the floor: whatever does is cut off level with it."""
+    def set_(M, S):
+        add = M.add
+        M.add = lambda verts, *a, **k: add([np.array((v[0], v[1], max(float(v[2]), 0.0))) for v in np.asarray(verts, float)], *a, **k)
+        fn(M, S)
+        del M.add
+    return set_
+
+
 def build_stairs_station():
-    return build_place("Station Stairs", 2.9, {"stairs_treads": treads, "stairs_frame": frame}, res=1050, paints={**CRADLE_PAINT, "yellow_": ((.600, .330, .014), (.460, .240, .010))}, lamps_={"strip": (1.0, .60, .22)},
+    return build_place("Station Stairs", 2.9, {"stairs_treads": treads, "stairs_frame": on_floor(frame)}, res=1050, paints={**CRADLE_PAINT, "yellow_": ((.600, .330, .014), (.460, .240, .010))}, lamps_={"strip": (1.0, .60, .22)},
                        **{**CRADLE, "paint": ((.185, .192, .192), (.130, .136, .138)), "aged": (.27, .26, .24), "second": ((.105, .135, .150), (.072, .096, .110)), "mark": (.60, .57, .48), "wear": .036, "dust": .04, "grime": 1.2})
 
 

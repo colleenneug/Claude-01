@@ -7710,6 +7710,9 @@ _d = _g.uniform(.72, 1.28, N)
 NOSE = L / 2 - .12 - np.r_[0, np.cumsum(_d / _d.sum() * (L - .12))[:-1]]      # its front edge
 
 
+TOPS = []                                                                     # the finished treads, for things to lie on
+
+
 def noise_(P, scale, octaves=3, seed=1):
     return fbm(np.asarray(P, float) / scale + 5.7 * seed, octaves, seed) * 2
 
@@ -7785,7 +7788,9 @@ def step(M, i):
         n = .020 * noise_(q, .60, 4, 21) + .013 * noise_(q, .16, 3, 22)
         q[:, 2] += lift + n + lean * k - worn * np.exp(-((k - .16) / .34) ** 2) - drop * np.clip(1 - k / .10, 0, 1) * (chip > .01) * .0 - gap * .075
         rows.append(q), wear.append(np.full_like(x, w_))
-    grid(M, np.stack(rows, 1), (0, .5, .8), wear=np.stack(wear, 1))
+    P = np.stack(rows, 1)
+    TOPS.append(P[:, len(under) + 1:].reshape(-1, 3))
+    grid(M, P, (0, .5, .8), wear=np.stack(wear, 1))
 
 
 def shoulder(M, side):
@@ -7869,11 +7874,44 @@ def loose(M, S):
         deep = (NOSE[i] - NOSE[i + 1]) if i + 1 < N else NOSE[i] + L / 2
         x = float(np.clip(g.normal(0, 1.0) + .7 * g.choice([-1, 1]), -1.34, 1.34))
         k = deep * (.12 + .80 * g.uniform() ** .55)                           # it gathers at the foot of the next step
-        return (x, NOSE[i] - k, RISE[i] + .004)
-    talus(M, 330, on_tread, (.020, .105), seed=7)
+        q = TOPS[i][int(np.argmin((TOPS[i][:, 0] - x) ** 2 + (TOPS[i][:, 1] - NOSE[i] + k) ** 2))]
+        return (float(q[0]), float(q[1]), float(q[2]) + .007)
+    talus(M, 420, on_tread, (.022, .110), seed=7)
+
+
+def _stone(G):
+    """Weathered stone: level beds, broken faces, a few long cracks, grit in the corners, dark streaks where water ran."""
+    def fn(N):
+        a, b, k = G["rock"]
+        n1, n2, n3 = N.noise(7, 7, .64, dist=.4), N.noise(34, 7, .66), N.noise(150, 5, .65)
+        beds = N.noise(1, 5, .60, N.coords((1.2, 1.2, 26)), .30)
+        col = N.mix(N.step(.30, .68, n1), a, b)
+        col = N.mix(N.mul(N.step(.44, .60, beds), .50), col, tuple(min(1, q * 1.38) for q in b))
+        col = N.mix(N.mul(N.step(.60, .72, beds), .55), col, k)
+        col = N.mix(N.mul(N.step(.50, .70, n2), .42), col, k)
+        col = N.mix(N.mul(N.step(.53, .66, N.geo.outputs["Pointiness"]), .50), col, tuple(min(1, q * 1.6) for q in b))
+        col = N.mix(N.mul(N.mul(N.attr("wear"), N.step(.4, .6, n2)), .40), col, tuple(min(1, q * 1.5) for q in b))
+        ridge = lambda sc, s: N.math("ABSOLUTE", N.sub(N.noise(sc, 7, .62, N.coords((1, 1, .45), (0, 24, 11 * s))), .5))
+        crack = N.mul(N.step(.0042, .0010, ridge(2.6, 1)), N.step(.46, .56, N.noise(2.2, 3)))
+        col = N.mix(N.mul(crack, .85), col, tuple(q * .5 for q in k))
+        run = N.mul(N.step(.50, .70, N.noise(1, 5, .62, N.coords((22, 22, 1.4)), .3)), N.step(.40, .62, N.noise(2.4, 4, .6)))
+        up = N.xyz(N.geo.outputs["Normal"])[2]
+        col = N.mix(N.mul(N.mul(run, N.step(.55, .15, up)), .50), col, tuple(q * .85 for q in k))
+        grit = N.mul(N.step(.35, .75, up), N.mul(N.step(.95, .50, N.ao(.06)), N.step(.30, .62, n2)))
+        grit = N.mx(grit, N.mul(N.mul(N.step(.70, .95, up), N.step(.52, .70, n1)), .45))
+        col = N.mix(N.mul(grit, .80), col, N.mix(n3, G["dustcol"], tuple(q * .72 for q in G["dustcol"])))
+        col = N.mix(N.mul(N.step(.70, .30, N.ao(.10)), .55), col, tuple(q * .55 for q in k))
+        (f1, t1), (f2, t2) = cleave(N, G["facet"], .40), cleave(N, G["facet"] * .31, .30)
+        h = N.add(N.add(f1, N.mul(f2, .7)), N.add(N.mul(n1, .0032), N.add(N.mul(n2, .0030), N.add(N.mul(n3, .0009), N.mul(crack, -.0060)))))
+        h = N.lerp(N.mul(grit, .75), h, N.add(.0030, N.mul(n3, .0016)))
+        col = N.mix(N.mul(N.step(.25, 1.0, t1), .16), col, k)
+        return dict(color=col, rough=N.add(.74, N.mul(n2, .22)), metal=0.0, height=h, round=.0018)
+    return fn
 
 
 def build_rock_steps():
+    TOPS.clear()
+    NATURE["rock"] = _stone
     def stairs(M, S):
         for i in range(N):
             step(M, i)
@@ -7882,7 +7920,7 @@ def build_rock_steps():
     def sides(M, S):
         shoulder(M, 1), shoulder(M, -1), back(M)
     return build_place("Rock Steps", 5.2, {"rock_steps_treads": stairs, "rock_steps_sides": sides}, res=360, use=("rock",),
-                       rock=((.150, .112, .082), (.262, .205, .152), (.062, .046, .036)), facet=.085, strata=.45, cracks=1, varnish=(.35, (.085, .062, .050)), dusty=.24, dustcol=(.42, .29, .165), dirt=(.13, .095, .070))
+                       rock=((.142, .104, .078), (.240, .184, .138), (.060, .044, .036)), facet=.42, dustcol=(.400, .265, .140))
 
 
 if __name__ == "__main__":
