@@ -22,12 +22,19 @@ stretched to its box so collision is unchanged:
   `rubble_pile`; pillars as `cradle_pillar` (rock on natural ground)
 - the house's walls as `house_wall`, the Kourou hideout's as `hideout_wall`,
   the Cradle's as `cradle_wall` (posts as `cradle_pillar`); tall walls are
-  built up in rows. The house's street cars and family car as
+  built up in rows. The Cradle's and the hideout's stairs as `stairs_station`
+  (it climbs toward its back, -z), their deck edges as `railing`; the
+  house's `bath`, `bathroom_basin`, `kitchen_counter`, `kitchen_island`,
+  `workbench`, `wardrobe`, `desk`, `bookshelf`, `dining_table`,
+  `garage_shelves` and `fridge` (its box until the model comes), and its
+  street's `street_lamp`s. The house's street cars and family car as
   `wrecked_car`, its boxes as `convoy_cargo`, the spare bed as `bed`, the
   town beyond as blocks of `city_building`
 - open worlds: cliffs and mesas as `cave_wall` (`glacier_wall` on ice),
   boulders and hills as `rubble_pile` (ice on ice), spires as rock, ruins as
-  `house_wall`, wrecks as `wrecked_car` (the dunes stay sand);
+  `house_wall`, wrecks as `wrecked_car`, the dunes as `sand_dune`, the
+  stairs up the mesas as `rock_steps` (it climbs toward its back, -z), the
+  ruins' lamp posts as `street_lamp`;
   a landmark by the landing ground (`dropship`, `ice_outpost`,
   `mining_drill`, `radio_dish`), a `supply_pod` by each landing zone, and in
   craters a `cyber_lander` (Earth) or `alien_growth`

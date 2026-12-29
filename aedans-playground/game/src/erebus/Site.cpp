@@ -144,7 +144,9 @@ void buildHome(Site& s) {
               {.id = "bed", .position = {-5.2f, 0.0f, -29.3f}, .yawDegrees = 90.0f, .size = 3.2f, .castsShadow = false});
   // Wardrobe and desk on the right.
   b.box(5.2f, 7.0f, 0.0f, 2.3f, -33.6f, -30.6f, WOOD, true, 0.1f, 0.75f);
+  fitPropFacing(s, b.parts, b.parts.size() - 1, 1, "wardrobe", 270.0f, true);
   b.box(4.8f, 7.0f, 0.0f, 0.8f, -26.0f, -23.6f, WOOD, true, 0.1f, 0.75f);
+  fitPropFacing(s, b.parts, b.parts.size() - 1, 1, "desk", 270.0f, false);
   // The window, and the street on fire behind it.
   b.lit(-7.05f, -6.95f, 1.0f, 2.3f, -25.6f, -22.4f, FIRE, 1.5f);
   // The lockbox, standing open, across the room from where you wake up -
@@ -173,7 +175,12 @@ void buildHome(Site& s) {
     if (side < 0) {
       // the bathroom: a basin, and a bath along the far wall
       b.box(far, far + 0.9f, 0.85f, 1.05f, -17.0f, -15.9f, LOCKER, true, 0.6f, 0.35f);
+      // (The basin's model stands on the floor under its top, facing the room.)
+      b.parts.back().prop = static_cast<i32>(s.props.size());
+      s.props.push_back({.id = "bathroom_basin", .position = {far + 0.45f, 0.0f, -16.45f}, .yawDegrees = 90.0f,
+                         .castsShadow = false, .fit = {1.1f, 1.05f, 0.9f}});
       b.box(far, far + 1.6f, 0.0f, 0.6f, -15.2f, -12.4f, glm::vec3(0.70f, 0.70f, 0.68f), true, 0.3f, 0.4f);
+      fitPropFacing(s, b.parts, b.parts.size() - 1, 1, "bath", 90.0f, false);
     } else {
       // the spare room: a single bed and boxes nobody unpacked
       b.box(far - 2.0f, far, 0.0f, 0.55f, -17.6f, -14.6f, FABRIC, true, 0.0f, 0.9f);
@@ -199,14 +206,28 @@ void buildHome(Site& s) {
   dressAsProp(s, b.parts, sofaFirst,
               {.id = "sofa", .position = {-6.1f, 0.0f, 0.5f}, .yawDegrees = 90.0f, .size = 3.0f, .castsShadow = false});
   b.box(-7.6f, -7.0f, 0.0f, 2.2f, 5.0f, 9.0f, WOOD, true, 0.1f, 0.8f);
+  fitPropFacing(s, b.parts, b.parts.size() - 1, 1, "bookshelf", 90.0f, true);
   // ...the kitchen down the right: counter, and the fridge.
-  b.box(5.6f, 8.0f, 0.0f, 0.95f, -5.0f, 3.6f, PLASTER * 0.9f, true, 0.3f, 0.5f);
+  // (Counter depth: the kitchen counter model, laid along the wall facing the room.)
+  b.box(7.2f, 8.0f, 0.0f, 0.95f, -5.0f, 3.6f, PLASTER * 0.9f, true, 0.3f, 0.5f);
+  {
+    const usize counter = b.parts.size() - 1;
+    b.parts[counter].prop = static_cast<i32>(s.props.size());
+    for (i32 k = 0; k < 3; ++k) {
+      const f32 each = 8.6f / 3.0f;
+      s.props.push_back({.id = "kitchen_counter", .position = {7.6f, 0.0f, -5.0f + each * (static_cast<f32>(k) + 0.5f)},
+                         .yawDegrees = 270.0f, .castsShadow = false, .fit = {each, 0.95f, 0.8f}});
+    }
+  }
   b.box(6.6f, 8.0f, 0.0f, 2.0f, 4.6f, 6.2f, glm::vec3(0.72f, 0.72f, 0.70f), true, 0.5f, 0.35f);
+  fitPropFacing(s, b.parts, b.parts.size() - 1, 1, "fridge", 270.0f, true);
   // The dining table, the kitchen island, and between them the Division
   // supply pod that came down through the roof. Its middle is knee height,
   // so the weapon on it is something you step over, not walk around.
   b.box(-5.0f, -2.0f, 0.0f, 0.75f, 7.6f, 9.0f, WOOD, true, 0.2f, 0.7f);
+  fitPropFacing(s, b.parts, b.parts.size() - 1, 1, "dining_table", 0.0f, false);
   b.box(2.0f, 5.0f, 0.0f, 0.95f, 7.6f, 9.0f, PLASTER * 0.9f, true, 0.3f, 0.5f);
+  fitPropFacing(s, b.parts, b.parts.size() - 1, 1, "kitchen_island", 180.0f, false);
   b.box(-2.0f, 2.0f, 0.0f, 0.42f, 7.6f, 9.0f, POD, true, 0.6f, 0.4f);
   b.lit(-1.6f, 1.6f, 0.42f, 0.46f, 7.7f, 8.9f, EXIT_SIGN, 1.5f);
   // The hole it came through: the sky, a little, and the glow of the fires.
@@ -225,7 +246,14 @@ void buildHome(Site& s) {
   b.box(-8.4f, -4.2f, 1.1f, 1.8f, 15.0f, 20.0f, glm::vec3(0.12f, 0.14f, 0.17f), true, 0.7f, 0.2f);
   fitPropTo(s, b.parts, familyCar, {"wrecked_car", {3.53f, 1.59f, 4.88f}}, true, 2);
   b.box(5.0f, 9.0f, 0.0f, 0.95f, 14.0f, 15.6f, WOOD, true, 0.2f, 0.7f);
+  fitPropFacing(s, b.parts, b.parts.size() - 1, 1, "workbench", 0.0f, false);
   b.box(10.6f, 11.6f, 0.0f, 2.4f, 18.0f, 28.0f, RACK, true, 0.5f, 0.5f);
+  // Four garage shelving units along the wall, facing the car.
+  b.parts.back().prop = static_cast<i32>(s.props.size());
+  for (i32 k = 0; k < 4; ++k) {
+    s.props.push_back({.id = "garage_shelves", .position = {11.1f, 0.0f, 18.0f + 2.5f * (static_cast<f32>(k) + 0.5f)},
+                       .yawDegrees = 270.0f, .castsShadow = true, .fit = {2.5f, 2.4f, 1.0f}});
+  }
   for (int i = 0; i < 4; i++) {
     const f32 z = 18.6f + static_cast<f32>(i) * 2.4f;
     b.box(7.0f, 8.4f, 0.0f, 0.8f, z, z + 1.2f, glm::vec3(0.44f, 0.36f, 0.26f), true, 0.0f, 0.9f);
@@ -265,6 +293,10 @@ void buildHome(Site& s) {
   for (int i = 0; i < 4; i++) {
     f32 x = -32.0f + static_cast<f32>(i) * 16.0f;
     b.box(x - 0.6f, x + 0.6f, 0.0f, 5.0f, 70.4f, 71.6f, glm::vec3(0.22f, 0.22f, 0.24f), true, 0.6f, 0.4f);
+    // The street lamp model at its own size, its arm out over the road (-z).
+    b.parts.back().prop = static_cast<i32>(s.props.size());
+    s.props.push_back({.id = "street_lamp", .position = {x, 0.0f, 71.0f}, .yawDegrees = 180.0f, .castsShadow = true,
+                       .fit = {0.45f, 5.55f, 1.84f}});
   }
 
   // The town beyond: a ground plane out to four hundred metres and the
@@ -499,19 +531,30 @@ void buildKourou(Site& site) {
   plate(-HALFW, -13, -8, 20, MEZZ, SLAB);
   plate(13, HALFW, -8, 20, MEZZ, SLAB);
   for (const f32 x : {-13.0f, 13.0f}) {
+    const usize railFirst = b.parts.size();
     for (int i = 0; i < 15; ++i) {
       const f32 z = -8.0f + static_cast<f32>(i) * 2.0f;
       box(x - 0.06f, x + 0.06f, MEZZ, MEZZ + 1.05f, z - 0.06f, z + 0.06f, TRUSS, false, 0.6f, 0.4f);
     }
     box(x - 0.08f, x + 0.08f, MEZZ + 1.0f, MEZZ + 1.1f, -8, 20, TRUSS, false, 0.6f, 0.4f);
+    // The gallery's railing model along its edge, in place of the posts and the bar.
+    for (usize k = railFirst; k < b.parts.size(); ++k) b.parts[k].prop = static_cast<i32>(site.props.size());
+    for (int k = 0; k < 7; ++k) {
+      site.props.push_back({.id = "railing", .position = {x, MEZZ, -8.0f + 4.0f * (static_cast<f32>(k) + 0.5f)},
+                            .yawDegrees = x < 0.0f ? 90.0f : 270.0f, .castsShadow = false,
+                            .fit = {4.0f, 1.05f, 0.16f}, .many = true});
+    }
   }
   for (int side = -1; side <= 1; side += 2) {
     const f32 x = static_cast<f32>(side) * 20.0f;
+    const usize flight = b.parts.size();
     for (int i = 0; i < 18; ++i) {
       const f32 y = FLOOR + static_cast<f32>(i) * RISE;
       const f32 z = 21.5f - static_cast<f32>(i) * 0.62f;
       box(x - 2.2f, x + 2.2f, y - 0.4f, y, z - 0.31f, z + 0.31f, TRUSS, true, 0.45f, 0.55f);
     }
+    // The stairs model over the steps: it climbs toward its back (-z), as these do.
+    fitPropFacing(site, b.parts, flight, 18, "stairs_station", 0.0f, true);
   }
 
   // The muster floor: benches in rows.
@@ -657,7 +700,8 @@ std::optional<Site> buildSite(std::string_view layout) {
   if (layout == "kourou") {
     Site site;
     buildKourou(site);
-    dressLayoutWalls(site, {"hideout_wall", {4.0f, 5.01f, 0.67f}}, {"cradle_pillar", {1.13f, 4.0f, 1.12f}});
+    dressLayoutWalls(site, {"hideout_wall", {4.0f, 5.01f, 0.67f}}, {"cradle_pillar", {1.13f, 4.0f, 1.12f}},
+                     {"railing", {4.0f, 1.06f, 0.16f}});
     return site;
   }
   return std::nullopt;
@@ -1206,7 +1250,26 @@ void fitPropTo(Site& s, std::vector<Part>& parts, usize part, const SceneryModel
                      .castsShadow = castsShadow, .fit = fit, .many = true});
 }
 
-void dressLayoutWalls(Site& s, const SceneryModel& wall, const SceneryModel& pillar) {
+void fitPropFacing(Site& s, std::vector<Part>& parts, usize first, usize count, std::string_view id, f32 yawDegrees,
+                   bool castsShadow) {
+  if (first >= parts.size() || count == 0) return;
+  glm::vec3 lo = parts[first].min, hi = parts[first].max;
+  for (usize i = first + 1; i < first + count && i < parts.size(); ++i) {
+    lo = glm::min(lo, parts[i].min);
+    hi = glm::max(hi, parts[i].max);
+  }
+  const glm::vec3 size = hi - lo;
+  // A quarter turn swaps which way is across and which is along.
+  const bool quarter = std::fmod(std::abs(yawDegrees) + 45.0f, 180.0f) > 90.0f;
+  const glm::vec3 fit = quarter ? glm::vec3(size.z, size.y, size.x) : size;
+  const glm::vec3 mid = (lo + hi) * 0.5f;
+  const auto index = static_cast<i32>(s.props.size());
+  for (usize i = first; i < first + count && i < parts.size(); ++i) parts[i].prop = index;
+  s.props.push_back({.id = std::string(id), .position = {mid.x, lo.y, mid.z}, .yawDegrees = yawDegrees,
+                     .castsShadow = castsShadow, .fit = fit});
+}
+
+void dressLayoutWalls(Site& s, const SceneryModel& wall, const SceneryModel& pillar, const SceneryModel& railing) {
   // A built place's walls as `wall` pieces (fronts toward where you start),
   // its posts as `pillar`s; anything else, and anything already a prop,
   // stays as it is.
@@ -1216,7 +1279,9 @@ void dressLayoutWalls(Site& s, const SceneryModel& wall, const SceneryModel& pil
     if (p.prop >= 0 || p.terrain || p.emissive || !p.solid) continue;
     const glm::vec3 size = p.max - p.min;
     const f32 longSide = std::max(size.x, size.z), shortSide = std::min(size.x, size.z);
-    if (size.y >= 2.2f && shortSide <= 1.7f && longSide >= 1.2f) {
+    if (size.y >= 0.8f && size.y <= 1.3f && shortSide <= 0.35f && longSide >= 2.0f) {
+      if (!railing.id.empty()) layPropAlong(s, i, railing, s.playerSpawn, false);  // a deck's edge
+    } else if (size.y >= 2.2f && shortSide <= 1.7f && longSide >= 1.2f) {
       if (!wall.id.empty()) layPropAlong(s, i, wall, s.playerSpawn, true);
     } else if (size.y >= 2.2f && longSide <= 1.4f && shortSide >= 0.3f) {
       if (!pillar.id.empty()) fitPropTo(s, i, pillar, true);

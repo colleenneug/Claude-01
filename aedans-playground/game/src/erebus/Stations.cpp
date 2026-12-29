@@ -96,9 +96,18 @@ struct Builder {
 
   void rail(f32 x0, f32 x1, f32 z0, f32 z1, f32 y) { box(x0, x1, y, y + 1.05f, z0, z1, PIPE, true, 0.8f, 0.3f); }
 
+  // Each flight, for the stairs model (buildCradle): its first step, how
+  // many, and which way it climbs.
+  struct Flight {
+    usize first = 0, count = 0;
+    bool climbsToPlusZ = true;
+  };
+  std::vector<Flight> flights;
+
   void stairs(f32 x0, f32 x1, f32 zFrom, f32 zTo, f32 yFrom, f32 yTo) {
     const int n = static_cast<int>(std::lround((yTo - yFrom) / RISE));
     if (n <= 0) return;
+    flights.push_back({parts.size(), static_cast<usize>(n), zTo > zFrom});
     const f32 dz = (zTo - zFrom) / static_cast<f32>(n);
     for (int i = 0; i < n; ++i) {
       const f32 y = yFrom + RISE * static_cast<f32>(i + 1);
@@ -297,6 +306,11 @@ void buildCradle(Site& site) {
   b.lit(29, 45, DECK_B + 5.26f, DECK_B + 5.4f, -0.5f, 0.5f, WARM, 2.4f);
   b.lit(21, 41, DECK_A + 5.76f, DECK_A + 5.9f, -0.5f, 0.5f, WARM, 2.4f);
 
+  // The stairs model over each flight: it climbs toward its back (-z as
+  // modelled), so a flight climbing to +z is turned round.
+  for (const Builder::Flight& f : b.flights) {
+    fitPropFacing(site, b.parts, f.first, f.count, "stairs_station", f.climbsToPlusZ ? 180.0f : 0.0f, true);
+  }
   site.parts.insert(site.parts.end(), b.parts.begin(), b.parts.end());
   site.station = true;
   site.title = "THE CRADLE";
@@ -332,7 +346,8 @@ std::optional<Site> buildExtraSite(const MissionDef& mission) {
   if (mission.layout == "cradle") {
     Site site;
     buildCradle(site);
-    dressLayoutWalls(site, {"cradle_wall", {4.0f, 4.0f, 0.62f}}, {"cradle_pillar", {1.13f, 4.0f, 1.12f}});
+    dressLayoutWalls(site, {"cradle_wall", {4.0f, 4.0f, 0.62f}}, {"cradle_pillar", {1.13f, 4.0f, 1.12f}},
+                     {"railing", {4.0f, 1.06f, 0.16f}});
     return site;
   }
   if (mission.mode == "world") return buildOpenWorldSite(mission);

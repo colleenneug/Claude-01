@@ -79,10 +79,11 @@ Palette paletteFor(const std::string& biome, glm::vec3 floor) {
 }
 
 // What a run of boxes is, for dressing it as models afterwards (dressWorld).
-enum class Look : u8 { Cliff, Rock, Rubble, RuinWall, Wreck, Mound };
+enum class Look : u8 { Cliff, Rock, Rubble, RuinWall, Wreck, Mound, Dune, Steps, Lamp };
 struct Mark {
   usize first = 0, count = 1;
   Look look = Look::Rock;
+  f32 yaw = 0.0f;  // Steps: which way the model's front (its foot) faces
 };
 
 struct Builder {
@@ -91,7 +92,7 @@ struct Builder {
   Rng rng;
   f32 half = 260.0f;
   std::vector<Mark> marks;
-  bool dressMounds = true;  // a hill as a rock heap (not the dunes: sand stays sand)
+  Look moundLook = Look::Mound;  // a hill as a rock heap; in the dunes, a sand dune
 
   // The boxes made since `first` are a `look`.
   void mark(usize first, Look look) {
@@ -135,7 +136,7 @@ struct Builder {
       box({cx - rx * k, 0.0f, cz - rz * k}, {cx + rx * k, top, cz + rz * k},
           glm::mix(t, pal.rock, 0.25f * static_cast<f32>(i) / static_cast<f32>(layers)));
     }
-    if (dressMounds) mark(first, Look::Mound);
+    mark(first, moundLook);
   }
 
   // A stair up the side of something, from the ground to `h`, heading in
@@ -144,6 +145,7 @@ struct Builder {
     const i32 steps = std::max(1, static_cast<i32>(std::ceil(h / 0.4f)));
     const f32 run = 1.1f;
     const glm::vec3 t = tintVary(pal.rock2);
+    const usize first = w.parts.size();
     for (i32 i = 0; i < steps; ++i) {
       const f32 top = std::min(h, 0.4f * static_cast<f32>(steps - i));
       const f32 d0 = run * static_cast<f32>(i), d1 = run * static_cast<f32>(i + 1);
@@ -152,6 +154,10 @@ struct Builder {
       const glm::vec3 b(x + dx * d1 + sx * width * 0.5f, top, z + dz * d1 + sz * width * 0.5f);
       box(a, b, t);
     }
+    // The rock steps model: it climbs toward its back (-z), its foot out
+    // along (dx, dz).
+    mark(first, Look::Steps);
+    if (!marks.empty()) marks.back().yaw = glm::degrees(std::atan2(dx, dz));
   }
 
   void boulder(f32 x, f32 z, f32 s) {
@@ -315,8 +321,11 @@ struct Builder {
         box({p.x - 2.1f, 0.0f, p.y - 1.0f}, {p.x + 2.1f, 1.3f, p.y + 1.0f}, tintVary(glm::vec3(0.30f, 0.20f, 0.16f)));
         mark(first, Look::Wreck);
       } else {
+        const usize first = w.parts.size();
         box({p.x - 0.15f, 0.0f, p.y - 0.15f}, {p.x + 0.15f, 5.5f, p.y + 0.15f}, glm::vec3(0.22f));
         glow({p.x - 0.35f, 5.3f, p.y - 0.35f}, {p.x + 0.35f, 5.6f, p.y + 0.35f}, 1.6f);
+        mark(first, Look::Lamp);
+        if (!marks.empty()) marks.back().yaw = glm::degrees(std::atan2(along.x, along.y)) + 90.0f;
       }
     }
   }
@@ -362,7 +371,7 @@ struct Builder {
   }
 
   void dunes(const SiteRegion& g) {
-    dressMounds = false;
+    moundLook = Look::Dune;
     for (i32 i = 0; i < 7; ++i) {
       const f32 a = rng.range(0.0f, 6.2832f);
       const f32 d = rng.range(0.0f, 0.85f) * g.radius;
@@ -372,7 +381,7 @@ struct Builder {
       const f32 rs = rng.range(4.0f, 7.0f);
       if (clear(c.x, c.y, rl)) mound(c.x, c.y, longX ? rl : rs, longX ? rs : rl, rng.range(1.2f, 3.2f));
     }
-    dressMounds = true;
+    moundLook = Look::Mound;
   }
 
   // Lines of light in the ground: lava on an ash world, meltwater under ice.
@@ -419,6 +428,7 @@ constexpr SceneryModel kIce{"glacier_wall", {14.5f, 10.49f, 8.52f}};
 constexpr SceneryModel kRubble{"rubble_pile", {4.99f, 1.48f, 3.1f}};
 constexpr SceneryModel kHouseWall{"house_wall", {4.0f, 2.7f, 0.51f}};
 constexpr SceneryModel kCar{"wrecked_car", {3.53f, 1.59f, 4.88f}};
+constexpr SceneryModel kDune{"sand_dune", {30.0f, 3.0f, 10.0f}};
 
 // A landmark with a solid block where it stands; any rock already there
 // goes (marked in `gone`, taken out once everything is dressed).
@@ -487,6 +497,16 @@ void dressWorld(Site& w, const MissionDef& m, const std::vector<Mark>& marks) {
         break;
       case Look::Wreck: fitPropTo(w, k.first, kCar, false); break;
       case Look::Mound: fitPropTo(w, k.first, m.biome == "ice" ? kIce : kRubble, false, k.count); break;
+      case Look::Dune: fitPropTo(w, k.first, kDune, false, k.count); break;
+      case Look::Steps: fitPropFacing(w, w.parts, k.first, k.count, "rock_steps", k.yaw, true); break;
+      case Look::Lamp: {
+        // A street lamp at its own size over the post (and its light), its arm across the road.
+        const glm::vec3 at = (w.parts[k.first].min + w.parts[k.first].max) * 0.5f;
+        for (usize i = k.first; i < k.first + k.count; ++i) w.parts[i].prop = static_cast<i32>(w.props.size());
+        w.props.push_back({.id = "street_lamp", .position = {at.x, 0.0f, at.z}, .yawDegrees = k.yaw,
+                           .castsShadow = true, .fit = {0.45f, 5.55f, 1.84f}});
+        break;
+      }
     }
   }
   // The rock the landmarks cleared (props name no part by its place, so

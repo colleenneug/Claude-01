@@ -95,7 +95,12 @@ void fitPropTo(Site& s, std::vector<Part>& parts, usize part, const SceneryModel
                usize count = 1);
 // A built place's walls (tall thin boxes) as `wall` pieces, its posts as
 // `pillar`s (either may have no id: those stay boxes).
-void dressLayoutWalls(Site& s, const SceneryModel& wall, const SceneryModel& pillar);
+void dressLayoutWalls(Site& s, const SceneryModel& wall, const SceneryModel& pillar, const SceneryModel& railing = {});
+// Boxes `first` .. `first + count` of `parts`, as one, as `model` stretched
+// to fill them, its front (+z as modelled) turned to `yawDegrees` (0, 90,
+// 180 or 270): furniture against a wall, a flight of stairs.
+void fitPropFacing(Site& s, std::vector<Part>& parts, usize first, usize count, std::string_view id, f32 yawDegrees,
+                   bool castsShadow = true);
 // A steady number from a place: the same box always gets the same look.
 [[nodiscard]] u32 placeHash(glm::vec3 p) noexcept;
 
