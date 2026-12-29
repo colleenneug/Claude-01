@@ -7795,7 +7795,7 @@ def paint_can(M, S, p, r=.085, h=.19, mat="white_", drip="red_", label="", yaw=0
     turnpart(M, [(0, .004), (r * .96, .004), (r * .98, 0), (r, .002), (r, .008), (r * .985, .010), (r * .985, h - .012), (r, h - .010), (r * 1.01, h - .004), (r, h), (r * .93, h), (r * .92, h - .008)], p, Z_, "steel", 32, bone, caps=(False, False))
     turnpart(M, [(r * .990, .014), (r * .994, .015), (r * .994, h - .018), (r * .990, h - .017)], p, Z_, mat, 32, bone, caps=(False, False))
     if lid:
-        turnpart(M, [(r * .925, h - .004), (r * .90, h - .001), (r * .84, h - .001), (r * .82, h - .006), (0, h - .006)], p, Z_, "steel", 32, bone, caps=(False, False))
+        turnpart(M, [(r * .925, h - .004), (r * .90, h - .001), (r * .84, h - .001), (r * .82, h - .006), (0, h - .006)], p, Z_, "steel", 32, bone, caps=(False, False), drawn=True)
         g = np.random.default_rng(seed)
         turnpart(M, [(r * .60, h - .0058), (r * .55, h - .0044), (0, h - .0040)], p, Z_, drip, 24, bone, caps=(False, False))
     else:

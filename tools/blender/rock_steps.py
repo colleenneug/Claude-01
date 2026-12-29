@@ -7789,6 +7789,7 @@ def step(M, i):
         q[:, 2] += lift + n + lean * k - worn * np.exp(-((k - .16) / .34) ** 2) - drop * np.clip(1 - k / .10, 0, 1) * (chip > .01) * .0 - gap * .075
         rows.append(q), wear.append(np.full_like(x, w_))
     P = np.stack(rows, 1)
+    P[..., 1], P[..., 2] = np.maximum(P[..., 1], -L / 2), np.maximum(P[..., 2], 0)
     TOPS.append(P[:, len(under) + 1:].reshape(-1, 3))
     grid(M, P, (0, .5, .8), wear=np.stack(wear, 1))
 
@@ -7849,7 +7850,12 @@ def shoulder(M, side):
     b = np.clip(1 - (f + L / 2) / .16, 0, 1)[:, None]                         # turns the corner at the back
     P[..., 0] -= b * np.clip(toward, 0, 1) * .10
     P[..., 0] = np.minimum(P[..., 0], W / 2) * side
+    j = np.argsort(P[-1, inner + 3:, 2])
+    CORNER[side] = (P[-1, inner + 3:, 2][j], np.abs(P[-1, inner + 3:, 0][j]))
     grid(M, P, (side, 0, .4), wear=np.repeat(np.interp(k, [0, inner - 2, inner, inner + 2, inner + 5, P.shape[1] - 1], [0, .4, 1, 1, .2, 0])[None, :], n, 0), cuts=[int(n * q) for q in (.36, .62, .82)])
+
+
+CORNER = {}
 
 
 def back(M):
@@ -7862,6 +7868,9 @@ def back(M):
     P[..., 1] += .07 - d
     P[..., 1] = np.maximum(P[..., 1], -L / 2)
     P[:, -1, 1] = -L / 2 + .16
+    for s in (-1, 1):                                                         # stay inside the corners the sides make
+        m = P[..., 0] * s > 0
+        P[..., 0][m] = s * np.minimum(np.abs(P[..., 0][m]), np.interp(P[..., 2][m], *CORNER[s]) - .015)
     grid(M, P, (0, -1, 0))
 
 

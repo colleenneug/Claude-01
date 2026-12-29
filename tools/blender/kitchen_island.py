@@ -7381,7 +7381,7 @@ def paint_can(M, S, p, r=.085, h=.19, mat="white_", drip="red_", label="", yaw=0
     turnpart(M, [(0, .004), (r * .96, .004), (r * .98, 0), (r, .002), (r, .008), (r * .985, .010), (r * .985, h - .012), (r, h - .010), (r * 1.01, h - .004), (r, h), (r * .93, h), (r * .92, h - .008)], p, Z_, "steel", 32, bone, caps=(False, False))
     turnpart(M, [(r * .990, .014), (r * .994, .015), (r * .994, h - .018), (r * .990, h - .017)], p, Z_, mat, 32, bone, caps=(False, False))
     if lid:
-        turnpart(M, [(r * .925, h - .004), (r * .90, h - .001), (r * .84, h - .001), (r * .82, h - .006), (0, h - .006)], p, Z_, "steel", 32, bone, caps=(False, False))
+        turnpart(M, [(r * .925, h - .004), (r * .90, h - .001), (r * .84, h - .001), (r * .82, h - .006), (0, h - .006)], p, Z_, "steel", 32, bone, caps=(False, False), drawn=True)
         g = np.random.default_rng(seed)
         turnpart(M, [(r * .60, h - .0058), (r * .55, h - .0044), (0, h - .0040)], p, Z_, drip, 24, bone, caps=(False, False))
     else:
@@ -8742,9 +8742,9 @@ def spine(M, q, t, l, h, mat, band=None, bands=(), art=False, foot=False):
     ring = left + [(-x, y) for x, y in left[::-1]]
     n = len(ring)
     V = [g3(*q(x, y, z)) for z in (0, h) for x, y in ring]
-    F = [(i, (i + 1) % n, n + (i + 1) % n, n + i)[::-1] for i in range(n)]
+    F = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
     s_ = np.r_[0, np.cumsum([math.dist(ring[i], ring[(i + 1) % n]) for i in range(n)])] * K
-    U = [[(-s_[i], 0), (-s_[i + 1], 0), (-s_[i + 1], h * K), (-s_[i], h * K)][::-1] for i in range(n)]
+    U = [[(-s_[i], 0), (-s_[i + 1], 0), (-s_[i + 1], h * K), (-s_[i], h * K)] for i in range(n)]
     M.add(V, F, U, mat, RT, [.8] * (2 * n))
     e = .0022 if t > .014 else .0012
     tops = [(z, inn, m_) for z, inn, m_ in ((h, 0, mat), (h - .0014, e, "paper"))]
@@ -8755,13 +8755,13 @@ def spine(M, q, t, l, h, mat, band=None, bands=(), art=False, foot=False):
             a = [(x, y) for x, y in ring]
             b = [(max(-t / 2 + e, min(t / 2 - e, x)), min(y, l / 2 - r - .001) + (e if y < 0 else 0)) for x, y in ring]
             V = [g3(*q(x, y, h)) for x, y in a] + [g3(*q(x, y, h - .0014)) for x, y in b]
-            F = [(i, i + 1, n + i + 1, n + i)[::-1] for i in range(n - 1)]
+            F = [(i, i + 1, n + i + 1, n + i) for i in range(n - 1)]
             U = [[(V[k][0] * 1.0, V[k][1] + V[k][2]) for k in f] for f in F]
             M.add(V, F, U, mat, RT, [.8] * n + [0] * n)
         else:
             y1 = l / 2 - r - .001 if m_ == "paper" else l / 2
             P = [(-t / 2 + inn, -l / 2), (t / 2 - inn, -l / 2), (t / 2 - inn, y1), (-t / 2 + inn, y1)]
-            f_ = (0, 1, 2, 3) if z else (3, 2, 1, 0)
+            f_ = (3, 2, 1, 0) if z else (0, 1, 2, 3)
             M.add([g3(*q(x, y, z)) for x, y in P], [f_], [[(P[i][0] * K, P[i][1] * K) for i in f_]], m_, RT, [0] * 4)
     fr = [(x * 1.02, y + .0005) for x, y in ring[1:-1]]
     for k, s2 in bands:
@@ -8769,7 +8769,7 @@ def spine(M, q, t, l, h, mat, band=None, bands=(), art=False, foot=False):
         m = len(fr)
         V = [g3(*q(x, y, z)) for z in (z0, z1) for x, y in fr]
         u = np.r_[0, np.cumsum([math.dist(a, b) for a, b in zip(fr, fr[1:])])] * K
-        M.add(V, [(i + 1, i, m + i, m + i + 1) for i in range(m - 1)], [[(-u[i + 1], z0 * K), (-u[i], z0 * K), (-u[i], z1 * K), (-u[i + 1], z1 * K)] for i in range(m - 1)], band or "case", RT, [0] * (2 * m))
+        M.add(V, [(i, i + 1, m + i + 1, m + i) for i in range(m - 1)], [[(-u[i], z0 * K), (-u[i + 1], z0 * K), (-u[i + 1], z1 * K), (-u[i], z1 * K)] for i in range(m - 1)], band or "case", RT, [0] * (2 * m))
 
 
 def title(M, S, q, t, l, h, words, ink="decal", seed=1):
@@ -8958,18 +8958,27 @@ def bedroll(M, p, r, L, mat, yaw=0, strap="pl_black"):
     P = []
     for i in range(61):
         a = i / 60 * 2 * math.pi * 4.2
-        k = r * (.14 + .86 * min(1, a / (2 * math.pi * 3.2)))
+        k = r * (.20 + .80 * i / 60)
         P.append((k * math.cos(a), k * math.sin(a)))
     rows = []
     for k in np.linspace(-L / 2, L / 2, 9):
         w = 1 - .05 * math.exp(-((abs(k) - L * .28) / .022) ** 2)
         out = [(a * w, b * w) for a, b in P]
-        inn = [(a * (1 - .085 * r / math.hypot(a, b)), b * (1 - .085 * r / math.hypot(a, b))) for a, b in out]
+        inn = [(a * (1 - .190 * r / math.hypot(a, b)), b * (1 - .190 * r / math.hypot(a, b))) for a, b in out]
         rows.append([g3(*q(k, a, b)) for a, b in out + inn[::-1]])
-    grid_tube(M, rows, mat, RT)
+    grid_tube(M, rows, mat, RT, (False, False))
+    n = len(P)
+    for R_, s in ((rows[0], -1), (rows[-1], 1)):                              # the ends: one narrow strip that follows the spiral
+        V = [np.asarray(v, float) for v in R_]
+        F = [(i, i + 1, 2 * n - 2 - i, 2 * n - 1 - i) for i in range(n - 1)]
+        out_ = np.asarray(g3(*q(s, 0, 0)), float) - np.asarray(g3(*q(0, 0, 0)), float)
+        if np.cross(V[F[9][1]] - V[F[9][0]], V[F[9][2]] - V[F[9][0]]) @ out_ < 0:
+            F = [f[::-1] for f in F]
+        M.add(V, F, [[(P[j if j < n else 2 * n - 1 - j][0] * K + (0 if j < n else .004 * K), P[j if j < n else 2 * n - 1 - j][1] * K) for j in f] for f in F], mat, RT, [.4] * (2 * n))
     for s in (-1, 1):
         R = r * .965
-        rg = [[g3(*q(s * L * .28 + a, (R + b) * math.cos(t), (R + b) * math.sin(t))) for a, b in ((-.013, .0), (.013, .0), (.013, .004), (-.013, .004))] for t in np.linspace(0, 6.2832, 33)]
+        hug = lambda t: r * (.945 * (.20 + .80 * (3.2 + (t / 6.2832 - 3.2) % 1) / 4.2) + .002)        # the strap lies on the mat all the way round
+        rg = [[g3(*q(s * L * .28 + a, (hug(t) + b) * math.cos(t), (hug(t) + b) * math.sin(t))) for a, b in ((-.013, .0), (.013, .0), (.013, .004), (-.013, .004))] for t in np.linspace(0, 6.2832, 41)]
         grid_tube(M, rg, strap, RT, (False, False))
         o = sub(q, s * L * .28, R * .72, R * .72, 0, 45)
         bx(M, o, 0, 0, .0, .040, .030, .008, strap, .002, 2)
