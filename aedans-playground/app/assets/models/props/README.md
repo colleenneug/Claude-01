@@ -26,7 +26,7 @@ stretched to its box so collision is unchanged:
   (it climbs toward its back, -z), their deck edges as `railing`; the
   house's `bath`, `bathroom_basin`, `kitchen_counter`, `kitchen_island`,
   `workbench`, `wardrobe`, `desk`, `bookshelf`, `dining_table`,
-  `garage_shelves` and `fridge` (its box until the model comes), and its
+  `garage_shelves` and `fridge`, and its
   street's `street_lamp`s. The house's street cars and family car as
   `wrecked_car`, its boxes as `convoy_cargo`, the spare bed as `bed`, the
   town beyond as blocks of `city_building`

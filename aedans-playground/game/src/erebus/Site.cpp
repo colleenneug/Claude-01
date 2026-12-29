@@ -219,7 +219,7 @@ void buildHome(Site& s) {
                          .yawDegrees = 270.0f, .castsShadow = false, .fit = {each, 0.95f, 0.8f}});
     }
   }
-  b.box(6.6f, 8.0f, 0.0f, 2.0f, 4.6f, 6.2f, glm::vec3(0.72f, 0.72f, 0.70f), true, 0.5f, 0.35f);
+  b.box(7.04f, 8.0f, 0.0f, 2.0f, 4.88f, 5.92f, glm::vec3(0.72f, 0.72f, 0.70f), true, 0.5f, 0.35f);  // a fridge's size
   fitPropFacing(s, b.parts, b.parts.size() - 1, 1, "fridge", 270.0f, true);
   // The dining table, the kitchen island, and between them the Division
   // supply pod that came down through the roof. Its middle is knee height,
