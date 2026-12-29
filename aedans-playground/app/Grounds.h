@@ -4,7 +4,7 @@
 //  <id>_color.jpg, <id>_normal.jpg, <id>_mr.jpg and, glowing ones,
 //  <id>_glow.jpg) laid over a site's floors, repeating every few metres,
 //  wherever a mission names one (`ground =` in its file; the Cradle has
-//  its deck plates).
+//  its deck plates, the Kourou hideout its pad), and under its ceilings.
 //
 //  The floors stay as they are underneath (they are what you stand on); a
 //  flat surface with texture coordinates in metres goes over the top of
@@ -47,6 +47,9 @@ class Grounds {
   [[nodiscard]] static f32 tileMetres(std::string_view id) noexcept;
   // Whether a site part is a floor: low, wide, solid, not a lamp.
   [[nodiscard]] static bool isFloor(const game::erebus::Part& part) noexcept;
+  // Whether a site part is a ceiling (or a deck above you): thin, wide, high
+  // up. Its underside gets the ground too.
+  [[nodiscard]] static bool isCeiling(const game::erebus::Part& part) noexcept;
 
  private:
   render::Renderer& renderer_;

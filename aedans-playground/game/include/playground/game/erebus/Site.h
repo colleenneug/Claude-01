@@ -90,6 +90,9 @@ void layPropAlong(Site& s, usize part, const SceneryModel& model, glm::vec3 faci
 // Box `part` (with the `count` - 1 after it, as one) as `model` stretched to
 // fill it whole, turned a quarter if that stretches it less.
 void fitPropTo(Site& s, usize part, const SceneryModel& model, bool castsShadow, usize count = 1);
+// The same for boxes still in a builder's `parts` (moved into the site later).
+void fitPropTo(Site& s, std::vector<Part>& parts, usize part, const SceneryModel& model, bool castsShadow,
+               usize count = 1);
 // A built place's walls (tall thin boxes) as `wall` pieces, its posts as
 // `pillar`s (either may have no id: those stay boxes).
 void dressLayoutWalls(Site& s, const SceneryModel& wall, const SceneryModel& pillar);

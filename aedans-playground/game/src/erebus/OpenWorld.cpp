@@ -79,7 +79,7 @@ Palette paletteFor(const std::string& biome, glm::vec3 floor) {
 }
 
 // What a run of boxes is, for dressing it as models afterwards (dressWorld).
-enum class Look : u8 { Cliff, Rock, Rubble, RuinWall, Wreck };
+enum class Look : u8 { Cliff, Rock, Rubble, RuinWall, Wreck, Mound };
 struct Mark {
   usize first = 0, count = 1;
   Look look = Look::Rock;
@@ -91,6 +91,7 @@ struct Builder {
   Rng rng;
   f32 half = 260.0f;
   std::vector<Mark> marks;
+  bool dressMounds = true;  // a hill as a rock heap (not the dunes: sand stays sand)
 
   // The boxes made since `first` are a `look`.
   void mark(usize first, Look look) {
@@ -127,12 +128,14 @@ struct Builder {
   void mound(f32 cx, f32 cz, f32 rx, f32 rz, f32 h) {
     const i32 layers = std::max(1, static_cast<i32>(std::round(h / 0.4f)));
     const glm::vec3 t = tintVary(glm::mix(pal.ground, pal.rock, 0.35f));
+    const usize first = w.parts.size();
     for (i32 i = 0; i < layers; ++i) {
       const f32 k = 1.0f - 0.82f * static_cast<f32>(i) / static_cast<f32>(layers);
       const f32 top = 0.4f * static_cast<f32>(i + 1);
       box({cx - rx * k, 0.0f, cz - rz * k}, {cx + rx * k, top, cz + rz * k},
           glm::mix(t, pal.rock, 0.25f * static_cast<f32>(i) / static_cast<f32>(layers)));
     }
+    if (dressMounds) mark(first, Look::Mound);
   }
 
   // A stair up the side of something, from the ground to `h`, heading in
@@ -349,14 +352,17 @@ struct Builder {
       const f32 s = rng.range(1.0f, 2.6f);
       const f32 h = rng.range(8.0f, 24.0f);
       if (!clear(x, z, s + 2.0f)) continue;
+      const usize first = w.parts.size();
       box({x - s, 0.0f, z - s}, {x + s, h, z + s}, tintVary(rng.f() < 0.5f ? pal.rock : pal.rock2));
       box({x - s * 0.6f, h, z - s * 0.6f}, {x + s * 0.6f, h + s * 1.5f, z + s * 0.6f}, tintVary(pal.rock2));
+      mark(first, Look::Rock);
       // Crystals, or embers, at the foot.
       if (rng.f() < 0.6f) glow({x + s, 0.0f, z - 0.3f}, {x + s + 0.6f, rng.range(0.6f, 1.6f), z + 0.3f}, 2.6f);
     }
   }
 
   void dunes(const SiteRegion& g) {
+    dressMounds = false;
     for (i32 i = 0; i < 7; ++i) {
       const f32 a = rng.range(0.0f, 6.2832f);
       const f32 d = rng.range(0.0f, 0.85f) * g.radius;
@@ -366,6 +372,7 @@ struct Builder {
       const f32 rs = rng.range(4.0f, 7.0f);
       if (clear(c.x, c.y, rl)) mound(c.x, c.y, longX ? rl : rs, longX ? rs : rl, rng.range(1.2f, 3.2f));
     }
+    dressMounds = true;
   }
 
   // Lines of light in the ground: lava on an ash world, meltwater under ice.
@@ -479,6 +486,7 @@ void dressWorld(Site& w, const MissionDef& m, const std::vector<Mark>& marks) {
         layPropAlong(w, k.first, kHouseWall, mid + glm::vec3((placeHash(mid) & 1u) != 0u ? 1.0f : -1.0f), true);
         break;
       case Look::Wreck: fitPropTo(w, k.first, kCar, false); break;
+      case Look::Mound: fitPropTo(w, k.first, m.biome == "ice" ? kIce : kRubble, false, k.count); break;
     }
   }
   // The rock the landmarks cleared (props name no part by its place, so

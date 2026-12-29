@@ -49,6 +49,21 @@ render::MeshData topOf(const game::erebus::Part& part, f32 tile) {
   return mesh;
 }
 
+// The same under the bottom of a box, facing down: a ceiling, or the
+// underside of a deck above you.
+render::MeshData bottomOf(const game::erebus::Part& part, f32 tile) {
+  const f32 y = part.min.y - 0.004f;
+  const glm::vec3 corners[4] = {{part.min.x, y, part.min.z}, {part.max.x, y, part.min.z}, {part.max.x, y, part.max.z},
+                                {part.min.x, y, part.max.z}};
+  render::MeshData mesh;
+  for (const glm::vec3& c : corners) {
+    mesh.vertices.push_back({.position = c, .normal = {0.0f, -1.0f, 0.0f}, .tangent = {1.0f, 0.0f, 0.0f, 1.0f},
+                             .uv = {c.x / tile, c.z / tile}});
+  }
+  mesh.indices = {0, 1, 2, 0, 2, 3};  // counter-clockwise seen from below
+  return mesh;
+}
+
 }  // namespace
 
 Grounds::~Grounds() {
@@ -68,6 +83,12 @@ bool Grounds::isFloor(const game::erebus::Part& part) noexcept {
   if (part.emissive || !part.solid) return false;
   const glm::vec3 size = part.max - part.min;
   return size.y <= 0.6f && size.x >= 2.0f && size.z >= 2.0f;
+}
+
+bool Grounds::isCeiling(const game::erebus::Part& part) noexcept {
+  if (part.emissive || part.terrain) return false;
+  const glm::vec3 size = part.max - part.min;
+  return size.y <= 0.7f && size.x >= 2.0f && size.z >= 2.0f && part.min.y >= 2.4f;
 }
 
 bool Grounds::lay(std::string_view id, const std::filesystem::path& root, const game::erebus::Site& site,
@@ -106,6 +127,12 @@ bool Grounds::lay(std::string_view id, const std::filesystem::path& root, const 
   replaced_.assign(site.parts.size(), false);
   for (usize i = 0; i < site.parts.size(); ++i) {
     const game::erebus::Part& part = site.parts[i];
+    if (isCeiling(part)) {
+      if (auto under = renderer_.createMesh(bottomOf(part, tile), std::format("ground {} ceiling {}", id, i))) {
+        meshes_.push_back(*under);
+        surfaces_.push_back({.mesh = *under, .material = look, .castsShadow = false});
+      }
+    }
     if (!isFloor(part)) continue;
     auto mesh = renderer_.createMesh(topOf(part, tile), std::format("ground {} floor {}", id, i));
     if (!mesh) continue;

@@ -166,9 +166,12 @@ Status MissionScene::build(JobSystem& jobs, const MissionSceneDesc& desc) {
   }
   erebus::appendSiteMeshes(site, unitBox_, siteMeshes_, terrain_);
   // The mission's ground texture over its floors (Grounds.h): its own, or
-  // the Cradle's deck plates.
+  // the Cradle's deck plates, the Kourou hideout's pad.
   if (!desc.skies.empty()) {
-    const std::string groundId = !mission->ground.empty() ? mission->ground : mission->layout == "cradle" ? "deck" : "";
+    const std::string groundId = !mission->ground.empty()        ? mission->ground
+                                 : mission->layout == "cradle" ? "deck"
+                                 : mission->layout == "kourou" ? "pad"
+                                                               : "";
     if (!groundId.empty()) {
       auto grounds = std::make_unique<Grounds>(renderer_);
       if (grounds->lay(groundId, desc.skies.parent_path() / "grounds", site, quality() == Quality::Low ? 1024u : 0u)) {

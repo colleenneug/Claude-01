@@ -177,7 +177,9 @@ void buildHome(Site& s) {
     } else {
       // the spare room: a single bed and boxes nobody unpacked
       b.box(far - 2.0f, far, 0.0f, 0.55f, -17.6f, -14.6f, FABRIC, true, 0.0f, 0.9f);
+      fitPropTo(s, b.parts, b.parts.size() - 1, {"bed", {1.6f, 1.0f, 2.14f}}, false);
       b.box(far - 1.2f, far, 0.0f, 0.7f, -13.4f, -12.4f, WOOD, true, 0.1f, 0.85f);
+      fitPropTo(s, b.parts, b.parts.size() - 1, {"convoy_cargo", {1.34f, 0.65f, 0.97f}}, false);
     }
   }
   b.strips(-20, -6, CEIL, 3.5f, FIRE, 0.5f);
@@ -218,13 +220,16 @@ void buildHome(Site& s) {
                      .castsShadow = false});
   // The family car, a workbench, and shelves. The aisle down the middle is
   // the way out.
+  const usize familyCar = b.parts.size();
   b.box(-9.0f, -3.6f, 0.0f, 1.1f, 13.0f, 22.0f, glm::vec3(0.30f, 0.34f, 0.44f), true, 0.6f, 0.35f);
   b.box(-8.4f, -4.2f, 1.1f, 1.8f, 15.0f, 20.0f, glm::vec3(0.12f, 0.14f, 0.17f), true, 0.7f, 0.2f);
+  fitPropTo(s, b.parts, familyCar, {"wrecked_car", {3.53f, 1.59f, 4.88f}}, true, 2);
   b.box(5.0f, 9.0f, 0.0f, 0.95f, 14.0f, 15.6f, WOOD, true, 0.2f, 0.7f);
   b.box(10.6f, 11.6f, 0.0f, 2.4f, 18.0f, 28.0f, RACK, true, 0.5f, 0.5f);
   for (int i = 0; i < 4; i++) {
     const f32 z = 18.6f + static_cast<f32>(i) * 2.4f;
     b.box(7.0f, 8.4f, 0.0f, 0.8f, z, z + 1.2f, glm::vec3(0.44f, 0.36f, 0.26f), true, 0.0f, 0.9f);
+    fitPropTo(s, b.parts, b.parts.size() - 1, {"convoy_cargo", {1.34f, 0.65f, 0.97f}}, false);
   }
   // The garage door is already open; the light over it still works.
   b.lit(-2.0f, 2.0f, 3.5f, 3.8f, 29.8f, 30.0f, EXIT_SIGN, 2.0f);
@@ -249,9 +254,12 @@ void buildHome(Site& s) {
   for (int i = 0; i < 6; i++) {
     f32 x = -30.0f + static_cast<f32>(i) * 12.0f;
     f32 z = 44.0f + static_cast<f32>((i * 7) % 5) * 5.0f;
-    b.box(x - 3.2f, x + 3.2f, 0.0f, 1.2f, z, z + 0.8f, glm::vec3(0.28f, 0.22f, 0.20f), true, 0.5f, 0.6f);
-    b.box(x - 2.0f, x + 2.0f, 1.2f, 1.6f, z + 0.1f, z + 0.7f, glm::vec3(0.12f, 0.12f, 0.13f), true, 0.6f, 0.4f);
-    if (i % 3 == 1) b.lit(x - 1.0f, x + 1.0f, 1.6f, 2.4f, z + 0.2f, z + 0.6f, FIRE, 2.0f);
+    // (A car's size, so the wrecked car model fits it.)
+    const usize carFirst = b.parts.size();
+    b.box(x - 2.4f, x + 2.4f, 0.0f, 1.0f, z, z + 1.9f, glm::vec3(0.28f, 0.22f, 0.20f), true, 0.5f, 0.6f);
+    b.box(x - 1.4f, x + 1.4f, 1.0f, 1.55f, z + 0.25f, z + 1.65f, glm::vec3(0.12f, 0.12f, 0.13f), true, 0.6f, 0.4f);
+    fitPropTo(s, b.parts, carFirst, {"wrecked_car", {3.53f, 1.59f, 4.88f}}, true, 2);
+    if (i % 3 == 1) b.lit(x - 1.0f, x + 1.0f, 1.55f, 2.4f, z + 0.6f, z + 1.3f, FIRE, 2.0f);
   }
   // Street lamps, dead, and the stumps of what were trees.
   for (int i = 0; i < 4; i++) {
@@ -280,6 +288,24 @@ void buildHome(Site& s) {
     for (const auto& g : far_) {
       b.box(g[0] - g[2], g[0] + g[2], -0.9f, g[4], g[1] - g[3], g[1] + g[3],
             BRICK * 0.9f, false, 0.1f, 0.85f);
+      // As a block of city buildings, about one model's footprint each.
+      {
+        const usize block = b.parts.size() - 1;
+        const i32 nx = std::max(1, static_cast<i32>(std::lround(g[2] * 2.0f / 8.3f)));
+        const i32 nz = std::max(1, static_cast<i32>(std::lround(g[3] * 2.0f / 5.75f)));
+        const f32 cw = g[2] * 2.0f / static_cast<f32>(nx), cd = g[3] * 2.0f / static_cast<f32>(nz);
+        b.parts[block].prop = static_cast<i32>(s.props.size());
+        for (i32 ix = 0; ix < nx; ++ix) {
+          for (i32 iz = 0; iz < nz; ++iz) {
+            // Only the outside ring shows.
+            if (ix > 0 && ix < nx - 1 && iz > 0 && iz < nz - 1) continue;
+            const glm::vec3 at(g[0] - g[2] + cw * (static_cast<f32>(ix) + 0.5f), -0.9f,
+                               g[1] - g[3] + cd * (static_cast<f32>(iz) + 0.5f));
+            s.props.push_back({.id = "city_building", .position = at, .yawDegrees = (ix + iz) % 2 == 0 ? 0.0f : 180.0f,
+                               .castsShadow = false, .fit = {cw, g[4] + 0.9f, cd}, .many = true});
+          }
+        }
+      }
       // Every other building is on fire.
       if (k++ % 2 == 0) {
         b.lit(g[0] - g[2] * 0.6f, g[0] + g[2] * 0.6f, g[4], g[4] + 2.5f, g[1] - g[3] * 0.6f, g[1] + g[3] * 0.6f,
@@ -1103,9 +1129,9 @@ constexpr SceneryModel kNone{};
 Scenery sceneryFor(const MissionDef& m) {
   const std::string_view g = m.ground;
   if (m.id == "the_pit" || m.id == "the_sump") return {kPitWall, kCrates, kCrates, kSandbags, kPillar};
-  if (g == "cave") return {kCaveWall, kRubble, kRubble, kRubble, kNone};
-  if (g == "snow") return {kGlacierWall, kCrates, kPod, kSandbags, kNone};
-  if (g == "clay" || g == "sand") return {kPitWall, kCrates, kRubble, kSandbags, kNone};
+  if (g == "cave") return {kCaveWall, kRubble, kRubble, kRubble, kCaveWall};
+  if (g == "snow") return {kGlacierWall, kCrates, kPod, kSandbags, kGlacierWall};
+  if (g == "clay" || g == "sand") return {kPitWall, kCrates, kRubble, kSandbags, kCaveWall};
   if (g == "city" || g == "cobbles") return {kKourouWall, kCrates, kCar, kSandbags, kPillar};
   if (m.campaign == "earth" || g == "pad") return {kKourouWall, kCrates, kPod, kSandbags, kPillar};
   return {kHangarWall, kCrates, kCrates, kSandbags, kPillar};
@@ -1125,9 +1151,12 @@ void layPropAlong(Site& s, usize part, const SceneryModel& model, glm::vec3 faci
   const Part box = s.parts[part];
   const glm::vec3 size = box.max - box.min;
   const bool alongX = size.x >= size.z;
-  const f32 length = alongX ? size.x : size.z, depth = alongX ? size.z : size.x, height = size.y;
-  // The model scaled to the box's height sets how long a piece is.
-  const f32 pieceLength = model.size.x * std::clamp(height / model.size.y, 0.6f, 1.6f);
+  const f32 length = alongX ? size.x : size.z, depth = alongX ? size.z : size.x;
+  // A wall much taller than the model is built up in rows; each row's height
+  // (the model scaled to it) sets how long a piece is.
+  const i32 rows = std::max(1, static_cast<i32>(std::lround(size.y / (model.size.y * 1.25f))));
+  const f32 rowHeight = size.y / static_cast<f32>(rows);
+  const f32 pieceLength = model.size.x * std::clamp(rowHeight / model.size.y, 0.6f, 1.6f);
   const i32 pieces = std::max(1, static_cast<i32>(std::lround(length / std::max(0.5f, pieceLength))));
   const f32 each = length / static_cast<f32>(pieces);
   const glm::vec3 mid = (box.min + box.max) * 0.5f;
@@ -1138,24 +1167,30 @@ void layPropAlong(Site& s, usize part, const SceneryModel& model, glm::vec3 faci
   } else {
     yaw = facing.x >= mid.x ? 90.0f : 270.0f;
   }
-  for (i32 k = 0; k < pieces; ++k) {
-    const f32 a = -length * 0.5f + each * (static_cast<f32>(k) + 0.5f);
-    const glm::vec3 at = alongX ? glm::vec3(mid.x + a, box.min.y, mid.z) : glm::vec3(mid.x, box.min.y, mid.z + a);
-    SiteProp prop{.id = std::string(model.id), .position = at, .yawDegrees = yaw, .castsShadow = castsShadow,
-                  .fit = {each, height, depth}, .many = true};
-    // The first piece stands in for the box; the rest are only drawn with it.
-    if (k == 0) s.parts[part].prop = static_cast<i32>(s.props.size());
-    s.props.push_back(std::move(prop));
+  for (i32 r = 0; r < rows; ++r) {
+    const f32 y = box.min.y + rowHeight * static_cast<f32>(r);
+    for (i32 k = 0; k < pieces; ++k) {
+      const f32 a = -length * 0.5f + each * (static_cast<f32>(k) + 0.5f);
+      const glm::vec3 at = alongX ? glm::vec3(mid.x + a, y, mid.z) : glm::vec3(mid.x, y, mid.z + a);
+      // The first piece stands in for the box; the rest are only drawn with it.
+      if (r == 0 && k == 0) s.parts[part].prop = static_cast<i32>(s.props.size());
+      s.props.push_back({.id = std::string(model.id), .position = at, .yawDegrees = yaw, .castsShadow = castsShadow,
+                         .fit = {each, rowHeight, depth}, .many = true});
+    }
   }
 }
 
 // One box, the model fitted to it whole, turned a quarter if that stretches it less.
 void fitPropTo(Site& s, usize part, const SceneryModel& model, bool castsShadow, usize count) {
+  fitPropTo(s, s.parts, part, model, castsShadow, count);
+}
+
+void fitPropTo(Site& s, std::vector<Part>& parts, usize part, const SceneryModel& model, bool castsShadow, usize count) {
   // The boxes from `part`, `count` of them, as one: a boulder and its cap.
-  glm::vec3 lo = s.parts[part].min, hi = s.parts[part].max;
-  for (usize i = part + 1; i < part + count && i < s.parts.size(); ++i) {
-    lo = glm::min(lo, s.parts[i].min);
-    hi = glm::max(hi, s.parts[i].max);
+  glm::vec3 lo = parts[part].min, hi = parts[part].max;
+  for (usize i = part + 1; i < part + count && i < parts.size(); ++i) {
+    lo = glm::min(lo, parts[i].min);
+    hi = glm::max(hi, parts[i].max);
   }
   const glm::vec3 size = hi - lo;
   const f32 straight = std::abs(std::log((size.x / size.z) / (model.size.x / model.size.z)));
@@ -1166,7 +1201,7 @@ void fitPropTo(Site& s, usize part, const SceneryModel& model, bool castsShadow,
   const glm::vec3 fit = quarter ? glm::vec3(size.z, size.y, size.x) : size;
   const glm::vec3 mid = (lo + hi) * 0.5f;
   const auto index = static_cast<i32>(s.props.size());
-  for (usize i = part; i < part + count && i < s.parts.size(); ++i) s.parts[i].prop = index;
+  for (usize i = part; i < part + count && i < parts.size(); ++i) parts[i].prop = index;
   s.props.push_back({.id = std::string(model.id), .position = {mid.x, lo.y, mid.z}, .yawDegrees = yaw,
                      .castsShadow = castsShadow, .fit = fit, .many = true});
 }
@@ -1181,7 +1216,7 @@ void dressLayoutWalls(Site& s, const SceneryModel& wall, const SceneryModel& pil
     if (p.prop >= 0 || p.terrain || p.emissive || !p.solid) continue;
     const glm::vec3 size = p.max - p.min;
     const f32 longSide = std::max(size.x, size.z), shortSide = std::min(size.x, size.z);
-    if (size.y >= 2.2f && shortSide <= 1.0f && longSide >= 1.2f) {
+    if (size.y >= 2.2f && shortSide <= 1.7f && longSide >= 1.2f) {
       if (!wall.id.empty()) layPropAlong(s, i, wall, s.playerSpawn, true);
     } else if (size.y >= 2.2f && longSide <= 1.4f && shortSide >= 0.3f) {
       if (!pillar.id.empty()) fitPropTo(s, i, pillar, true);

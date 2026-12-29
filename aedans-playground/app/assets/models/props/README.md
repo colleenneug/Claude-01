@@ -19,11 +19,15 @@ stretched to its box so collision is unchanged:
 - battle areas and routes, by the mission's `ground`: walls as `kourou_wall`,
   `pit_wall`, `cave_wall`, `glacier_wall` or `hangar_wall`; low walls as
   `sandbags`; blocks as `crate_stack`, `supply_pod`, `wrecked_car` or
-  `rubble_pile`; pillars as `cradle_pillar`
+  `rubble_pile`; pillars as `cradle_pillar` (rock on natural ground)
 - the house's walls as `house_wall`, the Kourou hideout's as `hideout_wall`,
-  the Cradle's as `cradle_wall` (posts as `cradle_pillar`)
+  the Cradle's as `cradle_wall` (posts as `cradle_pillar`); tall walls are
+  built up in rows. The house's street cars and family car as
+  `wrecked_car`, its boxes as `convoy_cargo`, the spare bed as `bed`, the
+  town beyond as blocks of `city_building`
 - open worlds: cliffs and mesas as `cave_wall` (`glacier_wall` on ice),
-  boulders as `rubble_pile`, ruins as `house_wall`, wrecks as `wrecked_car`;
+  boulders and hills as `rubble_pile` (ice on ice), spires as rock, ruins as
+  `house_wall`, wrecks as `wrecked_car` (the dunes stay sand);
   a landmark by the landing ground (`dropship`, `ice_outpost`,
   `mining_drill`, `radio_dish`), a `supply_pod` by each landing zone, and in
   craters a `cyber_lander` (Earth) or `alien_growth`
