@@ -1325,6 +1325,9 @@ def cut_long(obs, longest=.70, piece=.45):
         print("long strips laid down in %d pieces" % pieces)
 
 
+PACK_TURNS = ("ANY", "CARDINAL", "AXIS_ALIGNED")
+
+
 def pack_uvs(obs, margin):
     """Pack several objects into one shared texture square, keeping true scale."""
     cut_long(obs)
@@ -1366,7 +1369,7 @@ def pack_uvs(obs, margin):
         return a
 
     before, best = get(), (0.0, None, "")
-    for how in ("ANY", "CARDINAL", "AXIS_ALIGNED"):                       # no single way of turning the parts is best for every model
+    for how in PACK_TURNS:                       # no single way of turning the parts is best for every model
         put(before)
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
