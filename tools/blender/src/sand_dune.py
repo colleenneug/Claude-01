@@ -25,7 +25,7 @@ def lie_of_the_land():
     u = np.linspace(-1, 1, NX + 1)
     x = u * LX / 2
     H = np.clip(1 - np.abs(u + .06 * np.sin(u * 2.2)) ** 2.3, 0, 1) ** .95 * (1 + .055 * n2(x, 0 * x, 5.0, 2, 3)) * LZ
-    crest = .95 + 1.05 * np.sin(x * .205 + .5) + .28 * np.sin(x * .52 + 2.0) + .10 * n2(x, 0 * x, 1.6, 2, 5)
+    crest = .50 + 1.45 * np.sin(x * .235 + .5) + .26 * np.sin(x * .52 + 2.0) + .10 * n2(x, 0 * x, 1.6, 2, 5)
     wide = np.clip(1 - np.abs(u) ** 2.7, 0, 1) ** .62
     crest = crest * wide
     out = []
@@ -38,7 +38,7 @@ def lie_of_the_land():
         if side > 0:                                                          # steep face: straight, easing out at the foot
             g = .82 * (1 - T) ** 1.12 + .18 * (1 - T) ** 2.6
         else:                                                                 # wind side: rounds over toward the crest
-            g = .62 * (.5 + .5 * np.cos(np.pi * T)) + .38 * (1 - T) ** 1.15
+            g = .42 * (.5 + .5 * np.cos(np.pi * T)) + .58 * (1 - T) ** 1.12
         Z = H[:, None] * g
         m = np.clip(Z / .35, 0, 1) * np.clip(1.25 - np.abs(u)[:, None] ** 8, 0, 1)
         Z = Z + m * .16 * n2(X, F, 3.2, 3, 11) * np.clip(T * 5, 0, 1)
@@ -50,7 +50,7 @@ def lie_of_the_land():
         q = ph % 1
         saw = np.where(q < .66, (q / .66) ** 1.3, ((1 - q) / .34) ** 1.1) - .5
         calm = np.clip(.62 + .85 * n2(X, F, 2.2, 3, 31), .10, 1)
-        amp = (.046 if side > 0 else .056) * calm * np.clip(d / .8, 0, 1) * np.clip((1 - T) * 7, 0, 1)
+        amp = (.070 if side > 0 else .088) * calm * np.clip(d / .8, 0, 1) * np.clip((1 - T) * 7, 0, 1)
         Z = Z + m * amp * saw
         for rx, rf, s, _ in ROCKS:                                            # sand banked against the stones, a hollow on the wind side
             r = np.hypot(X - rx, F - rf)
@@ -102,6 +102,8 @@ def face_of(M, P, pieces=4):
 
 def rocks(M, S):
     land()
+    add = M.add                                                               # nothing may reach below the ground: it is cut off level with it
+    M.add = lambda verts, *a, **k: add([np.array((v[0], v[1], max(float(v[2]), 0.0))) for v in np.asarray(verts, float)], *a, **k)
     g = np.random.default_rng(4)
     for x, f, s, seed in ROCKS:
         z = height_at(x, f)
@@ -118,6 +120,7 @@ def rocks(M, S):
                 return (x, f, float(P[i, 2]) + .004)
 
     scatter(M, 90, near, (.035, .17), ("rock",), 9, .6)
+    del M.add
 
 
 def _dune(G):
@@ -147,7 +150,7 @@ def _dune(G):
 def build_sand_dune():
     NATURE["dune"] = _dune
     return build_place("Sand Dune", SIZE, {"dune_front": lambda M, S: face_of(M, land()[0]), "dune_back": lambda M, S: face_of(M, land()[1]), "dune_rocks": rocks}, res=140, use=("dune", "rock"),
-                       sandc=((.450, .242, .088), (.590, .348, .142), (.262, .126, .046)), rock=((.050, .044, .044), (.105, .092, .088), (.022, .020, .022)), facet=.45, strata=.35, cap=(.50, .30, .125), dusty=.30, dustcol=(.48, .29, .125), dirt=(.30, .17, .075))
+                       sandc=((.375, .172, .052), (.515, .262, .092), (.205, .086, .028)), rock=((.050, .044, .044), (.105, .092, .088), (.022, .020, .022)), facet=.45, strata=.35, cap=(.44, .225, .080), dusty=.30, dustcol=(.42, .215, .076), dirt=(.25, .125, .048))
 
 
 if __name__ == "__main__":
